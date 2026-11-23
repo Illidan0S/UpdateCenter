@@ -81,7 +81,7 @@ internal static class ScanM7Tests
                 Source = "winget", InstalledVersion = "1.0.0", AvailableVersion = "2.0.0" };
             var driversReached = false;
             var vm = new MainViewModel(new ScanServices(
-                async (_, ct) =>
+                async (_, _, ct) =>
                 {
                     item.DownloadSizeBytes = await WinGetManifestSafetyService.ReadDownloadSizeAsync(client, installer, ct);
                     return [item];

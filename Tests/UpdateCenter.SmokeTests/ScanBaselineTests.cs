@@ -154,7 +154,7 @@ internal static class ScanBaselineTests
             }
             return new(new HardwareScanResult { CpuName = "PRIVATE-HARDWARE" }, new StorageHealthScanResult());
         }
-        Task<IReadOnlyList<UpdateItem>> Software(bool _, CancellationToken token)
+        Task<IReadOnlyList<UpdateItem>> Software(bool _, bool silent, CancellationToken token)
         {
             quickReady.TrySetResult();
             if (scenario == "unavailable") throw new IOException("PRIVATE-PROVIDER-DETAIL");

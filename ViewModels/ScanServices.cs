@@ -4,7 +4,7 @@ using UpdateCenter.Services;
 namespace UpdateCenter.ViewModels;
 
 internal sealed record ScanServices(
-    Func<bool, CancellationToken, Task<IReadOnlyList<UpdateItem>>> Software,
+    Func<bool, bool, CancellationToken, Task<IReadOnlyList<UpdateItem>>> Software,
     Func<CancellationToken, Task<QuickHardwareSnapshot>> QuickHardware,
     Func<CancellationToken, Task<HardwareScanResult>> Hardware,
     Func<CancellationToken, IReadOnlyList<DriverInventoryItem>?, Task<DriverScanResult>> Drivers,

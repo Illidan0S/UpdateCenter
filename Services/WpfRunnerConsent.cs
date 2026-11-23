@@ -94,6 +94,8 @@ internal static class RunnerConsentPresentation
                 if (binding.CopyEvidence is { ExecutablePath.Length: > 0 } executable)
                     text.AppendLine($"{T("Eseguibile usato per verificare la copia", "Executable used to verify this installation")}: {executable.ProductName} — {executable.ExecutablePath}");
                 text.AppendLine($"{T("Copia locale WinGet", "Local WinGet installation")}: {binding.LocalId}");
+                if (binding.Portable is { } portable)
+                    text.AppendLine($"{T("Directory Portable verificata", "Verified portable directory")}: {portable.InstallLocation} ({portable.CommandAlias})");
                 if (binding.CopySelection is { } selection)
                     text.AppendLine(T(
                         $"Hai scelto questa copia fra {selection.CopyCount} installazioni. UpdateCenter ricontrollerà anche le altre copie prima di avviare WinGet.",

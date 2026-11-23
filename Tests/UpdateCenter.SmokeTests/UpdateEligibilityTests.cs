@@ -64,7 +64,7 @@ internal static class UpdateEligibilityTests
 
         // No real provider can run; all persistence stays under Program's GUID root.
         var services = new ScanServices(
-            (_, _) => throw new InvalidOperationException("Unexpected software scan"),
+            (_, _, _) => throw new InvalidOperationException("Unexpected software scan"),
             _ => throw new InvalidOperationException("Unexpected hardware snapshot"),
             _ => throw new InvalidOperationException("Unexpected hardware scan"),
             (_, _) => throw new InvalidOperationException("Unexpected driver scan"),

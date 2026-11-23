@@ -19,18 +19,19 @@ public sealed partial class WinGetService
         { LogService.Write("WinGet copy inventory unavailable.", ex); }
     }
 
-    public async Task<UpdateItem?> SelectCopyAsync(UpdateItem item, WinGetCopyChoice choice, CancellationToken token)
+    public async Task<UpdateItem?> SelectCopyAsync(UpdateItem item, WinGetCopyChoice choice, CancellationToken token, bool silent = true)
     {
         if (item.PackageOperation != PackageOperations.Upgrade || !WinGetScopeGuard.IsOfficialSource(item.Source) ||
-            !choice.Eligible || choice.ObservedBinding is null || !item.CopyChoices.Contains(choice) ||
-            item.WinGetClientIssue.Length > 0) return null;
+            !choice.Eligible || choice.ObservedBinding is null || !item.CopyChoices.Contains(choice)) return null;
         if (!IsExactPackageVersion(choice.AvailableVersion)) return null;
-        var manifest = await WinGetManifestSafetyService.ReadManifestAsync(item.Id, choice.AvailableVersion, token).ConfigureAwait(false);
+        var manifest = await _manifestSafety.ReadVersionManifestAsync(item.Id, choice.AvailableVersion, token).ConfigureAwait(false);
         if (manifest is null) return null;
-        var prepared = await WinGetScopeGuard.Native(_execute).ResolveSelectedCopyAsync(item, choice.LocalId, manifest, null, token, choice.AvailableVersion)
+        var prepared = await _manifestSafety.GuardFor(_execute).ResolveSelectedCopyAsync(item, choice.LocalId, manifest, null, token, choice.AvailableVersion)
             .ConfigureAwait(false);
         if (prepared is null || prepared.WinGetBinding != choice.ObservedBinding || prepared.Name != choice.Name ||
             prepared.InstalledVersion != choice.InstalledVersion) return null;
+        await CheckSelectionCapabilitiesAsync(prepared, silent, _execute, token).ConfigureAwait(false);
+        if (!prepared.CanInstall) return null;
         prepared.CopyChoices = item.CopyChoices;
         prepared.SelectedCopy = choice;
         return prepared;

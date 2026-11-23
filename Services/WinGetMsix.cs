@@ -106,7 +106,8 @@ internal sealed partial class WinGetScopeGuard
         var client = item.WinGetClientVersion;
         var metadata = WinGetInstallerMetadata.Parse(manifest);
         if (!ValidSid(sid) || !IsSupportedClientVersion(client) || metadata is null ||
-            metadata.Id != item.Id || metadata.Version != item.AvailableVersion) return null;
+            metadata.Id != item.Id || metadata.Version != item.AvailableVersion ||
+            await ReadClientVersionAsync(IdentityArguments(item.Id, item.Source, "user"), token).ConfigureAwait(false) != client) return null;
         var identity = await ReadIdentity(item.Id, item.Source, "", token, allowMsix: true).ConfigureAwait(false);
         if (identity is null || identity.InstallerType != "msix" || identity.Name != item.Name || identity.Version != item.InstalledVersion ||
             RegistrationFromLocalId(identity.LocalId) is not { } registered || registered.Architecture != architecture)

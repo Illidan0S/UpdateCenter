@@ -29,7 +29,7 @@ internal static class InitialSelectionTests
     };
 
     private static ScanServices Sources(IReadOnlyList<UpdateItem> items) => new(
-        (_, _) => Task.FromResult(items),
+        (_, _, _) => Task.FromResult(items),
         _ => Task.FromResult(new QuickHardwareSnapshot(new HardwareScanResult(), new StorageHealthScanResult())),
         _ => Task.FromResult(new HardwareScanResult()),
         (_, _) => Task.FromResult(new DriverScanResult()),

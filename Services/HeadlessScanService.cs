@@ -136,7 +136,7 @@ public sealed class HeadlessScanService
         var localMsix = item.WinGetBinding?.InstallerType == "msix";
         var localChoice = item.HasCopyChoices || item.WinGetBinding?.CopySelection is not null;
         var localAlternative = item.WinGetBinding?.IsAlternative == true;
-        var localOnly = localRemoval || localMsix || localChoice || localAlternative;
+        var localOnly = localRemoval || localMsix || localChoice || localAlternative || item.WinGetBinding?.Portable is not null;
         return new RemoteUpdateItem
         {
             Id = Limit(item.Id, 512),
@@ -156,6 +156,9 @@ public sealed class HeadlessScanService
                 : localRemoval ? LocalizationService.Text(
                 "L'aggiornamento rimuove la versione attuale. Apri Update Center sul PC interessato per verificare la copia installata e confermare la rimozione.",
                 "This update removes the current version. Open Update Center on the affected PC to verify the installation and confirm removal.")
+                : item.WinGetBinding?.Portable is not null ? LocalizationService.Text(
+                    "Apri UpdateCenter sul PC interessato per verificare il percorso e gli alias della copia Portable.",
+                    "Open UpdateCenter on the affected PC to verify the portable installation path and aliases.")
                 : localMsix ? LocalizationService.Text(
                     "Apri Update Center sul PC interessato per verificare la famiglia MSIX dell'utente e aggiornare.",
                     "Open Update Center on the affected PC to verify the user's MSIX package family and update.")

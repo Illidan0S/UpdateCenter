@@ -59,6 +59,9 @@ internal sealed class RunnerPlanSnapshot
             if (item.TryGetValue("WinGetBinding", out var binding) && binding.ValueKind != JsonValueKind.Null)
             {
                 var constraints = Fields(binding, "Scope", "LocalId", "AccountSid", "ClientVersion", "ManifestSha256", "InstallerType", "Architecture", "Safety");
+                if (constraints.TryGetValue("Portable", out var portable) && portable.ValueKind != JsonValueKind.Null)
+                    Fields(portable, "InstallLocation", "CommandAlias", "InstalledRelativePath", "TargetRelativePath",
+                        "InstalledFileSha256", "InstalledManifestSha256", "TargetFileSha256", "InstalledArchive");
                 if (constraints.TryGetValue("CopySelection", out var selection) && selection.ValueKind != JsonValueKind.Null)
                     Fields(selection, "CopyCount", "SiblingsSha256");
                 if (constraints.TryGetValue("MsiMajorUpgrade", out var major) && major.ValueKind != JsonValueKind.Null)

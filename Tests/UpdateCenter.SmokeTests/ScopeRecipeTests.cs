@@ -121,8 +121,9 @@ internal static class ScopeRecipeTests
         portable.Manifest = "PackageIdentifier: Fixture.Tool\nPackageVersion: 2.0\nInstallerType: zip\n" +
             "NestedInstallerType: portable\nInstallers:\n- Architecture: x64\n  InstallerUrl: https://example.invalid/tool.zip\n";
         var scanned = await portable.Scan();
-        Check(!scanned.CanInstall && !scanned.IsSelected && scanned.ResultDetails.Contains("portable", StringComparison.Ordinal),
-            "The checkbox allowed a portable recipe the existing preflight cannot manage");
+        Check(!scanned.CanInstall && !scanned.IsSelected, "An unproven portable installation was selectable");
+        Check(scanned.ResultDetails.Contains("portable", StringComparison.OrdinalIgnoreCase),
+            "The reason for the unproven portable registration was missing");
         foreach (var type in new[] { "msi", "msix", "", "unknown" })
         { var f = new Fixture { Category = type }; Check(await f.Binding() is null, "Unproven technology accepted"); }
         var g = new Fixture(); g.Manifest = g.Manifest.Replace("InstallerType: nullsoft", "InstallerType: wix");

@@ -29,7 +29,7 @@ internal static class ScanProgressTests
     }
 
     private static ScanServices Sources() => new(
-        (_, _) => Task.FromResult<IReadOnlyList<UpdateItem>>([new() { Id = "Fixture.Tool", Name = "Fixture", Kind = UpdateKind.Software }]),
+        (_, _, _) => Task.FromResult<IReadOnlyList<UpdateItem>>([new() { Id = "Fixture.Tool", Name = "Fixture", Kind = UpdateKind.Software }]),
         _ => Task.FromResult(new QuickHardwareSnapshot(new HardwareScanResult(), new StorageHealthScanResult())),
         _ => Task.FromResult(new HardwareScanResult()),
         (_, _) => Task.FromResult(new DriverScanResult()),

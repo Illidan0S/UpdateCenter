@@ -52,37 +52,35 @@ public sealed partial class WinGetService
     internal static async Task<ProcessResult> ExecutePinnedAsync(PlanItem item, IReadOnlyList<string> arguments,
         CancellationToken token, TimeSpan timeout, WinGetCommand execute, WinGetScopeGuard? dispatchGuard = null)
     {
-        if (arguments[0] is "upgrade" or "install" && arguments is not [_, "--help"])
+        var isExecution = arguments[0] is "upgrade" or "install" && arguments is not [_, "--help"];
+        var expected = item.WinGetClientVersion.Length > 0 ? item.WinGetClientVersion : item.WinGetBinding?.ClientVersion;
+        if (isExecution)
         {
-            var expected = item.WinGetClientVersion.Length > 0 ? item.WinGetClientVersion : item.WinGetBinding?.ClientVersion;
             var current = await execute(["--version"], token, TimeSpan.FromSeconds(15)).ConfigureAwait(false);
             if (!current.Success || string.IsNullOrEmpty(expected) || current.StandardOutput.Trim() != expected)
                 return new ProcessResult(1, "", "WinGet changed after consent. A new scan and consent are required.") { PreflightRejected = true };
-            if (await WinGetClientContract.RejectionAsync(expected, execute, token).ConfigureAwait(false) is { } rejection)
+            if (await WinGetClientContract.RejectionAsync(expected, arguments, execute, token).ConfigureAwait(false) is { } rejection)
                 return new ProcessResult(1, "", rejection) { PreflightRejected = true };
-            if (item.WinGetBinding?.CopySelection?.ExactName is not null &&
-                !await WinGetClientContract.SupportsNamedUpgradeAsync(expected, execute, token).ConfigureAwait(false))
-                return new ProcessResult(1, "", LocalizationService.Text("Le opzioni WinGet per scegliere la copia sono cambiate.",
-                    "The WinGet options for choosing the installation have changed.")) { PreflightRejected = true };
             if (item.WinGetBinding is { IsAlternative: true } alternative &&
                 !await WinGetAlternativePins.AllowsAsync(item.Id, item.Source, item.AvailableVersion,
                     alternative.LocalId, execute, token).ConfigureAwait(false))
                 return new ProcessResult(1, "", AlternativePinRejection()) { PreflightRejected = true };
-            if (item.WinGetBinding is { UseNullsoftScopeSwitch: true } &&
-                !await WinGetClientContract.SupportsInstallerOverrideAsync(expected, execute, token).ConfigureAwait(false))
-                return new ProcessResult(1, "", LocalizationService.Text("WinGet non consente più di vincolare le opzioni dell'installer NSIS.",
-                    "WinGet can no longer fix the NSIS installer options.")) { PreflightRejected = true };
-            if (WinGetClientContract.IsServicingCandidate(expected))
-            {
-                current = await execute(["--version"], token, TimeSpan.FromSeconds(15)).ConfigureAwait(false);
-                if (!current.Success || current.StandardOutput.Trim() != expected)
-                    return new ProcessResult(1, "", "WinGet changed during capability checks. Scan again and renew consent.") { PreflightRejected = true };
-            }
         }
         if (arguments[0] == "upgrade" && arguments is not [_, "--help"] && item.WinGetBinding?.IsAlternative == true &&
             !await (dispatchGuard ?? WinGetScopeGuard.Native(execute)).AlternativeDispatchStillCurrentAsync(item, token).ConfigureAwait(false))
             return new ProcessResult(1, "", LocalizationService.Text("La copia è cambiata prima dell’avvio. Ripeti la scansione.",
                 "The installation changed before dispatch. Scan again.")) { PreflightRejected = true };
+        if (arguments[0] == "upgrade" && arguments is not [_, "--help"] && item.WinGetBinding?.Portable is not null &&
+            !await (dispatchGuard ?? WinGetScopeGuard.Native(execute)).PortableDispatchStillCurrentAsync(item, token).ConfigureAwait(false))
+            return new ProcessResult(1, "", LocalizationService.Text("La copia Portable o i suoi vincoli sono cambiati. Ripeti la scansione.",
+                "The portable installation or its constraints changed. Scan again.")) { PreflightRejected = true };
+        if (isExecution && (WinGetClientContract.IsServicingCandidate(expected) ||
+             arguments.Contains("--name") || arguments.Contains("--location")))
+        {
+            var current = await execute(["--version"], token, TimeSpan.FromSeconds(15)).ConfigureAwait(false);
+            if (!current.Success || current.StandardOutput.Trim() != expected)
+                return new ProcessResult(1, "", "WinGet changed during capability checks. Scan again and renew consent.") { PreflightRejected = true };
+        }
         token.ThrowIfCancellationRequested();
         return await execute(arguments, token, timeout).ConfigureAwait(false);
     }
@@ -97,7 +95,10 @@ public sealed partial class WinGetService
     private static readonly Regex DividerLine = new("^\\s*-{10,}\\s*$", RegexOptions.Compiled);
     private static readonly Regex HeaderToken = new("\\S+", RegexOptions.Compiled);
 
-    public async Task<IReadOnlyList<UpdateItem>> ScanAsync(bool includeUnknown, CancellationToken cancellationToken)
+    public Task<IReadOnlyList<UpdateItem>> ScanAsync(bool includeUnknown, CancellationToken cancellationToken) =>
+        ScanAsync(includeUnknown, true, cancellationToken);
+
+    internal async Task<IReadOnlyList<UpdateItem>> ScanAsync(bool includeUnknown, bool silent, CancellationToken cancellationToken)
     {
         using var scan = ScanDiagnostics.Begin("winget.scan", cancellationToken);
         string clientVersion;
@@ -106,7 +107,22 @@ public sealed partial class WinGetService
             clientVersion = await IdentifyClientAsync(cancellationToken).ConfigureAwait(false);
             phase?.Complete();
         }
+        var read = WinGetClientContract.CacheHelp(_execute);
         var arguments = BuildScanArguments(includeUnknown);
+        var scanNotice = "";
+        if (includeUnknown && WinGetClientContract.IsServicingCandidate(clientVersion) &&
+            await WinGetClientContract.RejectionAsync(clientVersion, arguments, read, cancellationToken).ConfigureAwait(false) is not null)
+        {
+            var knownOnly = BuildScanArguments(false);
+            if (await WinGetClientContract.RejectionAsync(clientVersion, knownOnly, read, cancellationToken).ConfigureAwait(false) is null)
+            {
+                arguments = knownOnly;
+                scanNotice = LocalizationService.Text(
+                    "Questa versione di WinGet può cercare gli aggiornamenti solo per le applicazioni con una versione installata nota.",
+                    "This WinGet version can check for updates only for applications with a known installed version.");
+                LogService.Write(scanNotice);
+            }
+        }
         ProcessResult result;
         using (var phase = ScanDiagnostics.Begin("winget.search", cancellationToken))
         {
@@ -140,16 +156,19 @@ public sealed partial class WinGetService
             foreach (var item in applicable) item.WinGetClientVersion = clientVersion;
             using (var phase = ScanDiagnostics.Begin("winget.metadata", cancellationToken))
             {
-                var read = WinGetClientContract.IsServicingCandidate(clientVersion)
-                    ? WinGetClientContract.CacheHelp(_execute) : _execute;
                 var incompatible = new System.Collections.Concurrent.ConcurrentBag<UpdateItem>();
                 await _manifestSafety.ApplyAsync(applicable, cancellationToken, read, installedRows, incompatible.Add).ConfigureAwait(false);
-                if (await WinGetClientContract.RejectionAsync(clientVersion, read, cancellationToken).ConfigureAwait(false) is { } rejection)
+                var scanIssue = await WinGetClientContract.RejectionAsync(clientVersion, arguments, read, cancellationToken).ConfigureAwait(false)
+                    ?? await WinGetClientContract.RejectionAsync(clientVersion, InventoryArguments, read, cancellationToken).ConfigureAwait(false);
+                if (scanIssue is { } rejection)
                 {
                     foreach (var item in applicable.Where(x => x.PackageOperation == PackageOperations.Upgrade &&
                                  WinGetScopeGuard.IsOfficialSource(x.Source)))
                     {
                         item.WinGetClientIssue = rejection;
+                        if (item.HasCopyChoices)
+                            item.CopyChoices = item.CopyChoices.Select(choice => choice.Eligible
+                                ? choice with { BlockReason = rejection, ObservedBinding = null } : choice).ToArray();
                         if (!item.CanInstall) continue;
                         item.CanInstall = false;
                         item.IsSelected = false;
@@ -158,7 +177,14 @@ public sealed partial class WinGetService
                     }
                 }
                 else
+                {
                     await ResolveAlternativesAsync(applicable, incompatible.ToHashSet(), read, cancellationToken).ConfigureAwait(false);
+                    foreach (var item in applicable)
+                    {
+                        item.WinGetClientIssue = scanNotice;
+                        await CheckSelectionCapabilitiesAsync(item, silent, read, cancellationToken).ConfigureAwait(false);
+                    }
+                }
                 phase?.Complete();
             }
             ScanDiagnostics.Count("winget.returned", applicable.Length);
@@ -198,11 +224,43 @@ public sealed partial class WinGetService
     internal static bool IsClientVersion(string version) =>
         Regex.IsMatch(version, @"\Av?[0-9]+(?:\.[0-9]+){1,3}(?:[-+][a-zA-Z0-9.+-]+)?\z");
 
+    private static readonly string[] InventoryArguments = ["list", "--accept-source-agreements", "--disable-interactivity", "--nowarn"];
+
+    private static async Task CheckSelectionCapabilitiesAsync(UpdateItem item, bool silent, WinGetCommand read, CancellationToken token)
+    {
+        if (!WinGetScopeGuard.IsOfficialSource(item.Source)) return;
+        var plan = ElevatedUpdateRunner.ToPlanItem(item);
+        if (item.CanInstall && await WinGetClientContract.PlanRejectionAsync(plan,
+            BuildOperationArguments(plan, silent), read, token).ConfigureAwait(false) is { } rejection)
+        {
+            item.CanInstall = false;
+            item.IsSelected = false;
+            item.Status = LocalizationService.Text("Aggiornamento manuale", "Manual update");
+            item.ResultDetails = rejection;
+        }
+        if (!item.HasCopyChoices) return;
+        var choices = item.CopyChoices.ToArray();
+        for (var i = 0; i < choices.Length; i++)
+        {
+            var choice = choices[i];
+            if (!choice.Eligible || choice.ObservedBinding is null) continue;
+            plan.WinGetBinding = choice.ObservedBinding;
+            plan.AvailableVersion = choice.AvailableVersion;
+            if (await WinGetClientContract.PlanRejectionAsync(plan, BuildOperationArguments(plan, silent),
+                    read, token).ConfigureAwait(false) is { } reason)
+                choices[i] = choice with { BlockReason = reason, ObservedBinding = null };
+        }
+        item.CopyChoices = choices;
+        if (choices.All(choice => !choice.Eligible))
+            item.ResultDetails = LocalizationService.Text("Apri l’elenco delle copie per vedere cosa impedisce l’aggiornamento di ciascuna.",
+                "Open the installation list to see what prevents each upgrade.");
+    }
+
     private async Task<List<WinGetPackageRow>> ReadInstalledInventoryAsync(
         CancellationToken cancellationToken)
     {
         var result = await _execute(
-            ["list", "--accept-source-agreements", "--disable-interactivity", "--nowarn"],
+            InventoryArguments,
             cancellationToken,
             TimeSpan.FromMinutes(5)).ConfigureAwait(false);
         var output = Normalize(result.StandardOutput + Environment.NewLine + result.StandardError);
@@ -281,12 +339,7 @@ public sealed partial class WinGetService
     {
         if (RequiresUpgradeGuard(item)) return new(1, "", "This upgrade cannot fall back to install.") { PreflightRejected = true };
         if (ValidateTarget(item) is { } failure) return failure with { PreflightRejected = true };
-        var arguments = new List<string>
-        {
-            "install", "--id", item.Id, "--exact", "--version", item.AvailableVersion, "--source", item.Source,
-            "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity", "--nowarn"
-        };
-        if (silent) arguments.Add("--silent");
+        var arguments = BuildInstallArguments(item, silent);
         token.ThrowIfCancellationRequested();
         phase?.Invoke("winget-installer");
         token.ThrowIfCancellationRequested();
@@ -307,13 +360,14 @@ public sealed partial class WinGetService
         token.ThrowIfCancellationRequested();
         if (ValidateTarget(item) is { } failure) return failure with { PreflightRejected = true };
         phase?.Invoke("winget-preflight");
-        if (guard is not null && guard.ValidateAsync(item, token).GetAwaiter().GetResult() is { } rejected)
+        var arguments = BuildUpgradeArguments(item, silent);
+        if (guard is not null && guard.ValidateAsync(item, token, arguments).GetAwaiter().GetResult() is { } rejected)
             return rejected with { PreflightRejected = true };
         if (RequiresUpgradeGuard(item) && guard is null) return new(1, "", "This upgrade requires revalidation.") { PreflightRejected = true };
         token.ThrowIfCancellationRequested();
         phase?.Invoke("winget-installer");
         token.ThrowIfCancellationRequested();
-        var first = RunUpgrade(item, silent, execute, token);
+        var first = execute(arguments, token, TimeSpan.FromMinutes(90)).GetAwaiter().GetResult();
         if (first.Success) return first;
 
         if ((silent && first.ExitCode == ShellExecuteInstallFailed) || IsInstalledPackageMatchFailure(first))
@@ -357,10 +411,10 @@ public sealed partial class WinGetService
                 "Questo aggiornamento richiede le opzioni di installazione confermate nel piano.",
                 "This update requires the installer options confirmed in the plan.")) { PreflightRejected = true };
         phase?.Invoke("winget-preflight");
-        if (guard is not null && guard.ValidateAsync(item, token).GetAwaiter().GetResult() is { } rejected)
+        var arguments = BuildInteractiveArguments(item);
+        if (guard is not null && guard.ValidateAsync(item, token, arguments).GetAwaiter().GetResult() is { } rejected)
             return rejected with { PreflightRejected = true };
         if (RequiresUpgradeGuard(item) && guard is null) return new(1, "", "This upgrade requires revalidation.") { PreflightRejected = true };
-        var arguments = BuildInteractiveArguments(item);
         token.ThrowIfCancellationRequested();
         phase?.Invoke("winget-installer");
         token.ThrowIfCancellationRequested();
@@ -481,8 +535,21 @@ public sealed partial class WinGetService
         return [];
     }
 
-    private static ProcessResult RunUpgrade(
-        PlanItem item, bool silent, WinGetCommand execute, CancellationToken token)
+    internal static IReadOnlyList<string> BuildOperationArguments(PlanItem item, bool silent) =>
+        item.PackageOperation == PackageOperations.Install ? BuildInstallArguments(item, silent) : BuildUpgradeArguments(item, silent);
+
+    private static IReadOnlyList<string> BuildInstallArguments(PlanItem item, bool silent)
+    {
+        var arguments = new List<string>
+        {
+            "install", "--id", item.Id, "--exact", "--version", item.AvailableVersion, "--source", item.Source,
+            "--accept-package-agreements", "--accept-source-agreements", "--disable-interactivity", "--nowarn"
+        };
+        if (silent) arguments.Add("--silent");
+        return arguments;
+    }
+
+    private static IReadOnlyList<string> BuildUpgradeArguments(PlanItem item, bool silent)
     {
         var arguments = new List<string>
         {
@@ -495,8 +562,7 @@ public sealed partial class WinGetService
         if (silent || item.WinGetBinding?.MsiMajorUpgrade is { TargetPackageCode.Length: > 0 } ||
             item.WinGetBinding?.CopySelection?.TargetMsiPackageCode is not null) arguments.Add("--silent");
         AddScopeArguments(arguments, item);
-        token.ThrowIfCancellationRequested();
-        return execute(arguments, token, TimeSpan.FromMinutes(90)).GetAwaiter().GetResult();
+        return arguments;
     }
 
     private static void AddScopeArguments(List<string> arguments, PlanItem item)
@@ -513,6 +579,7 @@ public sealed partial class WinGetService
         if (binding.DependencySnapshot.Length > 0) arguments.Add("--skip-dependencies");
         arguments.AddRange(["--installer-type", binding.InstallerType]);
         if (binding.Architecture.Length > 0 && binding.Architecture != "neutral") arguments.AddRange(["--architecture", binding.Architecture]);
+        if (binding.Portable is { } portable) arguments.AddRange(["--location", portable.InstallLocation]);
         if (binding.PythonBurnTransition is { } transition)
             arguments.AddRange(["--custom", transition.CustomArguments]);
         if (WinGetScopeGuard.RequiresMachineMsiProperty(binding))
@@ -757,7 +824,7 @@ public sealed partial class WinGetService
 
     internal static bool RequiresFixedInstallerOptions(WinGetScopeBinding? binding) =>
         binding is { CopySelection: not null } or { PythonBurnTransition: not null } or { MsiMajorUpgrade: not null } or { InstallerType: "msix" }
-            or { UseNullsoftScopeSwitch: true };
+            or { UseNullsoftScopeSwitch: true } or { Portable: not null };
 
     internal static ProcessResult? ValidateTarget(PlanItem item)
     {

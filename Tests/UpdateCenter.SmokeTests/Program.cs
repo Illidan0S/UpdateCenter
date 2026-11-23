@@ -41,6 +41,18 @@ if (args is ["--app-update-detection"])
     return;
 }
 
+if (args is ["--winget-portable"])
+{
+    await WinGetPortableTests.RunAsync();
+    return;
+}
+
+if (args.Length is 2 or 3 && args[0] == "--coverage-offers-readonly")
+{
+    await CoverageInventory.RunAsync(args[1], args.ElementAtOrDefault(2));
+    return;
+}
+
 if (args is ["--coverage-native-readonly"])
 {
     await CoverageInventory.RunAsync();

@@ -53,7 +53,7 @@ internal static class ScanAggregationTests
         new() { Id = id!, Kind = kind, Name = "Fixture", Source = source, InstalledVersion = "1", AvailableVersion = "2" };
 
     private static ScanServices Sources() => new(
-        (_, _) => Task.FromResult<IReadOnlyList<UpdateItem>>([]),
+        (_, _, _) => Task.FromResult<IReadOnlyList<UpdateItem>>([]),
         _ => Task.FromResult(new QuickHardwareSnapshot(new HardwareScanResult(), new StorageHealthScanResult())),
         _ => Task.FromResult(new HardwareScanResult()),
         (_, _) => Task.FromResult(new DriverScanResult()),
@@ -166,7 +166,7 @@ internal static class ScanAggregationTests
         UpdateItem? software = null, microsoft = null, catalog = null;
         vm = new MainViewModel(Sources() with
         {
-            Software = (_, _) =>
+            Software = (_, _, _) =>
             {
                 software = Item("App", source: "software");
                 return Task.FromResult<IReadOnlyList<UpdateItem>>([software, Item("APP")]);

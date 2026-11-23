@@ -154,7 +154,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         try
         {
             var resolved = await RunnerReadOnlyWait.RunAsync(
-                token => new WinGetService().SelectCopyAsync(item, choice, token),
+                token => new WinGetService().SelectCopyAsync(item, choice, token, Settings.SilentSoftwareInstall),
                 CancellationToken.None, TimeSpan.FromSeconds(90), T("verifica della copia", "installation check"));
             ApplyCopyResolution(item, resolved);
         }
@@ -495,7 +495,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
             try
             {
                 var software = await ScanDiagnostics.ObserveAsync("provider.software",
-                    () => _scans.Software(Settings.IncludeUnknownVersions, token), token);
+                    () => _scans.Software(Settings.IncludeUnknownVersions, Settings.SilentSoftwareInstall, token), token);
                 ScanDiagnostics.Count("software.returned", software.Count);
                 await AddScanUpdatesAsync(software, token);
                 ScannedCount += software.Count;

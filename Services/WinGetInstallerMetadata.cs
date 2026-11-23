@@ -68,7 +68,9 @@ internal sealed record WinGetInstallerMetadata(string Id, string Version, IReadO
                 commonExecutionSwitches || HasExecutionSwitches(block, indent + 2),
                 Value("Custom") is "/currentuser" or "/allusers" && !otherScopeSwitches &&
                     !HasExecutionSwitches(block, indent + 2, scopeOnly: true),
-                Value("MappingDisplayName")));
+                Value("MappingDisplayName"),
+                WinGetPortableRecipe.Parse(Value("InstallerType"), Value("NestedInstallerType"), Value("InstallerUrl"),
+                    lines[..header], lines[end..], block, indent + 2)));
         }
         return new(root.GetValueOrDefault("PackageIdentifier", ""), root.GetValueOrDefault("PackageVersion", ""), variants);
     }
@@ -245,7 +247,7 @@ internal sealed record WinGetInstallerVariant(string Architecture, string Scope,
     string DisplayVersion = "", string MappingProductCode = "", bool HasVersionMapping = false,
     string MappingUpgradeCode = "", string InstallLocation = "", IReadOnlyList<WinGetPackageDependency>? Dependencies = null,
     string PackageFamilyName = "", bool HasExecutionSwitches = false, bool OnlyNullsoftScopeSwitch = false,
-    string MappingDisplayName = "")
+    string MappingDisplayName = "", WinGetPortableRecipe? Portable = null)
 {
     // Null represents a declaration outside the supported subset, never absence.
     internal bool HasDependencies => Dependencies is not { Count: 0 };

@@ -23,7 +23,12 @@ public sealed record WinGetScopeBinding(string Scope, string LocalId, string Acc
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     bool IsAlternative = false,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
-    bool UseNullsoftScopeSwitch = false);
+    bool UseNullsoftScopeSwitch = false,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    WinGetPortableBinding? Portable = null);
+
+public sealed record WinGetPortableBinding(string InstallLocation, string CommandAlias, string InstalledRelativePath,
+    string TargetRelativePath, string InstalledFileSha256, string InstalledManifestSha256, string TargetFileSha256, bool InstalledArchive);
 
 public sealed record WinGetCopySelectionBinding(int CopyCount, string SiblingsSha256, string? ExactName = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]

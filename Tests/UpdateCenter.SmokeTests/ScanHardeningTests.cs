@@ -64,7 +64,7 @@ internal static class ScanHardeningTests
         new StorageHealthScanResult { Status = "Disk-" + id });
 
     private static ScanServices EmptySources() => new(
-        (_, _) => Task.FromResult<IReadOnlyList<UpdateItem>>([]),
+        (_, _, _) => Task.FromResult<IReadOnlyList<UpdateItem>>([]),
         _ => Task.FromResult(Snapshot("current")),
         _ => Task.FromResult(new HardwareScanResult { CpuName = "CPU-repaired" }),
         (_, _) => Task.FromResult(new DriverScanResult()),
@@ -131,7 +131,7 @@ internal static class ScanHardeningTests
             return Task.FromResult(result);
         }
         vm = new MainViewModel(new ScanServices(
-            (_, ct) => Step<IReadOnlyList<UpdateItem>>("software", ct, []),
+            (_, _, ct) => Step<IReadOnlyList<UpdateItem>>("software", ct, []),
             _ => Task.FromResult(new QuickHardwareSnapshot(null, null)),
             ct => Step("hardware", ct, new HardwareScanResult()),
             (ct, _) => Step("drivers", ct, new DriverScanResult()),
@@ -151,7 +151,7 @@ internal static class ScanHardeningTests
     {
         var vm = new MainViewModel(EmptySources() with
         {
-            Software = (_, _) => throw new IOException("fixture source unavailable")
+            Software = (_, _, _) => throw new IOException("fixture source unavailable")
         });
         await vm.ScanAsync();
         if (vm.CpuName != "CPU-current" || vm.StorageHealthStatus != "Disk-current" ||

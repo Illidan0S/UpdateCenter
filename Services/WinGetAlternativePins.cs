@@ -13,10 +13,19 @@ internal static class WinGetAlternativePins
     {
         var result = await execute(["pin", "list", "--disable-interactivity", "--nowarn"], token, TimeSpan.FromSeconds(30))
             .ConfigureAwait(false);
+        if (result.ExitCode == unchecked((int)0x8A150046) && WinGetScopeGuard.IsOfficialSource(source))
+        {
+            // SOURCE_AGREEMENTS_NOT_ACCEPTED can come from an unrelated Store source.
+            // In WinGet 1.29/1.30, PinListCommand loads all pins before OpenSource;
+            // ReportPins emits this exact message before any source-filtered search.
+            var scoped = await execute(["pin", "list", "--source", "winget", "--disable-interactivity", "--nowarn"],
+                token, TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+            return scoped.Success && string.IsNullOrWhiteSpace(scoped.StandardError) && NoPins(scoped.StandardOutput.Trim());
+        }
         if (!result.Success || !string.IsNullOrWhiteSpace(result.StandardError)) return false;
         var lines = WinGetService.Normalize(result.StandardOutput).Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
             .Where(line => !string.IsNullOrWhiteSpace(line) && line.Trim() is not ("-" or "/" or "\\" or "|")).ToArray();
-        if (lines.Length == 1 && lines[0].Trim() is "There are no pins configured." or "Nessun PIN configurato.") return true;
+        if (lines.Length == 1 && NoPins(lines[0].Trim())) return true;
         if (lines.Length < 3 || !Regex.IsMatch(lines[1], @"^\s*-{5,}\s*$")) return false;
         var header = Header.Match(lines[0]);
         if (!header.Success) return false;
@@ -41,6 +50,8 @@ internal static class WinGetAlternativePins
         }
         return true;
     }
+
+    private static bool NoPins(string text) => text is "There are no pins configured." or "Nessun PIN configurato.";
 
     private static bool ReadCell(string line, Match header, string name, string? next, out string value)
     {

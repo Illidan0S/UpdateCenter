@@ -38,6 +38,7 @@ internal sealed class WinGetManifestSafetyService
         _isAdministrator = isAdministrator ?? WinGetScopeGuard.CurrentIsAdministrator;
     }
     private static readonly HttpClient Client = CreateClient();
+    private static readonly ManifestSource OfficialManifests = new(Client, () => DateTimeOffset.UtcNow);
     private static readonly Regex UpgradeBehaviorLine = new(
         "^\\s*UpgradeBehavior\\s*:\\s*([^\\s#]+)",
         RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.Multiline);
@@ -83,7 +84,7 @@ internal sealed class WinGetManifestSafetyService
                         item.IsSelected = false;
                         item.SelectedCopy = null;
                         if (installedRows is not null)
-                            await WinGetService.PrepareCopyChoicesAsync(item, installedRows, _createGuard(execute),
+                            await WinGetService.PrepareCopyChoicesAsync(item, installedRows, GuardFor(execute),
                                 inspection.Manifest, cancellationToken).ConfigureAwait(false);
                         return;
                     }
@@ -91,7 +92,7 @@ internal sealed class WinGetManifestSafetyService
                     string? unboundTechnologyReason = null;
                     if (item.CanInstall && inspection.Manifest is { } manifest)
                     {
-                        var guard = _createGuard(execute);
+                        var guard = GuardFor(execute);
                         try
                         {
                             WinGetScopeGuard.InstalledIdentity? observed = null;
@@ -122,6 +123,18 @@ internal sealed class WinGetManifestSafetyService
                     ApplySafetyClassification(item, inspection.Safety);
                     var installedScope = _readScope(item.Name, item.InstalledVersion);
                     ApplyScopeCompatibility(item, installedScope, inspection.Scope);
+                    if (item.CanInstall && inspection.RetryAt is { } retryAt)
+                    {
+                        item.CanInstall = false;
+                        item.IsSelected = false;
+                        item.HasUnverifiedInstallerMetadata = true;
+                        item.Status = LocalizationService.Text("Aggiornamento manuale", "Manual update");
+                        var local = retryAt.ToLocalTime();
+                        item.ResultDetails = LocalizationService.Text(
+                            $"GitHub ha limitato il download del manifest (HTTP 429). Ripeti la scansione dopo le {local:T} del {local:d}.",
+                            $"GitHub limited the manifest download (HTTP 429). Scan again after {local:T} on {local:d}.");
+                        return;
+                    }
                     ApplyInstallationRequirements(item, WinGetScopeGuard.AssessRequirements(
                         metadata, item.Id, item.AvailableVersion, _architecture, installedScope,
                         isAdministrator: _isAdministrator()));
@@ -159,13 +172,18 @@ internal sealed class WinGetManifestSafetyService
     }
 
     internal Task<string?> ReadInstalledManifestAsync(UpdateItem item, CancellationToken token) =>
-        _alternativeManifest(item.Id, item.InstalledVersion, token);
+        ReadVersionManifestAsync(item.Id, item.InstalledVersion, token);
+
+    internal Task<string?> ReadVersionManifestAsync(string id, string version, CancellationToken token) =>
+        _alternativeManifest(id, version, token);
+
+    internal WinGetScopeGuard GuardFor(WinGetCommand read) => _createGuard(read);
 
     internal async Task<bool> PrepareAlternativeAsync(UpdateItem item, string installedManifest, WinGetCommand execute, CancellationToken token)
     {
-        var manifest = await _alternativeManifest(item.Id, item.AvailableVersion, token).ConfigureAwait(false);
+        var manifest = await ReadVersionManifestAsync(item.Id, item.AvailableVersion, token).ConfigureAwait(false);
         if (manifest is null) return false;
-        var guard = _createGuard(execute);
+        var guard = GuardFor(execute);
         var binding = await guard.PrepareAlternativeAsync(item, manifest, token, installedManifest).ConfigureAwait(false);
         if (binding is null) return false;
         ApplyBoundRequirements(item, WinGetInstallerMetadata.Parse(manifest), binding);
@@ -240,53 +258,72 @@ internal sealed class WinGetManifestSafetyService
     private static async Task<ManifestInspection> InspectAsync(
         string packageId, string version, CancellationToken cancellationToken)
     {
-        foreach (var uri in BuildManifestUris(packageId, version))
-        {
-            for (var attempt = 0; attempt < 2; attempt++)
-            {
-                try
-                {
-                    using var response = await Client.GetAsync(uri, cancellationToken);
-                    if (response.StatusCode == HttpStatusCode.NotFound) break;
-                    if (!response.IsSuccessStatusCode)
-                    {
-                        if (attempt == 0) continue;
-                        break;
-                    }
-
-                    var manifest = await response.Content.ReadAsStringAsync(cancellationToken);
-                    var size = await ResolveDownloadSizeAsync(ParseInstallerUrls(manifest), cancellationToken);
-                    return new(ParseUpgradeSafety(manifest), size, ParseInstallerScope(manifest), manifest);
-                }
-                catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
-                {
-                    if (attempt == 0) continue;
-                }
-                catch (HttpRequestException)
-                {
-                    if (attempt == 0) continue;
-                }
-            }
-        }
-
-        return new(WinGetUpgradeSafety.Unknown, 0, "", null);
+        var (manifest, retryAt) = await OfficialManifests.ReadAsync(packageId, version, true, cancellationToken).ConfigureAwait(false);
+        if (manifest is null) return new(WinGetUpgradeSafety.Unknown, 0, "", null, retryAt);
+        var size = await ResolveDownloadSizeAsync(ParseInstallerUrls(manifest), cancellationToken).ConfigureAwait(false);
+        return new(ParseUpgradeSafety(manifest), size, ParseInstallerScope(manifest), manifest);
     }
 
-    internal static async Task<string?> ReadManifestAsync(string id, string version, CancellationToken token)
+    internal static async Task<string?> ReadManifestAsync(string id, string version, CancellationToken token) =>
+        (await OfficialManifests.ReadAsync(id, version, false, token).ConfigureAwait(false)).Manifest;
+
+    internal sealed class ManifestSource(HttpClient client, Func<DateTimeOffset> utcNow)
     {
-        foreach (var uri in BuildManifestUris(id, version))
+        private readonly object _gate = new();
+        private DateTimeOffset _retryAt;
+        private int _backoffSeconds = 30;
+
+        internal async Task<(string? Manifest, DateTimeOffset? RetryAt)> ReadAsync(string id, string version,
+            bool retryTransient, CancellationToken token)
         {
-            try
+            foreach (var uri in BuildManifestUris(id, version))
             {
-                using var response = await Client.GetAsync(uri, token).ConfigureAwait(false);
-                if (response.StatusCode == HttpStatusCode.NotFound) continue;
-                if (!response.IsSuccessStatusCode) return null;
-                return await response.Content.ReadAsStringAsync(token).ConfigureAwait(false);
+                for (var attempt = 0; attempt < (retryTransient ? 2 : 1); attempt++)
+                {
+                    token.ThrowIfCancellationRequested();
+                    lock (_gate)
+                        if (_retryAt > utcNow()) return (null, _retryAt);
+                    try
+                    {
+                        using var response = await client.GetAsync(uri, token).ConfigureAwait(false);
+                        token.ThrowIfCancellationRequested();
+                        if (response.StatusCode == HttpStatusCode.TooManyRequests)
+                            return (null, RecordRateLimit(response.Headers.RetryAfter));
+                        if (response.StatusCode == HttpStatusCode.NotFound) break;
+                        if (response.IsSuccessStatusCode)
+                        {
+                            var text = await response.Content.ReadAsStringAsync(token).ConfigureAwait(false);
+                            lock (_gate)
+                                if (_retryAt <= utcNow()) _backoffSeconds = 30;
+                            return (text, null);
+                        }
+                    }
+                    catch (HttpRequestException) { token.ThrowIfCancellationRequested(); }
+                    catch (OperationCanceledException) when (!token.IsCancellationRequested) { }
+                    if (!retryTransient) return default;
+                }
             }
-            catch (HttpRequestException) { return null; }
-            catch (OperationCanceledException) when (!token.IsCancellationRequested) { return null; }
+            return default;
         }
-        return null;
+
+        private DateTimeOffset RecordRateLimit(System.Net.Http.Headers.RetryConditionHeaderValue? header)
+        {
+            lock (_gate)
+            {
+                var now = utcNow();
+                var requested = header?.Date ?? (header?.Delta is { } delta ? now.Add(delta) : (DateTimeOffset?)null);
+                if (requested > now)
+                {
+                    if (requested > _retryAt) _retryAt = requested.Value;
+                }
+                else if (_retryAt <= now)
+                {
+                    _retryAt = now.AddSeconds(_backoffSeconds);
+                    _backoffSeconds = Math.Min(120, _backoffSeconds * 2);
+                }
+                return _retryAt;
+            }
+        }
     }
 
     internal static string ParseInstallerScope(string manifest)
@@ -461,6 +498,7 @@ internal sealed class WinGetManifestSafetyService
         return client;
     }
 
-    internal sealed record ManifestInspection(WinGetUpgradeSafety Safety, long DownloadSizeBytes, string Scope, string? Manifest);
+    internal sealed record ManifestInspection(WinGetUpgradeSafety Safety, long DownloadSizeBytes, string Scope, string? Manifest,
+        DateTimeOffset? RetryAt = null);
 
 }
