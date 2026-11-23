@@ -14,25 +14,33 @@ internal sealed partial class WinGetScopeGuard(WinGetCommand execute,
     Func<string, string?>? readDisplayVersion = null, Func<PythonBurnInventory?>? readPythonInventory = null,
     Func<TimeSpan, CancellationToken, Task>? waitBeforeRetry = null,
     Func<string, WinGetCopyEvidence?>? readCopyEvidence = null,
-    Func<string, bool?>? registrationExists = null, Func<string, string, bool>? hasUniqueBurnRegistration = null)
+    Func<string, bool?>? registrationExists = null, Func<string, string, bool>? hasUniqueBurnRegistration = null,
+    Func<string, MsixPackageRegistration?>? readMsixPackage = null,
+    Func<string, string, string, string, bool>? matchesMsiFamily = null,
+    Func<string, string, CancellationToken, Task<MsiPackageFacts?>>? readMsiPackage = null,
+    Func<string, string, string, string?>? readCopyArchitecture = null)
 {
     internal const string ReviewedClient = "v1.29.290";
     internal const string ReviewedClient130 = "v1.30.300";
     internal const string ReviewedClient130310 = "v1.30.310";
     internal static bool IsReviewedClient(string? version) =>
         version is ReviewedClient or ReviewedClient130 or ReviewedClient130310;
+    internal static bool IsSupportedClientVersion(string? version) =>
+        IsReviewedClient(version) || WinGetClientContract.IsServicingCandidate(version);
     internal static WinGetScopeGuard Native(WinGetCommand execute) =>
         Native(execute, WinGetManifestSafetyService.ReadManifestAsync);
 
     internal static WinGetScopeGuard Native(WinGetCommand execute,
-        Func<string, string, CancellationToken, Task<string?>> readManifest) => new(execute,
+        Func<string, string, CancellationToken, Task<string?>> readManifest) => new(WinGetClientContract.CacheHelp(execute),
         readManifest, CurrentSid, WinGetInstalledScopeService.Detect,
         RuntimeInformation.OSArchitecture.ToString().ToLowerInvariant(),
         readDisplayVersion: WinGetInstalledScopeService.ReadDisplayVersion,
         readPythonInventory: PythonBurnTransitionService.ReadInventory,
         waitBeforeRetry: Task.Delay, readCopyEvidence: WinGetCopyEvidenceReader.Read,
         registrationExists: WinGetInstalledScopeService.RegistrationExists,
-        hasUniqueBurnRegistration: BurnRegistrationReader.HasUniqueRegistration);
+        hasUniqueBurnRegistration: BurnRegistrationReader.HasUniqueRegistration,
+        readMsixPackage: MsixPackageRegistration.ReadCurrentUser, matchesMsiFamily: MsiRegistrationReader.MatchesFamily,
+        readMsiPackage: MsiPackageReader.ReadAsync, readCopyArchitecture: WinGetCopyEvidenceReader.ReadArchitecture);
 
     private static string CurrentSid()
     {
@@ -46,11 +54,15 @@ internal sealed partial class WinGetScopeGuard(WinGetCommand execute,
         return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
     }
 
-    internal async Task<WinGetScopeBinding?> PrepareAsync(UpdateItem item, string manifest, CancellationToken token)
+    internal async Task<WinGetScopeBinding?> PrepareAsync(UpdateItem item, string manifest, CancellationToken token,
+        Action<InstalledIdentity>? observeIdentity = null)
     {
         if (!item.CanInstall || item.PackageOperation != PackageOperations.Upgrade || !IsOfficialSource(item.Source)) return null;
         if (PythonBurnTransitionService.IsCandidate(item.Id))
             return await PreparePythonAsync(item, manifest, token).ConfigureAwait(false);
+        var metadata = WinGetInstallerMetadata.Parse(manifest);
+        if (metadata is not null && CanBindMsix(metadata))
+            return await PrepareMsixAsync(item, manifest, token).ConfigureAwait(false);
         var scope = readScope(item.Name, item.InstalledVersion);
         if (scope == "ambiguous") return null;
         var sid = readSid();
@@ -68,9 +80,9 @@ internal sealed partial class WinGetScopeGuard(WinGetCommand execute,
         }
         if (identity is null || identity.Name != item.Name || identity.Version != item.InstalledVersion ||
             identity.Scope != scope || readSid() != sid) return null;
+        observeIdentity?.Invoke(identity);
         var copy = readCopyEvidence?.Invoke(identity.LocalId);
         if (readCopyEvidence is not null && (copy is null || !WinGetCopyEvidenceReader.Valid(copy))) return null;
-        var metadata = WinGetInstallerMetadata.Parse(manifest);
         var unspecified = copy is not null && metadata?.Installers.All(x => x.Scope.Length == 0) == true;
         if (copy is not null) copy = copy with { UnspecifiedScope = unspecified };
         var selection = Select(manifest, item.Id, item.AvailableVersion, scope, identity.Architecture, identity.LocalId, unspecified);
@@ -80,6 +92,8 @@ internal sealed partial class WinGetScopeGuard(WinGetCommand execute,
             selection = (recipe.Type, WinGetUpgradeSafety.Safe);
             installedType = identity.InstallerType;
         }
+        if (selection is null && metadata is not null && copy?.MsiRegistration is not null)
+            return await TryPrepareMsiMajorAsync(item, manifest, metadata, identity, copy, sid, clientVersion, token).ConfigureAwait(false);
         if (selection is null || !InstalledTechnologyMatches(identity.InstallerType, selection.Value.Type)) return null;
         var binding = new WinGetScopeBinding(scope, identity.LocalId, sid, clientVersion, Digest(manifest), selection.Value.Type,
             identity.Architecture, selection.Value.Safety.ToString(),
@@ -123,6 +137,23 @@ internal sealed partial class WinGetScopeGuard(WinGetCommand execute,
         if (manifest is null) return Failure();
         var metadata = WinGetInstallerMetadata.Parse(manifest);
         if (metadata is null || metadata.Id != item.Id || metadata.Version != item.AvailableVersion) return Failure();
+        if (item.WinGetBinding is { IsAlternative: true } alternative)
+        {
+            if (!ValidBinding(alternative) ||
+                await PrepareAlternativeAsync(new RunnerPlanItem(item).ToUpdateItem(), manifest, token).ConfigureAwait(false) != alternative ||
+                !await WinGetAlternativePins.AllowsAsync(item.Id, item.Source, item.AvailableVersion, alternative.LocalId,
+                    execute, token).ConfigureAwait(false)) return Failure();
+            var requirements = AssessRequirements(metadata, item.Id, item.AvailableVersion, architecture, alternative.Scope,
+                alternative, windowsVersion, (isAdministrator ?? CurrentIsAdministrator)());
+            return requirements.CanContinue ? null : new(1, "", requirements.Message);
+        }
+        if (item.WinGetBinding?.CopySelection is not null)
+        {
+            var selected = await ResolveSelectedCopyAsync(new RunnerPlanItem(item).ToUpdateItem(), item.WinGetBinding.LocalId,
+                manifest, null, token).ConfigureAwait(false);
+            return selected is not null && selected.Name == item.Name && selected.InstalledVersion == item.InstalledVersion &&
+                selected.WinGetBinding == item.WinGetBinding ? null : Failure();
+        }
         if (PythonBurnTransitionService.IsCandidate(item.Id) || item.WinGetBinding?.PythonBurnTransition is not null)
         {
             if (item.WinGetBinding is not { PythonBurnTransition: not null } python || !ValidBinding(python)) return Failure();
@@ -135,6 +166,10 @@ internal sealed partial class WinGetScopeGuard(WinGetCommand execute,
             if (current is null || !MatchesRegisteredCategory(python, current.RegisteredInstallerCategory ?? "")) return Failure();
             return current with { RegisteredInstallerCategory = python.RegisteredInstallerCategory } == python ? null : Failure();
         }
+        if (item.WinGetBinding?.MsiMajorUpgrade is not null)
+            return await ValidateMsiMajorAsync(item, manifest, token).ConfigureAwait(false);
+        if (item.WinGetBinding?.InstallerType == "msix")
+            return await ValidateMsixAsync(item, manifest, token).ConfigureAwait(false);
         if (item.WinGetBinding is not { } binding)
         {
             if (item.WinGetVerification is { } expected &&
@@ -169,10 +204,8 @@ internal sealed partial class WinGetScopeGuard(WinGetCommand execute,
                 return new(1, "", LocalizationService.Text(
                     "La copia Windows Installer richiede una ricetta MSI vincolata alla sua registrazione.",
                     "The Windows Installer copy requires an MSI recipe bound to its registration."));
-            if (installed.InstallerType.Length > 0 && PlatformCandidates(metadata, architecture, windowsVersion)
-                    .Where(x => x.Scope.Length == 0 || x.Scope == installed.Scope)
-                    .Any(x => !InstalledTechnologyMatches(installed.InstallerType, x.Type)))
-                return Failure();
+            if (UnboundTechnologyRejection(installed, metadata) is { } technologyReason)
+                return new(1, "", technologyReason);
             if (currentCopy is not null)
             {
                 var mapped = metadata.Installers.Where(x => x.Scope.Length == 0 || x.Scope == installed.Scope)
@@ -252,6 +285,14 @@ internal sealed partial class WinGetScopeGuard(WinGetCommand execute,
             return new(WinGetRequirementState.Unknown, false, LocalizationService.Translate(LocalizationService.WinGetRequirementsUnavailableMessage));
 
         var candidates = PlatformCandidates(metadata, architecture, windowsVersion).ToArray();
+        if (binding?.InstallerType == "msix")
+        {
+            var supported = binding.Architecture == architecture && ValidBinding(binding) &&
+                MsixRequirementsMatch(metadata, binding, windowsVersion ?? Environment.OSVersion.Version);
+            return supported
+                ? new(WinGetRequirementState.Supported, true, LocalizationService.Translate(LocalizationService.WinGetRequirementsSupportedMessage))
+                : new(WinGetRequirementState.ManualRequired, false, LocalizationService.Translate(LocalizationService.WinGetPlatformUnsupportedMessage));
+        }
         if (binding is not null)
             candidates = candidates.Where(x => x.Scope == (binding.CopyEvidence?.UnspecifiedScope == true ? "" : binding.Scope) && x.Type == binding.InstallerType &&
                 (binding.Architecture.Length == 0 || x.Architecture == binding.Architecture)).ToArray();
@@ -268,8 +309,8 @@ internal sealed partial class WinGetScopeGuard(WinGetCommand execute,
         if (candidates.Any(x => x.Type is "msi" or "wix") &&
             (binding?.CopyEvidence?.MsiRegistration is null || !ValidBinding(binding)))
             return new(WinGetRequirementState.ManualRequired, false, LocalizationService.Text(
-                "Identità MSI non dimostrata: occorre una registrazione Windows Installer coerente con copia, account, versione e ambito. Il solo registro ARP non autorizza l'aggiornamento o un cambio di tecnologia.",
-                "MSI identity is not proven: a Windows Installer registration must agree with the installation, account, version and scope. An ARP entry alone does not authorize an upgrade or a technology change."));
+                "Identità MSI non dimostrata: occorre una registrazione Windows Installer coerente con copia, account, versione e ambito. Se il codice prodotto cambia, UpdateCenter deve anche verificare nel pacchetto la regola che sostituisce questa copia.",
+                "MSI identity is not proven: a Windows Installer registration must agree with the installation, account, version and scope. When the product code changes, UpdateCenter must also verify the rule in the MSI that replaces this installation."));
 
         // Only an exact, singular traditional machine recipe uses WinGet's reviewed
         // ShellExecute runas path. The user runner and its original account stay unchanged.
@@ -299,10 +340,10 @@ internal sealed partial class WinGetScopeGuard(WinGetCommand execute,
         if (isAdministrator && candidates.Any(x => x.Elevation.Equals("elevationProhibited", StringComparison.OrdinalIgnoreCase)))
             return new(WinGetRequirementState.ManualRequired, false, LocalizationService.Translate(LocalizationService.WinGetElevationProhibitedMessage));
 
-        if (binding is null && candidates.All(x => x.Type is "msix" or "appx"))
+        if (binding is null && candidates.Any(x => x.Type is "msix" or "appx"))
             return new(WinGetRequirementState.ManualRequired, false, LocalizationService.Text(
-                "Pacchetto MSIX/AppX: il runner non supporta ancora la verifica della famiglia del pacchetto installato.",
-                "MSIX/AppX package: the runner cannot yet verify the installed package family."));
+                "Il pacchetto offre una variante MSIX/AppX. Impossibile confermare un aggiornamento compatibile della stessa famiglia per l'utente.",
+                "The package offers an MSIX/AppX variant. A compatible upgrade of the same package family for this user could not be confirmed."));
 
         // Absence of a declaration is not evidence that no privilege, package
         // service, dependency or installer-specific condition will be required.
@@ -359,6 +400,16 @@ internal sealed partial class WinGetScopeGuard(WinGetCommand execute,
             (!TryWindowsVersion(x.MinimumOSVersion, out var minimum) || os >= minimum));
     }
 
+    internal string? UnboundTechnologyRejection(InstalledIdentity installed, WinGetInstallerMetadata metadata)
+    {
+        var mismatch = installed.InstallerType.Length > 0 && PlatformCandidates(metadata, architecture, windowsVersion)
+            .Where(x => x.Scope.Length == 0 || x.Scope == installed.Scope)
+            .Any(x => !InstalledTechnologyMatches(installed.InstallerType, x.Type));
+        return mismatch ? LocalizationService.Text(
+            $"La copia è registrata come {installed.InstallerType}. Per questa destinazione WinGet può scegliere un installer che UpdateCenter non sa verificare sulla stessa copia.",
+            $"The installation is registered as {installed.InstallerType}. WinGet could select an installer that UpdateCenter cannot verify against the same installation.") : null;
+    }
+
     private static bool InstalledTechnologyMatches(string installed, string candidate) => installed switch
     {
         "" => true,
@@ -371,7 +422,7 @@ internal sealed partial class WinGetScopeGuard(WinGetCommand execute,
     private static bool MatchesRegisteredCategory(WinGetScopeBinding binding, string observed) =>
         InstalledTechnologyMatches(observed, binding.InstallerType) &&
         (binding.RegisteredInstallerCategory == observed ||
-         binding.RegisteredInstallerCategory is null && (observed.Length == 0 || binding.ClientVersion != ReviewedClient130310));
+         binding.RegisteredInstallerCategory is null && (observed.Length == 0 || binding.ClientVersion is ReviewedClient or ReviewedClient130));
     private static bool TryWindowsVersion(string value, out Version version)
     {
         version = new Version(0, 0, 0, 0);
@@ -424,11 +475,20 @@ internal sealed partial class WinGetScopeGuard(WinGetCommand execute,
             return Unavailable();
         if (binding.PythonBurnTransition is not null)
             return await VerifyPythonAsync(item, token).ConfigureAwait(false);
-        var identity = await ReadIdentity(item.Id, item.Source, binding.Scope, token).ConfigureAwait(false);
+        if (binding.MsiMajorUpgrade is not null)
+            return await VerifyMsiMajorAsync(item, token).ConfigureAwait(false);
+        if (binding.InstallerType == "msix")
+            return await VerifyMsixAsync(item, token).ConfigureAwait(false);
+        if (binding.CopySelection is not null && !await SiblingsUnchanged(item, binding, token).ConfigureAwait(false)) return Unavailable();
+        Task<InstalledIdentity?> ReadBound() => binding.CopySelection is { } chosen
+            ? ReadSelectedIdentity(item.Id, item.Source, binding.Scope, chosen.ExactName, token,
+                chosen.UseLocalId ? binding.LocalId : null)
+            : ReadIdentity(item.Id, item.Source, binding.Scope, token);
+        var identity = await ReadBound().ConfigureAwait(false);
         if (identity is null || identity.LocalId != binding.LocalId || identity.Scope != binding.Scope ||
             !MatchesRegisteredCategory(binding, identity.InstallerType) ||
             (binding.InstalledType.Length > 0 && identity.InstallerType != binding.InstalledType) ||
-            (binding.Architecture.Length > 0 && identity.Architecture != binding.Architecture) || readSid() != binding.AccountSid) return Unavailable();
+            (binding.Architecture.Length > 0 && !ArchitectureMatches(binding, identity)) || readSid() != binding.AccountSid) return Unavailable();
         // Some applications include the version in their DisplayName; LocalId is the
         // continuity evidence. A changed ARP key cannot be reported as this copy.
         var manifest = await readManifest(item.Id, item.AvailableVersion, token).ConfigureAwait(false);
@@ -458,6 +518,7 @@ internal sealed partial class WinGetScopeGuard(WinGetCommand execute,
             copy.MsiRegistration is not null || copy.DisplayVersion != rawDisplayVersion)) return Unavailable();
         if (binding.CopyEvidence?.MsiRegistration is { } approvedMsi &&
             (copy?.MsiRegistration is not { } currentMsi || !WinGetCopyEvidenceReader.Valid(copy) ||
+             binding.CopySelection?.TargetMsiPackageCode is { } targetCode && !MsiPackageFacts.SameCode(targetCode, currentMsi.PackageCode) ||
              !MsiRegistrationReader.Matches(currentMsi, binding.LocalId, rawDisplayVersion ?? "", binding.AccountSid) ||
              currentMsi.Context != approvedMsi.Context || currentMsi.UserSid != approvedMsi.UserSid ||
              currentMsi.Language != approvedMsi.Language)) return Unavailable();
@@ -479,8 +540,9 @@ internal sealed partial class WinGetScopeGuard(WinGetCommand execute,
             $"providerMatches={providerMatches}; mappedMatches={mappedMatches}; executableMatches={executableMatches}; " +
             $"PE={copy?.ExecutablePath}; PEProductVersion={copy?.ProductVersion}; LocalId={identity.LocalId}";
         if (binding.CopyEvidence is not null && (copy != readCopyEvidence?.Invoke(binding.LocalId) ||
-            await ReadIdentity(item.Id, item.Source, "", token).ConfigureAwait(false) != identity)) return Unavailable();
-        if (await ReadIdentity(item.Id, item.Source, binding.Scope, token).ConfigureAwait(false) != identity ||
+            (binding.CopySelection is not null ? !await SiblingsUnchanged(item, binding, token).ConfigureAwait(false) :
+                await ReadIdentity(item.Id, item.Source, "", token).ConfigureAwait(false) != identity))) return Unavailable();
+        if (await ReadBound().ConfigureAwait(false) != identity ||
             readSid() != binding.AccountSid || !await ClientMatches(binding.ClientVersion, token).ConfigureAwait(false)) return Unavailable();
 
         return evidence;
@@ -512,55 +574,45 @@ internal sealed partial class WinGetScopeGuard(WinGetCommand execute,
         return safety == WinGetUpgradeSafety.UpgradeUnsupported ? null : (applicable[0].Type, safety);
     }
 
-    internal static string? ClientCompatibilityMessage(string version)
-    {
-        if (IsReviewedClient(version)) return null;
-        return WinGetService.IsClientVersion(version)
-            ? LocalizationService.Text(
-                $"WinGet {version} non è validato per gli aggiornamenti automatici. Versioni validate: {ReviewedClient}, {ReviewedClient130}, {ReviewedClient130310}.",
-                $"WinGet {version} is not validated for automatic upgrades. Validated versions: {ReviewedClient}, {ReviewedClient130}, {ReviewedClient130310}.")
-            : LocalizationService.Text(
-                "La versione di WinGet non è verificabile. Aggiornamento automatico bloccato.",
-                "The WinGet version could not be verified. Automatic upgrade blocked.");
-    }
-
     private async Task<string?> ReadClientVersionAsync(CancellationToken token)
     {
         var result = await execute(["--version"], token, TimeSpan.FromSeconds(15)).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
         var observed = result.StandardOutput.Trim();
-        return result.Success && IsReviewedClient(observed) ? observed : null;
+        return result.Success && await WinGetClientContract.RejectionAsync(observed, execute, token).ConfigureAwait(false) is null
+            ? observed : null;
     }
 
     internal async Task<ProcessResult?> CheckClientAsync(string? approved, CancellationToken token = default)
     {
-        if (!IsReviewedClient(approved)) return new(1, "", LocalizationService.Text(
+        if (!IsSupportedClientVersion(approved)) return new(1, "", LocalizationService.Text(
             "Il piano non contiene una versione WinGet validata e congelata. Ripeti la scansione e il consenso.",
             "The plan does not contain a validated, frozen WinGet version. Scan again and renew consent."));
         var result = await execute(["--version"], token, TimeSpan.FromSeconds(15)).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
         if (!result.Success) return Failure();
         var observed = result.StandardOutput.Trim();
-        if (ClientCompatibilityMessage(observed) is { } rejection) return new(1, "", rejection);
-        return observed == approved ? null : new(1, "", LocalizationService.Text(
+        if (observed != approved) return new(1, "", LocalizationService.Text(
             $"WinGet è cambiato da {approved} a {observed} dopo la preparazione del piano. Ripeti la scansione e il consenso.",
             $"WinGet changed from {approved} to {observed} after the plan was prepared. Scan again and renew consent."));
+        return await WinGetClientContract.RejectionAsync(observed, execute, token).ConfigureAwait(false) is { } rejection
+            ? new(1, "", rejection) : null;
     }
 
     private async Task<bool> ClientMatches(string approved, CancellationToken token) =>
         await CheckClientAsync(approved, token).ConfigureAwait(false) is null;
 
     private async Task<InstalledIdentity?> ReadIdentity(string id, string source, string scope, CancellationToken token,
-        bool requireDependencyRegistration = false)
+        bool requireDependencyRegistration = false, bool allowMsix = false)
     {
         var arguments = new List<string> { "list", "--id", id, "--exact", "--source", source };
         if (scope.Length > 0) arguments.AddRange(["--scope", scope]);
         arguments.AddRange(["--details", "--disable-interactivity", "--nowarn"]);
         var result = await execute(arguments, token, TimeSpan.FromSeconds(45)).ConfigureAwait(false);
-        return result.Success ? ParseIdentity(result.StandardOutput, id, requireDependencyRegistration ? source : null) : null;
+        return result.Success ? ParseIdentity(result.StandardOutput, id, requireDependencyRegistration ? source : null, allowMsix) : null;
     }
 
-    internal static InstalledIdentity? ParseIdentity(string output, string expectedId, string? dependencySource = null)
+    internal static InstalledIdentity? ParseIdentity(string output, string expectedId, string? dependencySource = null, bool allowMsix = false)
     {
         output = Regex.Replace(output, "\\x1B(?:[@-Z\\\\-_]|\\[[0-?]*[ -/]*[@-~])", "").Replace("\r", "", StringComparison.Ordinal);
         var headers = Regex.Matches(output, @"(?m)^(\S[^\n]*) \[([^\]\n]+)\]$");
@@ -574,6 +626,10 @@ internal sealed partial class WinGetScopeGuard(WinGetCommand execute,
         var local = Field("Local Identifier|Identificatore locale");
         var scope = Field("Installed Scope|Ambito installazione")?.ToLowerInvariant();
         var arch = Field("Installed Architecture|Architettura installata", true)?.ToLowerInvariant();
+        if (allowMsix && dependencySource is null && local?.StartsWith(@"MSIX\", StringComparison.Ordinal) == true)
+            return ParseMsixIdentity(headers[0].Groups[1].Value, version, local, Field("Installed Scope|Ambito installazione", true),
+                arch, Field("Installer Type|Installer Category|Categoria programma di installazione"),
+                Field("Package Family Name|Nome della famiglia di pacchetti"));
         if (string.IsNullOrWhiteSpace(version) || local is null || scope is not ("user" or "machine") ||
             arch is null || arch is not ("" or "x64" or "x86" or "arm64" or "arm" or "neutral") || !ValidLocalId(local, scope)) return null;
         var type = Field("Installer Type|Installer Category|Categoria programma di installazione", true)?.ToLowerInvariant();
@@ -590,8 +646,12 @@ internal sealed partial class WinGetScopeGuard(WinGetCommand execute,
         return new(headers[0].Groups[1].Value, version, local, scope, arch, type, publisher);
     }
 
-    internal static bool ValidBinding(WinGetScopeBinding b) => b.Scope is "user" or "machine" &&
-        ValidLocalId(b.LocalId, b.Scope) && ValidSid(b.AccountSid) && IsReviewedClient(b.ClientVersion) &&
+    internal static bool ValidBinding(WinGetScopeBinding b) => (!b.IsAlternative || ValidAlternativeBinding(b)) &&
+        (!b.UseNullsoftScopeSwitch || b.IsAlternative && b.InstallerType == "nullsoft" && b.Scope is "user" or "machine") &&
+        ValidCopySelection(b) && (b.InstallerType == "msix"
+        ? b.MsiMajorUpgrade is null && ValidMsixBinding(b)
+        : b.Scope is "user" or "machine" &&
+        ValidLocalId(b.LocalId, b.Scope) && ValidSid(b.AccountSid) && IsSupportedClientVersion(b.ClientVersion) &&
         Regex.IsMatch(b.ManifestSha256 ?? "", "^[A-F0-9]{64}$") &&
         b.InstallerType is "exe" or "inno" or "nullsoft" or "burn" or "msi" or "wix" &&
         (b.RegisteredInstallerCategory is null || b.RegisteredInstallerCategory.Length > 0 &&
@@ -609,7 +669,8 @@ internal sealed partial class WinGetScopeGuard(WinGetCommand execute,
         b.DependencySnapshot is not null && (b.DependencySnapshot.Length == 0 ||
             b.Scope == "machine" && b.CopyEvidence is not null && b.PythonBurnTransition is null &&
             WinGetDependencyPolicy.ValidSnapshot(b)) &&
-        (b.PythonBurnTransition is null || b.CopyEvidence is null && PythonBurnTransitionService.ValidBinding(b));
+        (b.PythonBurnTransition is null || b.CopyEvidence is null && PythonBurnTransitionService.ValidBinding(b)) &&
+        (b.MsiMajorUpgrade is null || ValidMsiMajorBinding(b)));
 
     private static bool CertainlyLowerTarget(string target, WinGetScopeBinding binding, WinGetInstallerMetadata metadata, WinGetCopyEvidence copy)
     {
@@ -689,7 +750,7 @@ internal sealed partial class WinGetScopeGuard(WinGetCommand execute,
     }
 
     private static bool ValidSid(string? sid) => sid is not null && Regex.IsMatch(sid, @"^S-1-\d+(?:-\d+)+$");
-    private static bool ValidLocalId(string? local, string scope) => local is not null && local.Length <= 1024 &&
+    internal static bool ValidLocalId(string? local, string scope) => scope is "user" or "machine" && local is not null && local.Length <= 1024 &&
         !local.Any(char.IsControl) && Regex.IsMatch(local, @"^ARP\\" + (scope == "user" ? "User" : "Machine") + @"\\(?:X64|X86|Arm64|Arm)\\[^\\]+$");
     internal static string Digest(string manifest) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(manifest)));
     internal static bool IsOfficialSource(string? source) => string.Equals(source, "winget", StringComparison.OrdinalIgnoreCase);

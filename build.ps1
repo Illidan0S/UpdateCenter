@@ -63,7 +63,7 @@ COMPATIBILITA
 - Destinazione tecnica Windows x64 dalla build 17763. Il pacchetto include .NET 10 Desktop.
 - Avvio e scansione osservati su Windows 11 Pro Insider (build 26320).
 - Le release stabili di Windows 11 e le edizioni Windows 10 LTSC elencate da Microsoft per .NET 10 restano da validare per la versione $packageVersion.
-- Per gli aggiornamenti software automatici serve App Installer con WinGet v1.29.290, v1.30.300 o v1.30.310.
+- Per gli aggiornamenti software automatici serve App Installer. Sono ammessi WinGet v1.29.290, v1.30.300 e v1.30.310, oltre alle patch stabili successive a 1.29.290 del ramo 1.29 e a 1.30.310 del ramo 1.30 che superano i controlli dei comandi sul PC.
 - UAC con runner elevato, installazione driver tramite Windows Update e aggiornamento dell'app restano da validare sul candidato $packageVersion.
 
 1. Avvia UpdateCenter.exe.

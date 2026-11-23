@@ -55,7 +55,7 @@ internal static class PythonBurnTransitionService
         Version windows, bool administrator, string clientVersion)
     {
         var recipes = Recipes(item.Id, item.InstalledVersion, item.AvailableVersion, oldManifest, targetManifest);
-        if (recipes is not { } pair || !WinGetScopeGuard.IsReviewedClient(clientVersion) ||
+        if (recipes is not { } pair || !WinGetScopeGuard.IsSupportedClientVersion(clientVersion) ||
             architecture != "x64" || windows < new Version(10, 0, 17763) || administrator ||
             identity is null || identity.Name != item.Name || identity.Version != item.InstalledVersion ||
             !Matches(inventory, identity, pair.Old, item.InstalledVersion, sid)) return null;
@@ -107,7 +107,7 @@ internal static class PythonBurnTransitionService
     internal static bool ValidBinding(WinGetScopeBinding binding)
     {
         var t = binding.PythonBurnTransition;
-        return t is not null && WinGetScopeGuard.IsReviewedClient(binding.ClientVersion) &&
+        return t is not null && WinGetScopeGuard.IsSupportedClientVersion(binding.ClientVersion) &&
             binding.Scope == "user" && binding.Architecture == "x64" && binding.InstallerType == "burn" &&
             binding.Safety == "Safe" && binding.ElevationRequirement == "" && binding.ManifestSha256 == TargetManifest &&
             t.OldManifestSha256 == OldManifest && t.UpgradeCode == UpgradeCode && t.ProviderKey == Provider &&

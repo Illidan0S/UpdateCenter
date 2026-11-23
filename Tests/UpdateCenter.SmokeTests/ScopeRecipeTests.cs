@@ -12,7 +12,7 @@ internal static class ScopeRecipeTests
         var tests = new Func<Task>[] { ExactCopyAndContext, WrongCopyOrScope, AmbiguousRecipe,
             TechnologyCannotChange, FrozenConsent, DriftBeforeDispatch, DowngradeAndOpaqueVersion,
             BlockedWithoutDispatch, CancelledBeforeDispatch, PostInstallContinuity, PortableDependenciesStayWithPortable,
-            UnboundRemovalRequiresUnchangedConsent };
+            UnboundRemovalRequiresUnchangedConsent, AlternativeRequiresMatchingRegisteredCopy };
         foreach (var test in tests)
         {
             try { await test(); Console.WriteLine("PASS " + test.Method.Name); }
@@ -117,6 +117,12 @@ internal static class ScopeRecipeTests
 
     private static async Task TechnologyCannotChange()
     {
+        var portable = new Fixture("user") { Category = "portable" };
+        portable.Manifest = "PackageIdentifier: Fixture.Tool\nPackageVersion: 2.0\nInstallerType: zip\n" +
+            "NestedInstallerType: portable\nInstallers:\n- Architecture: x64\n  InstallerUrl: https://example.invalid/tool.zip\n";
+        var scanned = await portable.Scan();
+        Check(!scanned.CanInstall && !scanned.IsSelected && scanned.ResultDetails.Contains("portable", StringComparison.Ordinal),
+            "The checkbox allowed a portable recipe the existing preflight cannot manage");
         foreach (var type in new[] { "msi", "msix", "", "unknown" })
         { var f = new Fixture { Category = type }; Check(await f.Binding() is null, "Unproven technology accepted"); }
         var g = new Fixture(); g.Manifest = g.Manifest.Replace("InstallerType: nullsoft", "InstallerType: wix");
@@ -209,6 +215,47 @@ internal static class ScopeRecipeTests
         }
     }
 
+    private static async Task AlternativeRequiresMatchingRegisteredCopy()
+    {
+        var f = new Fixture("user") { Arch = "" };
+        f.Manifest = "PackageIdentifier: Fixture.Tool\nPackageVersion: 2.0\nInstallers:\n" + f.Recipe;
+        var oldManifest = f.Manifest.Replace("PackageVersion: 2.0", "PackageVersion: 1.0");
+        string? localArchitecture = "x64";
+        var guard = new WinGetScopeGuard(f.Read, (_, _, _) => Task.FromResult<string?>(oldManifest),
+            () => Sid, (_, _) => "user", "x64", isAdministrator: () => false,
+            readCopyEvidence: _ => f.Copy, readCopyArchitecture: (_, _, _) => localArchitecture);
+        Task<WinGetScopeBinding?> Prepare() => guard.PrepareAlternativeAsync(f.Item(), f.Manifest, default);
+
+        var binding = await Prepare();
+        Check(binding is { IsAlternative: true, Architecture: "x64", InstallerType: "nullsoft" },
+            "The installed executable and both manifests identify the same x64 installer");
+        var item = f.Item();
+        item.WinGetBinding = binding;
+        var plan = ElevatedUpdateRunner.ToPlanItem(item);
+        Check(await guard.AlternativeDispatchStillCurrentAsync(plan, default), "Expected the approved copy before launch");
+        var dispatched = false;
+        var refusal = await WinGetService.ExecutePinnedAsync(plan, ["upgrade", "--id", item.Id], default, TimeSpan.FromSeconds(1),
+            (args, ct, timeout) =>
+            {
+                if (args[0] == "pin")
+                {
+                    f.Key = "DifferentRegistration";
+                    return Task.FromResult(new ProcessResult(0, "There are no pins configured.", ""));
+                }
+                dispatched |= args[0] == "upgrade";
+                return f.Read(args, ct, timeout);
+            }, guard);
+        Check(refusal.PreflightRejected && !dispatched, "Swapping the sole registration after consent must prevent dispatch");
+        f.Key = "Fixture";
+        localArchitecture = null;
+        Check(await Prepare() is null, "A catalogue architecture alone cannot identify the installed executable");
+        localArchitecture = "x86";
+        Check(await Prepare() is null, "A different native architecture must not be replaced");
+        localArchitecture = "x64";
+        oldManifest = oldManifest.Replace("ProductCode: Fixture", "ProductCode: DifferentProduct");
+        Check(await Prepare() is null, "A stale installed manifest for another product cannot prove the channel");
+    }
+
     private sealed class Fixture
     {
         internal string ObservedScope, Key = "Fixture", Arch = "x64", Category = "exe", Version = "1.0", Target = "2.0", Account = Sid;
@@ -236,7 +283,13 @@ internal static class ScopeRecipeTests
             return item;
         }
         internal async Task<PlanItem> Prepare() { var item = Item(); item.WinGetBinding = await Binding(); Check(item.WinGetBinding is not null, "Exact recipe recovery unavailable"); return ElevatedUpdateRunner.ToPlanItem(item); }
-        private Task<ProcessResult> Read(IReadOnlyList<string> args, CancellationToken token, TimeSpan timeout)
+        internal Task<ProcessResult> Read(IReadOnlyList<string> args, CancellationToken token, TimeSpan timeout)
+        {
+            if (args[0] == "show") return Task.FromResult(new ProcessResult(0,
+                $"Found Fixture [Fixture.Tool]\nVersion: 2.0\nInstaller:\n  Installer Type: nullsoft\n  Installer Url: https://example.invalid/tool.exe\n  Installer SHA256: {new string('A', 64)}", ""));
+            return ReadIdentity(args, token);
+        }
+        private Task<ProcessResult> ReadIdentity(IReadOnlyList<string> args, CancellationToken token)
         { token.ThrowIfCancellationRequested(); return Task.FromResult(new ProcessResult(0, args[0] == "--version" ? WinGetScopeGuard.ReviewedClient :
             $"Fixture [Fixture.Tool]\nVersion: {Version}\nLocal Identifier: {Local}\nInstalled Scope: {ObservedScope}\nInstalled Architecture: {Arch}\nInstaller Type: {Category}\n", "")); }
         internal Task<ProcessResult> Dispatch(IReadOnlyList<string> args, CancellationToken token, TimeSpan timeout) { token.ThrowIfCancellationRequested(); Commands.Add(args.ToArray()); return Task.FromResult(new ProcessResult(0, "fixture only", "")); }

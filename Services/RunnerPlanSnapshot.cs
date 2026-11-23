@@ -39,7 +39,7 @@ internal sealed class RunnerPlanSnapshot
         {
             var item = frozen.ToPlanItem();
             ValidateItem(item, requireAdministrator);
-            if (interactive && item.WinGetBinding?.PythonBurnTransition is not null) throw Invalid();
+            if (interactive && WinGetService.RequiresFixedInstallerOptions(item.WinGetBinding)) throw Invalid();
             if (!identities.Add(item.Kind + "\u001f" + item.Id)) throw Invalid();
         }
     }
@@ -59,6 +59,14 @@ internal sealed class RunnerPlanSnapshot
             if (item.TryGetValue("WinGetBinding", out var binding) && binding.ValueKind != JsonValueKind.Null)
             {
                 var constraints = Fields(binding, "Scope", "LocalId", "AccountSid", "ClientVersion", "ManifestSha256", "InstallerType", "Architecture", "Safety");
+                if (constraints.TryGetValue("CopySelection", out var selection) && selection.ValueKind != JsonValueKind.Null)
+                    Fields(selection, "CopyCount", "SiblingsSha256");
+                if (constraints.TryGetValue("MsiMajorUpgrade", out var major) && major.ValueKind != JsonValueKind.Null)
+                {
+                    var evidence = Fields(major, "PayloadSha256", "TargetProductCode", "UpgradeCode");
+                    if (evidence.ContainsKey("TargetPackageCode"))
+                        Fields(major, "TargetPackageCode", "TargetLanguage", "OtherRemovalFamily", "PinMachineContext");
+                }
                 if (constraints.TryGetValue("PythonBurnTransition", out var transition) && transition.ValueKind != JsonValueKind.Null)
                     Fields(transition, "OldManifestSha256", "TargetLocalId", "UpgradeCode", "ProviderKey", "InstallPath", "FeatureNames",
                         "ExecutableSha256", "WindowedExecutableSha256", "UserPathSha256", "CustomArguments", "LauncherStateSha256");
@@ -102,6 +110,7 @@ internal sealed class RunnerPlanSnapshot
             item.PackageOperation is not (PackageOperations.Upgrade or PackageOperations.Install)) throw Invalid();
         var driver = item.Kind == nameof(UpdateKind.Driver);
         if (driver && item.WinGetClientVersion.Length != 0) throw Invalid();
+        if (item.ChosenLocalId != (item.WinGetBinding?.CopySelection is null ? null : item.WinGetBinding.LocalId)) throw Invalid();
         if (item.WinGetVerification is { } verification &&
             (driver || item.WinGetBinding is not null || !WinGetScopeGuard.ValidVerificationBinding(verification))) throw Invalid();
         if (item.WinGetBinding is { } binding && (driver || !WinGetScopeGuard.ValidBinding(binding) ||
@@ -194,6 +203,7 @@ internal sealed class RunnerPlanItem
         InstalledVersion = item.InstalledVersion, AvailableVersion = item.AvailableVersion, PackageOperation = item.PackageOperation,
         WinGetClientVersion = item.WinGetClientVersion,
         RemovalManifestSha256 = item.RemovalManifestSha256,
+        ChosenLocalId = item.ChosenLocalId,
         WinGetBinding = item.WinGetBinding,
         WinGetVerification = item.WinGetVerification,
         WindowsUpdateId = item.WindowsUpdateId, WindowsUpdateRevision = item.WindowsUpdateRevision,

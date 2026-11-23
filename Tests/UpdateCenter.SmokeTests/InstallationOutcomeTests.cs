@@ -41,8 +41,10 @@ internal static class InstallationOutcomeTests
         Console.WriteLine("PASS installation outcomes: simulated WinGet, terminal ledger, WPF summary, item state and persisted history IT/EN; no installs/scans.");
     }
 
-    private static PlanItem Audacity() => new() { Id = "Audacity.Audacity", Name = "Audacity", Kind = "Software", Source = "winget", InstalledVersion = "3.7.8", AvailableVersion = "4.0.2.263060742" };
-    private static UpdateItem Proposal(PlanItem item) => new() { Id = item.Id, Name = item.Name, Kind = UpdateKind.Software, Source = item.Source, InstalledVersion = item.InstalledVersion, AvailableVersion = item.AvailableVersion, CanInstall = true };
+    private static PlanItem Audacity() => new() { Id = "Audacity.Audacity", Name = "Audacity", Kind = "Software", Source = "winget", InstalledVersion = "3.7.8", AvailableVersion = "4.0.2.263060742",
+        WinGetClientVersion = "v1.29.380", WinGetVerification = WinGetSuppressionTests.AudacityVerification() };
+    private static UpdateItem Proposal(PlanItem item) => new() { Id = item.Id, Name = item.Name, Kind = UpdateKind.Software, Source = item.Source, InstalledVersion = item.InstalledVersion, AvailableVersion = item.AvailableVersion,
+        WinGetClientVersion = item.WinGetClientVersion, WinGetVerification = item.WinGetVerification, CanInstall = true };
     private static UpdateVerificationResult Verified() => new() { IsDefinitive = true, Verified = true, Status = UpdateVerificationStatuses.Verified };
     private static ItemRunResult Complete(ItemRunResult result)
     {

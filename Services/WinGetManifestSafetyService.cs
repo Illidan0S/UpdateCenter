@@ -17,6 +17,7 @@ internal enum WinGetUpgradeSafety
 internal sealed class WinGetManifestSafetyService
 {
     private readonly Func<string, string, CancellationToken, Task<ManifestInspection>> _inspect;
+    private readonly Func<string, string, CancellationToken, Task<string?>> _alternativeManifest;
     private readonly Func<WinGetCommand, WinGetScopeGuard> _createGuard;
     private readonly Func<string, string, string> _readScope;
     private readonly string _architecture;
@@ -29,6 +30,8 @@ internal sealed class WinGetManifestSafetyService
         string? architecture = null, Func<bool>? isAdministrator = null)
     {
         _inspect = inspect ?? InspectAsync;
+        _alternativeManifest = inspect is null ? ReadManifestAsync :
+            async (id, version, token) => (await inspect(id, version, token).ConfigureAwait(false)).Manifest;
         _createGuard = createGuard ?? WinGetScopeGuard.Native;
         _readScope = readScope ?? WinGetInstalledScopeService.Detect;
         _architecture = architecture ?? GetSystemArchitecture();
@@ -44,7 +47,8 @@ internal sealed class WinGetManifestSafetyService
     private static readonly Regex ScopeLine = new(
         "^\\s*Scope\\s*:\\s*['\\\"]?([^'\\\"\\s#]+)",
         RegexOptions.Compiled | RegexOptions.IgnoreCase | RegexOptions.Multiline);
-    public async Task ApplyAsync(IReadOnlyList<UpdateItem> items, CancellationToken cancellationToken, WinGetCommand execute)
+    public async Task ApplyAsync(IReadOnlyList<UpdateItem> items, CancellationToken cancellationToken, WinGetCommand execute,
+        IReadOnlyList<WinGetPackageRow>? installedRows = null, Action<UpdateItem>? incompatibleTarget = null)
     {
         using var concurrency = new SemaphoreSlim(6);
         var checks = items
@@ -73,22 +77,32 @@ internal sealed class WinGetManifestSafetyService
                         item.Size = FormatBytes(inspection.DownloadSizeBytes);
                     }
 
+                    if (item.HasCopyChoices)
+                    {
+                        item.CanInstall = false;
+                        item.IsSelected = false;
+                        item.SelectedCopy = null;
+                        if (installedRows is not null)
+                            await WinGetService.PrepareCopyChoicesAsync(item, installedRows, _createGuard(execute),
+                                inspection.Manifest, cancellationToken).ConfigureAwait(false);
+                        return;
+                    }
+
+                    string? unboundTechnologyReason = null;
                     if (item.CanInstall && inspection.Manifest is { } manifest)
                     {
                         var guard = _createGuard(execute);
                         try
                         {
-                            var binding = await guard.PrepareAsync(item, manifest, cancellationToken);
+                            WinGetScopeGuard.InstalledIdentity? observed = null;
+                            var binding = await guard.PrepareAsync(item, manifest, cancellationToken, identity => observed = identity);
+                            if (binding is null && observed is not null && metadata is not null)
+                                unboundTechnologyReason = guard.UnboundTechnologyRejection(observed, metadata);
                             if (binding is null)
                                 item.WinGetVerification = await guard.PrepareVerificationAsync(item, manifest, cancellationToken);
                             if (binding is not null)
                             {
-                                item.WinGetBinding = binding;
-                                ApplySafetyClassification(item, Enum.Parse<WinGetUpgradeSafety>(binding.Safety));
-                                ApplyInstallationRequirements(item, WinGetScopeGuard.AssessRequirements(
-                                    metadata, item.Id, item.AvailableVersion,
-                                    _architecture, binding.Scope, binding,
-                                    isAdministrator: _isAdministrator()));
+                                ApplyBoundRequirements(item, metadata, binding);
                                 if (WinGetScopeGuard.PreparedCopyIsCurrent(binding, manifest, item.AvailableVersion))
                                 {
                                     item.CanInstall = false;
@@ -98,6 +112,7 @@ internal sealed class WinGetManifestSafetyService
                                         "Il target è già verificato sulla stessa copia locale. Nessun installer necessario.",
                                         "The target is already verified on the same local installation. No installer is needed.");
                                 }
+                                else if (!item.CanInstall) incompatibleTarget?.Invoke(item);
                                 return;
                             }
                         }
@@ -126,6 +141,14 @@ internal sealed class WinGetManifestSafetyService
                                 "The update requires removing the installed version. A common Burn family for the local installation and target package could not be verified.");
                         }
                     }
+                    if (item.CanInstall && unboundTechnologyReason is not null)
+                    {
+                        item.CanInstall = false;
+                        item.Status = LocalizationService.Text("Aggiornamento manuale", "Manual update");
+                        item.ResultDetails = unboundTechnologyReason;
+                    }
+                    if (!item.CanInstall && metadata?.Id == item.Id && metadata.Version == item.AvailableVersion)
+                        incompatibleTarget?.Invoke(item);
                 }
                 finally
                 {
@@ -133,6 +156,29 @@ internal sealed class WinGetManifestSafetyService
                 }
             });
         await Task.WhenAll(checks);
+    }
+
+    internal Task<string?> ReadInstalledManifestAsync(UpdateItem item, CancellationToken token) =>
+        _alternativeManifest(item.Id, item.InstalledVersion, token);
+
+    internal async Task<bool> PrepareAlternativeAsync(UpdateItem item, string installedManifest, WinGetCommand execute, CancellationToken token)
+    {
+        var manifest = await _alternativeManifest(item.Id, item.AvailableVersion, token).ConfigureAwait(false);
+        if (manifest is null) return false;
+        var guard = _createGuard(execute);
+        var binding = await guard.PrepareAlternativeAsync(item, manifest, token, installedManifest).ConfigureAwait(false);
+        if (binding is null) return false;
+        ApplyBoundRequirements(item, WinGetInstallerMetadata.Parse(manifest), binding);
+        return item.CanInstall && !WinGetScopeGuard.PreparedCopyIsCurrent(binding, manifest, item.AvailableVersion);
+    }
+
+    private void ApplyBoundRequirements(UpdateItem item, WinGetInstallerMetadata? metadata, WinGetScopeBinding binding)
+    {
+        item.WinGetBinding = binding;
+        if (binding.MsiMajorUpgrade is not null) item.RemovalManifestSha256 = binding.ManifestSha256;
+        ApplySafetyClassification(item, Enum.Parse<WinGetUpgradeSafety>(binding.Safety));
+        ApplyInstallationRequirements(item, WinGetScopeGuard.AssessRequirements(metadata, item.Id,
+            item.AvailableVersion, _architecture, binding.Scope, binding, isAdministrator: _isAdministrator()));
     }
 
     internal static void ApplySafetyClassification(UpdateItem item, WinGetUpgradeSafety safety)
@@ -174,9 +220,7 @@ internal sealed class WinGetManifestSafetyService
             $"installerConstraint={item.WinGetBinding?.InstallerType ?? "unbound"}; " +
             $"scopeConstraint={item.WinGetBinding?.Scope ?? "unbound"}." }.Where(x => !string.IsNullOrWhiteSpace(x)));
         var requirementsMessage = item.RequiresRiskConfirmation && requirements is { State: WinGetRequirementState.Unknown, CanContinue: true }
-            ? LocalizationService.Text(
-                "Ambito, tecnologia o privilegi non sono tutti confermati. Restano necessari i controlli prima dell'avvio e la verifica finale.",
-                "Scope, installer technology or privileges are still uncertain. Pre-launch checks and final verification remain necessary.")
+            ? LocalizationService.Translate(LocalizationService.WinGetUnconfirmedRiskRequirementsMessage)
             : requirements.Message;
         item.ResultDetails = string.Join(" ", new[] { item.ResultDetails, requirementsMessage }
             .Where(x => !string.IsNullOrWhiteSpace(x)));

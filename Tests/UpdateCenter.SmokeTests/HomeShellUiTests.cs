@@ -111,8 +111,11 @@ internal static class HomeShellUiTests
             "Long diagnostic details are clipped.");
         Check(Find<Button>(window, "HomeCancelButton").Visibility == Visibility.Collapsed,
             "Completed scan still shows cancellation.");
-        Check(Find<TextBlock>(window, "VersionText").Text == "v2.0.1", "Application version changed.");
-        Console.WriteLine("PASS Home/shell UI: 36 language/theme/text/viewport combinations, seven destinations, selected indicator, wrapping captions, header bounds, accessible focus, empty/running/diagnostic bindings and version 2.0.1.");
+        var productVersion = typeof(MainWindow).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()!.InformationalVersion;
+        var expectedVersion = "v" + productVersion.Split(['-', '+'], 2)[0];
+        Check(Find<TextBlock>(window, "VersionText").Text == expectedVersion,
+            "Application version displayed in the shell differs from the packaged product.");
+        Console.WriteLine($"PASS Home/shell UI: 36 language/theme/text/viewport combinations, seven destinations, selected indicator, wrapping captions, header bounds, accessible focus, empty/running/diagnostic bindings and version {expectedVersion}.");
     }
 
     private static Rect Bounds(MainWindow window, string name)

@@ -85,12 +85,19 @@ internal static class RunnerConsentPresentation
             if (item.WinGetBinding is { } binding)
             {
                 text.AppendLine($"{(binding.CopyEvidence?.UnspecifiedScope == true ? T("Ambito osservato della copia", "Observed installation scope") : T("Ambito vincolato", "Required scope"))}: {binding.Scope}; {T("account", "account")}: {binding.AccountSid}");
-                if (binding.CopyEvidence?.UnspecifiedScope == true)
+                if (binding.CopyEvidence?.UnspecifiedScope == true && binding.MsiMajorUpgrade is not null)
+                    text.AppendLine(T("L’MSI conferma l’installazione per l’intero PC. WinGet userà il filtro corrispondente.",
+                        "The MSI confirms a per-machine installation. WinGet will use the corresponding scope filter."));
+                else if (binding.CopyEvidence?.UnspecifiedScope == true)
                     text.AppendLine(T("Il manifest non dichiara l'ambito: la stessa copia viene ricontrollata, senza forzare un ambito all'installer.",
                         "The manifest does not declare a scope: the same installation is rechecked without forcing an installer scope."));
                 if (binding.CopyEvidence is { ExecutablePath.Length: > 0 } executable)
                     text.AppendLine($"{T("Eseguibile usato per verificare la copia", "Executable used to verify this installation")}: {executable.ProductName} — {executable.ExecutablePath}");
                 text.AppendLine($"{T("Copia locale WinGet", "Local WinGet installation")}: {binding.LocalId}");
+                if (binding.CopySelection is { } selection)
+                    text.AppendLine(T(
+                        $"Hai scelto questa copia fra {selection.CopyCount} installazioni. UpdateCenter ricontrollerà anche le altre copie prima di avviare WinGet.",
+                        $"You chose this copy from {selection.CopyCount} installations. UpdateCenter will also recheck the other copies before starting WinGet."));
                 if (binding.InstalledType.Length > 0)
                 {
                     text.AppendLine($"{T("Categoria installata verificata", "Verified installed category")}: {binding.InstalledType}");
@@ -102,6 +109,16 @@ internal static class RunnerConsentPresentation
                     text.AppendLine($"{T("Registrazione Windows Installer verificata", "Verified Windows Installer registration")}: " +
                         $"{msi.ProductCode}; {T("contesto", "context")}: {msi.Context}; {T("versione", "version")}: {msi.ProductVersion}; " +
                         $"{T("lingua", "language")}: {msi.Language}");
+                if (binding.MsiMajorUpgrade is { } major)
+                {
+                    text.AppendLine($"{T("Prodotto MSI di destinazione", "Target MSI product")}: {major.TargetProductCode} ({major.UpgradeCode})");
+                    if (major.TargetPackageCode.Length > 0)
+                        text.AppendLine(T("L’MSI verrà eseguito in modalità silenziosa. Le sue regole prevedono la rimozione della copia indicata sopra durante l’aggiornamento.",
+                            "The MSI will run silently. Its rules specify that the installation shown above will be removed during the upgrade."));
+                }
+                if (WinGetScopeGuard.RequiresMachineMsiProperty(binding))
+                    text.AppendLine(T("Il pacchetto MSI manterrà l'installazione per l'intero PC (ALLUSERS=1).",
+                        "The MSI package will keep the installation per-machine (ALLUSERS=1)."));
                 if (WinGetDependencyPolicy.Read(binding.DependencySnapshot) is { } dependencies)
                 {
                     text.AppendLine(T("Dipendenze già presenti: saranno ricontrollate; non sono autorizzate installazioni aggiuntive di dipendenze da WinGet.",

@@ -38,6 +38,17 @@ internal static class MsiRegistrationReader
         return null;
     }
 
+    // Read only for a major replacement. Existing same-product plans do not depend on the cached package.
+    internal static MsiRegistrationEvidence WithPackageArchitecture(MsiRegistrationEvidence registration)
+    {
+        if (registration.PackageArchitecture.Length > 0) return registration;
+        uint count = 4096;
+        var path = new StringBuilder((int)count);
+        if (MsiGetProductInfoExW(registration.ProductCode, registration.Context == 4 ? null : registration.UserSid,
+                (uint)registration.Context, "LocalPackage", path, ref count) != 0) return registration;
+        return registration with { PackageArchitecture = MsiPackageReader.InstalledArchitecture(path.ToString(), registration) };
+    }
+
     internal static MsiRegistrationEvidence? Resolve(string localId, string rawVersion, string currentSid,
         IReadOnlyList<MsiRegistrationEvidence>? registrations) =>
         registrations is { Count: 1 } && Matches(registrations[0], localId, rawVersion, currentSid) ? registrations[0] : null;
@@ -60,6 +71,20 @@ internal static class MsiRegistrationReader
             (evidence.Context == 4 ? parts[1] == "Machine" : parts[1] == "User" && evidence.UserSid == currentSid);
     }
 
+    internal static bool MatchesFamily(string family, string expected, string absent, string otherRemovalFamily)
+    {
+        var product = new StringBuilder(39);
+        if (MsiEnumRelatedProductsW(family, 0, 0, product) != 0 ||
+            !product.ToString().Equals(expected, StringComparison.OrdinalIgnoreCase) ||
+            MsiEnumRelatedProductsW(family, 0, 1, product) != 259 ||
+            otherRemovalFamily.Length != 0 && MsiEnumRelatedProductsW(otherRemovalFamily, 0, 0, product) != 259)
+            return false;
+        uint length = 256;
+        return MsiEnumProductsExW(absent, null, 7, 0, product, out _, new StringBuilder(256), ref length) == 259;
+    }
+
+    [DllImport("msi.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern uint MsiEnumRelatedProductsW(string upgradeCode, uint reserved, uint index, StringBuilder product);
     [DllImport("msi.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern uint MsiEnumProductsExW(string product, string? userSid, uint contexts, uint index,
         StringBuilder installedProduct, out uint installedContext, StringBuilder sid, ref uint sidLength);

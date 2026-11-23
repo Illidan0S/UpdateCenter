@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Reflection.PortableExecutable;
 using System.Security.Cryptography;
 using Microsoft.Win32;
 using UpdateCenter.Models;
@@ -61,6 +62,40 @@ internal static class WinGetCopyEvidenceReader
             return candidates.Count == 1 ? candidates[0] : basic;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException or ArgumentException)
+        { return null; }
+    }
+
+    // The ARP registry view is not the executable's architecture. If WinGet
+    // omits it, inspect only the product executable beside the registered uninstaller.
+    internal static string? ReadArchitecture(string localId, string name, string version)
+    {
+        var parts = localId.Split('\\');
+        if (parts.Length != 4 || !WinGetScopeGuard.ValidLocalId(localId, parts[1] == "User" ? "user" : "machine")) return null;
+        try
+        {
+            using var root = RegistryKey.OpenBaseKey(parts[1] == "User" ? RegistryHive.CurrentUser : RegistryHive.LocalMachine,
+                parts[2] is "X86" or "Arm" ? RegistryView.Registry32 : RegistryView.Registry64);
+            using var entry = root.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\" + parts[3], false);
+            if (entry?.GetValue("DisplayName") as string != name || entry.GetValue("DisplayVersion") as string != version ||
+                entry.GetValue("UninstallString") is not string uninstall || !uninstall.StartsWith('"')) return null;
+            var end = uninstall.IndexOf('"', 1);
+            if (end < 2 || !SafePath(uninstall[1..end])) return null;
+            var product = name.EndsWith(" " + version, StringComparison.Ordinal) ? name[..^(version.Length + 1)] : name;
+            if (product.Length == 0 || product.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return null;
+            var path = Path.Combine(Path.GetDirectoryName(uninstall[1..end])!, product + ".exe");
+            if (!SafePath(path)) return null;
+            using var file = File.OpenRead(path);
+            var info = FileVersionInfo.GetVersionInfo(path);
+            if (!product.Equals(info.ProductName, StringComparison.OrdinalIgnoreCase) ||
+                SoftwareVersionEvidence.Compare(info.ProductVersion, version) != SoftwareVersionRelation.Equal) return null;
+            using var image = new PEReader(file);
+            return image.PEHeaders.CoffHeader.Machine switch
+            {
+                Machine.I386 => "x86", Machine.Amd64 => "x64", Machine.Arm64 => "arm64", Machine.ArmThumb2 => "arm", _ => null
+            };
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException
+            or ArgumentException or BadImageFormatException or NotSupportedException)
         { return null; }
     }
 

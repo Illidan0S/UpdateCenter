@@ -133,6 +133,10 @@ public sealed class HeadlessScanService
         // The LAN scan contract cannot bind the destination's local registration evidence.
         var localRemoval = item.CanInstall && (item.RemovalManifestSha256.Length > 0 ||
             item.WinGetBinding?.Safety == "RemovesPreviousVersion");
+        var localMsix = item.WinGetBinding?.InstallerType == "msix";
+        var localChoice = item.HasCopyChoices || item.WinGetBinding?.CopySelection is not null;
+        var localAlternative = item.WinGetBinding?.IsAlternative == true;
+        var localOnly = localRemoval || localMsix || localChoice || localAlternative;
         return new RemoteUpdateItem
         {
             Id = Limit(item.Id, 512),
@@ -142,14 +146,23 @@ public sealed class HeadlessScanService
             InstalledVersion = Limit(item.InstalledVersion, 128),
             AvailableVersion = Limit(item.AvailableVersion, 128),
             Source = Limit(item.Source, 1_024),
-            Status = localRemoval ? LocalizationService.Text("Aggiornamento manuale", "Manual update") : Limit(item.Status, 256),
-            ResultDetails = localRemoval ? LocalizationService.Text(
+            Status = localOnly ? LocalizationService.Text("Aggiornamento manuale", "Manual update") : Limit(item.Status, 256),
+            ResultDetails = localChoice ? LocalizationService.Text(
+                "Apri UpdateCenter sul PC interessato per scegliere la copia da aggiornare.",
+                "Open UpdateCenter on the affected PC to choose which installation to update.")
+                : localAlternative ? LocalizationService.Text(
+                "Apri UpdateCenter sul PC interessato per aggiornare la copia verificata alla versione compatibile.",
+                "Open UpdateCenter on the affected PC to update the verified installation to its compatible version.")
+                : localRemoval ? LocalizationService.Text(
                 "L'aggiornamento rimuove la versione attuale. Apri Update Center sul PC interessato per verificare la copia installata e confermare la rimozione.",
                 "This update removes the current version. Open Update Center on the affected PC to verify the installation and confirm removal.")
-                : Limit(item.ResultDetails, 2_048),
+                : localMsix ? LocalizationService.Text(
+                    "Apri Update Center sul PC interessato per verificare la famiglia MSIX dell'utente e aggiornare.",
+                    "Open Update Center on the affected PC to verify the user's MSIX package family and update.")
+                    : Limit(item.ResultDetails, 2_048),
             PackageOperation = Limit(item.PackageOperation, 64),
             WinGetClientVersion = Limit(item.WinGetClientVersion, 64),
-            CanInstall = item.CanInstall && !localRemoval,
+            CanInstall = item.CanInstall && !localOnly,
             RequiresRestart = item.RequiresRestart,
             IsImportant = item.IsImportant,
             IsOptional = item.IsOptional,

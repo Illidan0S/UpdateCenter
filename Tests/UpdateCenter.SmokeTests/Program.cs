@@ -41,6 +41,37 @@ if (args is ["--app-update-detection"])
     return;
 }
 
+if (args is ["--coverage-native-readonly"])
+{
+    await CoverageInventory.RunAsync();
+    return;
+}
+
+if (args is ["--copy-selection"])
+{
+    await WinGetCopySelectionTests.RunAsync();
+    return;
+}
+
+if (args is ["--alternative-versions"])
+{
+    await WinGetAlternativePinTests.RunAsync();
+    await AlternativeVersionTests.RunAsync();
+    return;
+}
+
+if (args is ["--applicability-suppressions"])
+{
+    WinGetSuppressionTests.Run();
+    return;
+}
+
+if (args is ["--copy-choice-ui"])
+{
+    CopyChoiceUiTests.Run();
+    return;
+}
+
 if (args.Length is 1 or 2 && args[0] == "--unsigned-update-authorization")
 {
     if (args.Length == 2) await UnsignedUpdateAuthorizationTests.RunGeneratedAsync(args[1]);
@@ -92,7 +123,14 @@ if (args.Length == 1 && args[0] == "--msi-native-readonly")
 
 if (args.Length == 1 && args[0] == "--msi-identity")
 {
+    MsiManifestSwitchTests.Run();
     await MsiIdentityTests.RunAsync();
+    return;
+}
+
+if (args is ["--msix-upgrades"])
+{
+    await MsixUpgradeTests.RunAsync();
     return;
 }
 
@@ -1195,6 +1233,13 @@ if (unavailablePreparation.ShouldRetry || !unavailablePreparation.ShouldRunInter
     unavailablePrompt.InteractivePrompts != 1)
     throw new InvalidOperationException("Il fallback interattivo non è disponibile senza blocker identificabili.");
 
+var fixedOptionsPrompt = new FakeWinGetRecoveryPrompt(true, true, confirmInteractive: true);
+blockedItem.WinGetBinding = new("user", "MSIX\\fixture", "S-1-5-21-1000", "v1.30.310", "", "msix", "x64", "Safe");
+var fixedOptionsRecovery = unavailableService.PrepareRetry(blockedItem, blockedResult, fixedOptionsPrompt);
+blockedItem.WinGetBinding = null;
+if (fixedOptionsRecovery.ShouldRunInteractive || fixedOptionsPrompt.InteractivePrompts != 0 || fixedOptionsPrompt.ManualPrompts != 1)
+    throw new InvalidOperationException("Fixed installer options must offer manual file closure without an interactive installer prompt.");
+
 // A: un blocker transitorio deve risultare pulito solo dopo due scansioni consecutive.
 var transientOperations = new FakeWinGetProcessOperations(recoveryContext, [], []);
 var transientService = new WinGetProcessRecoveryService(
@@ -1708,9 +1753,9 @@ var futureHytaleUpdate = new UpdateItem
     InstalledVersion = "2026.01.13-e6eb932",
     AvailableVersion = "2026.08.15-future"
 };
-if (!WinGetApplicabilityStore.Matches(suppressedHytale, sameHytaleUpdate) ||
+if (WinGetApplicabilityStore.Matches(suppressedHytale, sameHytaleUpdate) ||
     WinGetApplicabilityStore.Matches(suppressedHytale, futureHytaleUpdate))
-    throw new InvalidOperationException("La quarantena WinGet non distingue correttamente una nuova versione futura.");
+    throw new InvalidOperationException("Un’esclusione senza identificativo della copia deve permettere una nuova valutazione.");
 var userScopeManifest = "InstallerType: nullsoft\nScope: user\nInstallers:\n- Architecture: x64\n";
 if (WinGetManifestSafetyService.ParseInstallerScope(userScopeManifest) != "user")
     throw new InvalidOperationException("L'ambito dell'installer WinGet non viene letto correttamente.");

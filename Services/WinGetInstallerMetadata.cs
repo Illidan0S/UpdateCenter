@@ -41,8 +41,10 @@ internal sealed record WinGetInstallerMetadata(string Id, string Version, IReadO
         // interpreted as absence of dependency effects.
         if (lines[end..].Any(x => x.Length > 0 && "\"'?:&*!".Contains(x[0]))) return null;
         if (lines[end..].Any(x => Regex.IsMatch(x,
-            @"^(PackageIdentifier|PackageVersion|Installers|Scope|Architecture|InstallerType|NestedInstallerType|UpgradeBehavior|InstallerSwitches|ProductCode|ElevationRequirement|MinimumOSVersion|RestrictedCapabilities|UnsupportedOSArchitectures|AppsAndFeaturesEntries)\s*:"))) return null;
+            @"^(PackageIdentifier|PackageVersion|PackageFamilyName|Installers|Scope|Architecture|InstallerType|NestedInstallerType|UpgradeBehavior|InstallerSwitches|ProductCode|ElevationRequirement|MinimumOSVersion|RestrictedCapabilities|UnsupportedOSArchitectures|AppsAndFeaturesEntries)\s*:"))) return null;
         var defaults = WinGetDependencyPolicy.ParseDeclarations([.. lines[..header], .. lines[end..]], 0);
+        var commonExecutionSwitches = HasExecutionSwitches(lines[..header], 0);
+        var otherScopeSwitches = HasExecutionSwitches(lines[..header], 0, scopeOnly: true);
         var variants = new List<WinGetInstallerVariant>();
         for (var i = 0; i < starts.Count; i++)
         {
@@ -62,7 +64,11 @@ internal sealed record WinGetInstallerMetadata(string Id, string Version, IReadO
                 Value("UnsupportedOSArchitectures").Split('\u001f', StringSplitOptions.RemoveEmptyEntries),
                 Value("NestedInstallerType").ToLowerInvariant(),
                 Value("DisplayVersion"), Value("MappingProductCode"), Value("HasVersionMapping") == "true",
-                Value("MappingUpgradeCode"), Value("InstallLocation"), dependencies));
+                Value("MappingUpgradeCode"), Value("InstallLocation"), dependencies, Value("PackageFamilyName"),
+                commonExecutionSwitches || HasExecutionSwitches(block, indent + 2),
+                Value("Custom") is "/currentuser" or "/allusers" && !otherScopeSwitches &&
+                    !HasExecutionSwitches(block, indent + 2, scopeOnly: true),
+                Value("MappingDisplayName")));
         }
         return new(root.GetValueOrDefault("PackageIdentifier", ""), root.GetValueOrDefault("PackageVersion", ""), variants);
     }
@@ -74,6 +80,49 @@ internal sealed record WinGetInstallerMetadata(string Id, string Version, IReadO
             (x.Type == type || (x.Type == "zip" && (x.NestedType == type || x.NestedType.Length == 0))) &&
             (architecture.Length == 0 || architecture == "neutral" || x.Architecture == architecture ||
                 x.Architecture is "" or "neutral")).ToArray();
+
+    // WinGet merges installer switches by key. A local log/location switch cannot
+    // cancel an inherited upgrade argument that changes the MSI's behavior.
+    private static bool HasExecutionSwitches(string[] lines, int indent, bool scopeOnly = false)
+    {
+        var inSwitches = false;
+        var seen = false;
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var line in lines)
+        {
+            var value = line.Trim();
+            if (value.Length == 0 || value.StartsWith('#')) continue;
+            var depth = line.Length - line.TrimStart(' ').Length;
+            if (depth <= indent)
+            {
+                if (scopeOnly && depth == indent && Regex.IsMatch(value, @"^Custom\s*:")) return true;
+                inSwitches = depth == indent && Regex.IsMatch(value, @"^InstallerSwitches\s*:");
+                if (inSwitches)
+                {
+                    if (seen || !Regex.IsMatch(value, @"^InstallerSwitches\s*:\s*(#.*)?$")) return true;
+                    seen = true;
+                }
+                continue;
+            }
+            if (!inSwitches) continue;
+            if (scopeOnly)
+            {
+                var scopeSwitch = Regex.Match(value, @"^Custom:\s*(.+)$");
+                if (depth != indent + 2 || !scopeSwitch.Success || !keys.Add("Custom") ||
+                    ReadScalar(scopeSwitch.Groups[1].Value) is not ("/currentuser" or "/allusers")) return true;
+                continue;
+            }
+            var key = Regex.Match(value, @"^(Log|InstallLocation):\s*(.+)$");
+            if (depth != indent + 2 || !key.Success || !keys.Add(key.Groups[1].Value)) return true;
+            var argument = ReadScalar(key.Groups[2].Value);
+            if (argument is null) return true;
+            var simple = key.Groups[1].Value == "Log"
+                ? @"^/(?:log|l\*v)\s+(?:""<LOGPATH>""|<LOGPATH>)$"
+                : @"^(?:INSTALLDIR|INSTALLFOLDER|TARGETDIR)=(?:""<INSTALLPATH>""|<INSTALLPATH>)$";
+            if (!Regex.IsMatch(argument, simple, RegexOptions.IgnoreCase | RegexOptions.CultureInvariant)) return true;
+        }
+        return false;
+    }
 
     private static Dictionary<string, string>? Read(string[] lines, int indent)
     {
@@ -121,6 +170,7 @@ internal sealed record WinGetInstallerMetadata(string Id, string Version, IReadO
                 result.Add("HasVersionMapping", "true");
                 result.Add("DisplayVersion", mapping.GetValueOrDefault("DisplayVersion", ""));
                 result.Add("MappingProductCode", mapping.GetValueOrDefault("ProductCode", ""));
+                result.Add("MappingDisplayName", mapping.GetValueOrDefault("DisplayName", ""));
                 result.Add("MappingUpgradeCode", mapping.GetValueOrDefault("UpgradeCode", ""));
                 index = end - 1;
                 continue;
@@ -158,7 +208,7 @@ internal sealed record WinGetInstallerMetadata(string Id, string Version, IReadO
                 if (!result.TryAdd(list.Groups[1].Value, string.Join('\u001f', values))) return null;
                 continue;
             }
-            var match = Regex.Match(trimmed, @"^(PackageIdentifier|PackageVersion|Architecture|Scope|InstallerType|NestedInstallerType|UpgradeBehavior|InstallerUrl|InstallerSha256|ProductCode|Custom|InstallLocation|ElevationRequirement|MinimumOSVersion)\s*:\s*(.*)$");
+            var match = Regex.Match(trimmed, @"^(PackageIdentifier|PackageVersion|PackageFamilyName|Architecture|Scope|InstallerType|NestedInstallerType|UpgradeBehavior|InstallerUrl|InstallerSha256|ProductCode|Custom|InstallLocation|ElevationRequirement|MinimumOSVersion)\s*:\s*(.*)$");
             if (!match.Success) continue;
             var scalarValue = ReadScalar(match.Groups[2].Value);
             if (scalarValue is null || !result.TryAdd(match.Groups[1].Value, scalarValue)) return null;
@@ -171,7 +221,7 @@ internal sealed record WinGetInstallerMetadata(string Id, string Version, IReadO
         return result;
     }
 
-    private static string? ReadScalar(string value)
+    internal static string? ReadScalar(string value)
     {
         var comment = value.IndexOf(" #", StringComparison.Ordinal);
         if (comment >= 0) value = value[..comment];
@@ -193,7 +243,9 @@ internal sealed record WinGetInstallerVariant(string Architecture, string Scope,
     string Url, string Hash, string ProductCode, string Custom, string Elevation, string MinimumOSVersion,
     IReadOnlyList<string> RestrictedCapabilities, IReadOnlyList<string> UnsupportedOSArchitectures, string NestedType,
     string DisplayVersion = "", string MappingProductCode = "", bool HasVersionMapping = false,
-    string MappingUpgradeCode = "", string InstallLocation = "", IReadOnlyList<WinGetPackageDependency>? Dependencies = null)
+    string MappingUpgradeCode = "", string InstallLocation = "", IReadOnlyList<WinGetPackageDependency>? Dependencies = null,
+    string PackageFamilyName = "", bool HasExecutionSwitches = false, bool OnlyNullsoftScopeSwitch = false,
+    string MappingDisplayName = "")
 {
     // Null represents a declaration outside the supported subset, never absence.
     internal bool HasDependencies => Dependencies is not { Count: 0 };

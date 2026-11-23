@@ -187,14 +187,16 @@ internal static class R1EngineTests
     private static void AudacityFailureAndSuppressionRemainSeparate()
     {
         var plan = new PlanItem { Id = "Audacity.Audacity", Name = "Audacity", Kind = "Software", Source = "winget",
-            InstalledVersion = "3.7.8", AvailableVersion = "4.0.2.263060742" };
+            InstalledVersion = "3.7.8", AvailableVersion = "4.0.2.263060742",
+            WinGetClientVersion = "v1.29.380", WinGetVerification = WinGetSuppressionTests.AudacityVerification() };
         var result = Complete(ElevatedUpdateRunner.EvaluateInteractiveResultForTest(plan,
             new(unchecked((int)0x8A15002B), "The install technology of the newer version specified is different from the current version installed.", ""),
             _ => throw new InvalidOperationException("Applicability rejection must not verify")));
         Check(result.Outcome == "Failed" && result.FailureReason == "InstallerTechnologyMismatch" &&
             result.TerminalDisposition == ItemTerminalDisposition.Failed, "Audacity attempted failure reclassified as prevented operation");
         var item = new UpdateItem { Id = plan.Id, Name = plan.Name, Kind = UpdateKind.Software, Source = plan.Source,
-            InstalledVersion = plan.InstalledVersion, AvailableVersion = plan.AvailableVersion };
+            InstalledVersion = plan.InstalledVersion, AvailableVersion = plan.AvailableVersion,
+            WinGetClientVersion = plan.WinGetClientVersion, WinGetVerification = plan.WinGetVerification };
         Check(WinGetApplicabilityStore.ExcludeSuppressed([item]).Count == 0, "Audacity same version pair no longer suppressed");
     }
 
@@ -326,7 +328,10 @@ internal static class R1EngineTests
                 WinGetScopeGuard.AssessRequirements(WinGetInstallerMetadata.Parse(Manifest("")), "Fixture.Tool", "2.0", "x64", "user"));
             var completeItalian = item.ResultDetails;
             Cold(); LocalizationService.Initialize("en");
-            Check(item.ResultDetails != completeItalian && !item.ResultDetails.Contains(original) && item.ResultDetails.Contains(english[4]),
+            var expectedSuffix = safety == WinGetUpgradeSafety.RemovesPreviousVersion
+                ? "Scope, installer technology or privileges are still uncertain. Pre-launch checks and final verification remain necessary."
+                : english[4];
+            Check(item.ResultDetails != completeItalian && !item.ResultDetails.Contains(original) && item.ResultDetails.EndsWith(expectedSuffix, StringComparison.Ordinal),
                 "Composed scan explanation did not translate all safety/requirements parts");
             Cold(); LocalizationService.Initialize("it");
             Check(item.ResultDetails == completeItalian, "Round-trip locale changed the scan explanation");
@@ -341,10 +346,11 @@ internal static class R1EngineTests
     {
         plan ??= new() { Id = "Fixture.Tool", Name = "Fixture", Source = "winget", Kind = "Software",
             InstalledVersion = "1.0", AvailableVersion = "2.0" };
+        plan.WinGetClientVersion = WinGetScopeGuard.ReviewedClient;
         var effects = 0;
         WinGetCommand execute = (args, _, _) =>
         {
-            if (args[0] == "--version") return Task.FromResult(new ProcessResult(0, "v1.29.290", ""));
+            if (args[0] == "--version") return Task.FromResult(new ProcessResult(0, WinGetScopeGuard.ReviewedClient, ""));
             if (args[0] == "list") return Task.FromResult(new ProcessResult(0,
                 $"{plan.Name} [{plan.Id}]\nVersion: {plan.InstalledVersion}\nLocal Identifier: ARP\\User\\X64\\fixture\nInstalled Scope: user\nInstalled Architecture: x64\n", ""));
             effects++; return Task.FromResult(new ProcessResult(0, "offline effect", ""));

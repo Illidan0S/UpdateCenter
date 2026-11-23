@@ -11,7 +11,7 @@ internal sealed partial class WinGetScopeGuard
     internal async Task<WinGetVerificationBinding?> PrepareVerificationAsync(UpdateItem item, string manifest, CancellationToken token)
     {
         if (item.WinGetBinding is not null || item.PackageOperation != PackageOperations.Upgrade ||
-            !IsOfficialSource(item.Source) || !IsReviewedClient(item.WinGetClientVersion) ||
+            !IsOfficialSource(item.Source) || !IsSupportedClientVersion(item.WinGetClientVersion) ||
             readDisplayVersion is null || registrationExists is null) return null;
         var sid = readSid();
         var identity = await ReadVerificationIdentity(item.Id, item.Source, "", token).ConfigureAwait(false);

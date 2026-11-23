@@ -7,6 +7,8 @@ Update Center è un’app desktop per Windows che riunisce aggiornamenti softwar
 ## Funzioni principali
 
 - Aggiornamento controllato dei software tramite WinGet, con verifica più affidabile dell’installazione completata.
+- Nella preview locale, **Scegli copia** mostra le installazioni associate allo stesso ID WinGet. Indica versione, ambito e identificatore locale di ciascuna. Dopo la scelta e la verifica, spunta la riga per includerla nell’aggiornamento.
+- Per gli aggiornamenti MSI che cambiano codice prodotto, la preview può scaricare il pacchetto indicato da WinGet, verificarne lo SHA-256 e leggerne le regole di sostituzione durante la scansione. La rimozione della vecchia copia richiede una conferma esplicita.
 - Gestione sicura delle applicazioni aperte che bloccano un aggiornamento, con possibilità di chiuderle e riprovare.
 - Possibilità di continuare con l’installer normale quando serve un intervento dell’utente.
 - Ricerca di driver compatibili da fonti ufficiali e verificate.
@@ -59,7 +61,7 @@ L’app non riavvia il computer senza chiedere conferma.
 ## Requisiti
 
 - Per la linea 2.0 il target tecnico è Windows x64 dalla build 17763. Il Portable e l'eseguibile incluso nel Setup contengono il runtime .NET 10 Desktop. [Edizioni e build ammesse](https://github.com/Illidan0S/UpdateCenter/releases/tag/v2.0.0)
-- Per gli aggiornamenti software automatici la 2.0.0 corretta ammette WinGet `v1.29.290`, `v1.30.300` e `v1.30.310`. Se il client cambia dopo la scansione, occorre ripetere scansione e consenso. [Requisiti WinGet](https://learn.microsoft.com/en-us/windows/package-manager/winget/)
+- La preview ammette WinGet `v1.29.290`, `v1.30.300` e `v1.30.310`. Per le patch stabili successive a `1.29.290` del ramo 1.29 e a `1.30.310` del ramo 1.30 controlla sul PC le opzioni esposte dal client Microsoft. Un cambio di versione dopo il consenso richiede una nuova scansione e conferma. [Requisiti WinGet](https://learn.microsoft.com/en-us/windows/package-manager/winget/)
 - Connessione Internet.
 - Privilegi di amministratore solo per gli elementi che li richiedono.
 

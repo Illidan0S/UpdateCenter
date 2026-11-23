@@ -683,6 +683,7 @@ public partial class MainWindow : Window
     private void UpdateOperationsLabels()
     {
         Resources["OperationsReleaseNotesText"] = LocalizationService.Text("Novità", "What’s new");
+        Resources["OperationsChooseCopyText"] = LocalizationService.Text("Scegli copia", "Choose copy");
         Resources["OperationsReleaseNotesLabel"] = LocalizationService.Text("Novità della versione", "Release notes");
         // DataTemplate contents are deliberately excluded from the static localization cache.
         // Local dynamic resources update realized and recycled rows without walking the visual tree.

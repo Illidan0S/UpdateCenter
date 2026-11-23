@@ -459,6 +459,20 @@
                                                         </StackPanel>
                                                     </Button>
                                                     <StackPanel HorizontalAlignment="Left">
+                                                        <Button x:Name="ChooseCopyButton" Content="{DynamicResource OperationsChooseCopyText}"
+                                                                Style="{DynamicResource OperationsRowButton}" Margin="0,6,0,0" Click="ChooseCopy_Click"
+                                                                Visibility="{Binding HasCopyChoices, Converter={StaticResource BooleanToVisibility}}"
+                                                                IsEnabled="{Binding DataContext.CanScan, RelativeSource={RelativeSource AncestorType=DataGrid}}" />
+                                                        <TextBlock Text="{Binding SelectedCopy.LocalId}"
+                                                                   FontSize="{DynamicResource FontSize10}" Foreground="{DynamicResource MutedTextBrush}">
+                                                            <TextBlock.Style>
+                                                                <Style TargetType="TextBlock" BasedOn="{StaticResource OperationsText}">
+                                                                    <Style.Triggers><DataTrigger Binding="{Binding SelectedCopy}" Value="{x:Null}">
+                                                                        <Setter Property="Visibility" Value="Collapsed" />
+                                                                    </DataTrigger></Style.Triggers>
+                                                                </Style>
+                                                            </TextBlock.Style>
+                                                        </TextBlock>
                                                         <Button Content="{DynamicResource OperationsOpenSourceText}" Style="{DynamicResource OperationsSourceButton}"
                                                                 Margin="0,6,0,0" Tag="{Binding OfficialReleasePageUrl}" Click="OpenVendorSupport_Click" />
                                                         <Button Content="{DynamicResource OperationsRetryText}" Style="{DynamicResource OperationsRetryButton}"

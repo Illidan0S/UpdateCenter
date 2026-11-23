@@ -16,7 +16,9 @@ public static class LocalizationService
     internal const string TechnologyMismatchMessage = "WinGet segnala una tecnologia di installazione diversa tra la versione installata e quella proposta. L'aggiornamento automatico non è riuscito. Consulta le indicazioni del produttore per il passaggio alla nuova versione.";
     internal const string UpgradeNotSupportedMessage = "L'installer non supporta l'aggiornamento della versione esistente. Consulta le indicazioni del produttore.";
     internal const string ElevationRequiredMessage = "Windows richiede privilegi amministrativi per installare i servizi del pacchetto. L'aggiornamento non è riuscito. Segui le indicazioni ufficiali con un amministratore; il percorso automatico attuale non supporta questa elevazione.";
-    internal const string ApplicabilitySuppressionMessage = "La stessa coppia di versioni viene temporaneamente esclusa dalle scansioni successive; un cambio di versione consente una nuova valutazione.";
+    private const string LegacyApplicabilitySuppressionMessage = "La stessa coppia di versioni viene temporaneamente esclusa dalle scansioni successive; un cambio di versione consente una nuova valutazione.";
+    internal const string ApplicabilitySuppressionMessage = "UpdateCenter esclude questa versione per la copia installata. La rivaluta se cambiano i dati dell'installazione, del pacchetto o di WinGet.";
+    internal const string WinGetUnconfirmedRiskRequirementsMessage = "Ambito, tecnologia o privilegi non sono tutti confermati. Restano necessari i controlli prima dell'avvio e la verifica finale.";
     internal const string WinGetRequirementsUnavailableMessage = "Requisiti non verificabili: mancano i metadati della versione e dell'identità esatte. Esegui una nuova scansione o consulta la fonte ufficiale.";
     internal const string WinGetPlatformUnsupportedMessage = "Il manifest non offre un installer compatibile con l'architettura e la versione di Windows per il percorso approvato. Consulta i requisiti ufficiali.";
     internal const string WinGetElevationUnsupportedMessage = "Un installer possibile richiede privilegi amministrativi o dichiara servizi MSIX/AppX. Il percorso software attuale non autorizza questa elevazione: usa le indicazioni ufficiali con un amministratore. Non viene scelta automaticamente una tecnologia alternativa.";
@@ -32,15 +34,16 @@ public static class LocalizationService
     internal const string InstallerRemovalRiskMessage = "L'installer compatibile con questo PC dichiara la rimozione della versione attuale prima di installare quella nuova. È richiesta una conferma aggiuntiva.";
     internal const string InstallerBehaviorUnknownMessage = "I metadati sul comportamento dell'installer non sono disponibili o non sono stati verificati. Non risulta dichiarata una rimozione preventiva.";
 
-    private static readonly string[] WinGetRequirementMessages =
+    private static readonly string[] WinGetMessageSuffixes =
     [
+        ApplicabilitySuppressionMessage, LegacyApplicabilitySuppressionMessage, WinGetUnconfirmedRiskRequirementsMessage,
         WinGetNativeElevationMessage, WinGetSelectionUnknownMessage,
         WinGetRequirementsUnavailableMessage, WinGetPlatformUnsupportedMessage, WinGetElevationUnsupportedMessage,
         WinGetElevationProhibitedMessage, WinGetRequirementsUnknownMessage, WinGetSelfElevationMessage, WinGetRequirementsSupportedMessage
     ];
     private static readonly string[] PersistentWinGetMessages =
     [
-        .. WinGetRequirementMessages, WinGetNativeInterruptedMessage, WinGetUacCancelledMessage, WinGetVerificationSourceMismatchMessage, ElevationRequiredMessage,
+        .. WinGetMessageSuffixes, WinGetNativeInterruptedMessage, WinGetUacCancelledMessage, WinGetVerificationSourceMismatchMessage, ElevationRequiredMessage,
         InstallerRemovalRiskMessage, InstallerBehaviorUnknownMessage
     ];
 
@@ -81,7 +84,9 @@ public static class LocalizationService
             [TechnologyMismatchMessage] = "WinGet reports different installation technology between the installed and proposed versions. The automatic update failed. Consult the publisher's guidance for moving to the new version.",
             [UpgradeNotSupportedMessage] = "The installer does not support upgrading the existing version. Consult the publisher's guidance.",
             [ElevationRequiredMessage] = "Windows requires administrator privileges to install the package services. The update failed. Follow the official guidance with an administrator; the current automatic path does not support this elevation.",
-            [ApplicabilitySuppressionMessage] = "The same version pair is temporarily excluded from subsequent scans; a version change allows a new assessment.",
+            [LegacyApplicabilitySuppressionMessage] = "The same version pair is temporarily excluded from subsequent scans; a version change allows a new assessment.",
+            [ApplicabilitySuppressionMessage] = "UpdateCenter excludes this version for the installed copy. It checks again if the installation, package or WinGet details change.",
+            [WinGetUnconfirmedRiskRequirementsMessage] = "Scope, installer technology or privileges are still uncertain. Pre-launch checks and final verification remain necessary.",
             [WinGetRequirementsUnavailableMessage] = "Requirements cannot be verified: metadata for the exact version and identity is missing. Scan again or consult the official source.",
             [WinGetPlatformUnsupportedMessage] = "The manifest offers no installer compatible with the architecture and Windows version for the approved path. Consult the official requirements.",
             [WinGetElevationUnsupportedMessage] = "A possible installer requires administrator privileges or declares MSIX/AppX services. The current software path does not authorize this elevation: follow the official guidance with an administrator. An alternative technology is not selected automatically.",
@@ -761,6 +766,7 @@ public static class LocalizationService
         (UpgradeNotSupportedMessage, ItalianToEnglish[UpgradeNotSupportedMessage]),
         (ElevationRequiredMessage, ItalianToEnglish[ElevationRequiredMessage]),
         (ApplicabilitySuppressionMessage, ItalianToEnglish[ApplicabilitySuppressionMessage]),
+        (LegacyApplicabilitySuppressionMessage, ItalianToEnglish[LegacyApplicabilitySuppressionMessage]),
         (WinGetRequirementsUnavailableMessage, ItalianToEnglish[WinGetRequirementsUnavailableMessage]),
         (WinGetPlatformUnsupportedMessage, ItalianToEnglish[WinGetPlatformUnsupportedMessage]),
         (WinGetElevationUnsupportedMessage, ItalianToEnglish[WinGetElevationUnsupportedMessage]),
@@ -900,15 +906,9 @@ public static class LocalizationService
     public static string Translate(string text)
     {
         if (string.IsNullOrEmpty(text)) return text;
-        // Applicability messages consist of a reason plus an optional suppression
-        // notice. Translate both persisted parts, including after restarting the UI.
-        var suppression = " " + (IsEnglish ? ApplicabilitySuppressionMessage
-            : ItalianToEnglish[ApplicabilitySuppressionMessage]);
-        if (text.EndsWith(suppression, StringComparison.Ordinal))
-            return Translate(text[..^suppression.Length]) + " " + Translate(suppression.TrimStart());
-        // Scan details may append a requirements assessment to a B2 risk warning.
-        // Translate the two known parts even in a new UI process with empty caches.
-        foreach (var message in WinGetRequirementMessages)
+        // Translate persisted reasons plus their optional requirements or suppression notice
+        // even after restarting the UI, including notices from older releases.
+        foreach (var message in WinGetMessageSuffixes)
         {
             var suffix = " " + (IsEnglish ? message : ItalianToEnglish[message]);
             if (text.EndsWith(suffix, StringComparison.Ordinal))

@@ -665,6 +665,16 @@ internal sealed class WinGetProcessRecoveryService
                 "Restart Manager non è disponibile e nessun processo è attribuibile con certezza al pacchetto.",
                 "Restart Manager is unavailable and no process can be safely attributed to the package.");
             diagnostics.Add("Fallback conservativo: " + interactiveDetail);
+            if (WinGetService.RequiresFixedInstallerOptions(item.WinGetBinding))
+            {
+                var manual = LocalizationService.Text(
+                    "Chiudi le applicazioni che usano i file del pacchetto e riprova con le opzioni confermate.",
+                    "Close the applications using the package files and retry with the approved options.");
+                failedResult.Message = manual;
+                diagnostics.Add(manual);
+                prompt.ShowManualCloseRequired(item, manual);
+                return new(false, string.Join(Environment.NewLine, diagnostics), context, false);
+            }
             var openInteractive = prompt.ConfirmInteractiveInstaller(item);
             LogService.WriteEvent(
                 "winget-recovery", "interactive-fallback",
@@ -684,7 +694,7 @@ internal sealed class WinGetProcessRecoveryService
             "Windows cannot automatically verify which files are still in use. " +
             $"Manually close {names} and retry.");
         diagnostics.Add("Fallback conservativo InstallLocation/DisplayIcon: " + Describe(fallback));
-        var openFallback = prompt.ConfirmInteractiveInstaller(item);
+        var openFallback = !WinGetService.RequiresFixedInstallerOptions(item.WinGetBinding) && prompt.ConfirmInteractiveInstaller(item);
         LogService.WriteEvent(
             "winget-recovery", "fallback-process-discovery",
             openFallback ? "interactive-confirmed" : "manual-required",
@@ -706,7 +716,7 @@ internal sealed class WinGetProcessRecoveryService
         var detail = BuildManualMessage(item, decision);
         failedResult.Message = detail;
         diagnostics.Add("Remediation automatica rifiutata: " + detail);
-        var openInteractive = prompt.ConfirmInteractiveInstaller(item);
+        var openInteractive = !WinGetService.RequiresFixedInstallerOptions(item.WinGetBinding) && prompt.ConfirmInteractiveInstaller(item);
         LogService.WriteEvent(
             "winget-recovery", "interactive-fallback",
             openInteractive ? "confirmed" : "cancelled",

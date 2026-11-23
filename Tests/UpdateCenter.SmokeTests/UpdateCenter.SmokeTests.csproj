@@ -13,6 +13,13 @@
     <ApplicationManifest>..\..\app.manifest</ApplicationManifest>
   </PropertyGroup>
 
+  <PropertyGroup Condition="'$(CoverageProbeOnly)' == 'true'">
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <DefineConstants>$(DefineConstants);COVERAGE_PROBE_ONLY</DefineConstants>
+  </PropertyGroup>
+  <ItemGroup Condition="'$(CoverageProbeOnly)' == 'true'">
+    <Compile Include="CoverageInventory.cs" />
+  </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Fixtures\WinGetB2\*.yaml" />
     <EmbeddedResource Include="Fixtures\AutomaticVerification\*.yaml" />

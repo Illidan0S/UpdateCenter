@@ -7,7 +7,7 @@ namespace UpdateCenter.Services;
 internal delegate Task<ProcessResult> WinGetCommand(
     IReadOnlyList<string> arguments, CancellationToken cancellationToken, TimeSpan timeout);
 
-public sealed class WinGetService
+public sealed partial class WinGetService
 {
     private readonly WinGetCommand _execute;
 
@@ -35,21 +35,54 @@ public sealed class WinGetService
     private static WinGetCommand NativeCommand(PlanItem item) => async (arguments, token, timeout) =>
     {
         var executable = ResolveClientExecutable();
+        WinGetCommand run = (args, ct, limit) => ProcessRunner.RunAsync(executable, args, ct, limit);
+        if (arguments[0] == "upgrade" && arguments is not [_, "--help"] && item.WinGetBinding?.CopySelection is not null &&
+            !await WinGetScopeGuard.Native(run).SelectedDispatchStillCurrentAsync(item, token).ConfigureAwait(false))
+            return new ProcessResult(1, "", LocalizationService.Text("Le copie installate sono cambiate prima dell’avvio. Ripeti la scansione.",
+                "The installations changed before dispatch. Scan again.")) { PreflightRejected = true };
+        if (arguments[0] == "upgrade" && arguments is not [_, "--help"] &&
+            item.WinGetBinding?.CopySelection is null && WinGetScopeGuard.IsOfficialSource(item.Source) &&
+            !await HasSingleInventoryRowAsync(item, run, token).ConfigureAwait(false))
+            return new ProcessResult(1, "", LocalizationService.Text("L’inventario WinGet non identifica più una sola copia. Ripeti la scansione.",
+                "The WinGet inventory no longer identifies a single installation. Scan again.")) { PreflightRejected = true };
         return await ExecutePinnedAsync(item, arguments, token, timeout,
-            (args, ct, limit) => ProcessRunner.RunAsync(executable, args, ct, limit)).ConfigureAwait(false);
+            run).ConfigureAwait(false);
     };
 
     internal static async Task<ProcessResult> ExecutePinnedAsync(PlanItem item, IReadOnlyList<string> arguments,
-        CancellationToken token, TimeSpan timeout, WinGetCommand execute)
+        CancellationToken token, TimeSpan timeout, WinGetCommand execute, WinGetScopeGuard? dispatchGuard = null)
     {
-        if (arguments[0] is "upgrade" or "install")
+        if (arguments[0] is "upgrade" or "install" && arguments is not [_, "--help"])
         {
             var expected = item.WinGetClientVersion.Length > 0 ? item.WinGetClientVersion : item.WinGetBinding?.ClientVersion;
             var current = await execute(["--version"], token, TimeSpan.FromSeconds(15)).ConfigureAwait(false);
-            if (!current.Success || string.IsNullOrEmpty(expected) || current.StandardOutput.Trim() != expected ||
-                WinGetScopeGuard.ClientCompatibilityMessage(expected) is not null)
+            if (!current.Success || string.IsNullOrEmpty(expected) || current.StandardOutput.Trim() != expected)
                 return new ProcessResult(1, "", "WinGet changed after consent. A new scan and consent are required.") { PreflightRejected = true };
+            if (await WinGetClientContract.RejectionAsync(expected, execute, token).ConfigureAwait(false) is { } rejection)
+                return new ProcessResult(1, "", rejection) { PreflightRejected = true };
+            if (item.WinGetBinding?.CopySelection?.ExactName is not null &&
+                !await WinGetClientContract.SupportsNamedUpgradeAsync(expected, execute, token).ConfigureAwait(false))
+                return new ProcessResult(1, "", LocalizationService.Text("Le opzioni WinGet per scegliere la copia sono cambiate.",
+                    "The WinGet options for choosing the installation have changed.")) { PreflightRejected = true };
+            if (item.WinGetBinding is { IsAlternative: true } alternative &&
+                !await WinGetAlternativePins.AllowsAsync(item.Id, item.Source, item.AvailableVersion,
+                    alternative.LocalId, execute, token).ConfigureAwait(false))
+                return new ProcessResult(1, "", AlternativePinRejection()) { PreflightRejected = true };
+            if (item.WinGetBinding is { UseNullsoftScopeSwitch: true } &&
+                !await WinGetClientContract.SupportsInstallerOverrideAsync(expected, execute, token).ConfigureAwait(false))
+                return new ProcessResult(1, "", LocalizationService.Text("WinGet non consente più di vincolare le opzioni dell'installer NSIS.",
+                    "WinGet can no longer fix the NSIS installer options.")) { PreflightRejected = true };
+            if (WinGetClientContract.IsServicingCandidate(expected))
+            {
+                current = await execute(["--version"], token, TimeSpan.FromSeconds(15)).ConfigureAwait(false);
+                if (!current.Success || current.StandardOutput.Trim() != expected)
+                    return new ProcessResult(1, "", "WinGet changed during capability checks. Scan again and renew consent.") { PreflightRejected = true };
+            }
         }
+        if (arguments[0] == "upgrade" && arguments is not [_, "--help"] && item.WinGetBinding?.IsAlternative == true &&
+            !await (dispatchGuard ?? WinGetScopeGuard.Native(execute)).AlternativeDispatchStillCurrentAsync(item, token).ConfigureAwait(false))
+            return new ProcessResult(1, "", LocalizationService.Text("La copia è cambiata prima dell’avvio. Ripeti la scansione.",
+                "The installation changed before dispatch. Scan again.")) { PreflightRejected = true };
         token.ThrowIfCancellationRequested();
         return await execute(arguments, token, timeout).ConfigureAwait(false);
     }
@@ -103,29 +136,32 @@ public sealed class WinGetService
             ScanDiagnostics.Count("winget.unverified-or-duplicate", rejectedCount);
             if (rejectedCount > 0)
                 LogService.Write($"Esclusi {rejectedCount} candidati WinGet senza un'installazione locale verificata.");
-            var applicable = WinGetApplicabilityStore.ExcludeSuppressed(verified).ToList();
+            var applicable = verified.ToArray();
             foreach (var item in applicable) item.WinGetClientVersion = clientVersion;
-            var suppressedCount = verified.Count - applicable.Count;
-            ScanDiagnostics.Count("winget.suppressed", suppressedCount);
-            if (suppressedCount > 0)
-                LogService.Write($"Esclusi {suppressedCount} aggiornamenti WinGet già verificati come non applicabili per le stesse versioni.");
             using (var phase = ScanDiagnostics.Begin("winget.metadata", cancellationToken))
             {
-                await PreparePackageMetadataAsync(applicable, cancellationToken).ConfigureAwait(false);
-                if (WinGetScopeGuard.ClientCompatibilityMessage(clientVersion) is { } rejection)
+                var read = WinGetClientContract.IsServicingCandidate(clientVersion)
+                    ? WinGetClientContract.CacheHelp(_execute) : _execute;
+                var incompatible = new System.Collections.Concurrent.ConcurrentBag<UpdateItem>();
+                await _manifestSafety.ApplyAsync(applicable, cancellationToken, read, installedRows, incompatible.Add).ConfigureAwait(false);
+                if (await WinGetClientContract.RejectionAsync(clientVersion, read, cancellationToken).ConfigureAwait(false) is { } rejection)
                 {
-                    foreach (var item in applicable.Where(x => x.CanInstall && x.PackageOperation == PackageOperations.Upgrade &&
+                    foreach (var item in applicable.Where(x => x.PackageOperation == PackageOperations.Upgrade &&
                                  WinGetScopeGuard.IsOfficialSource(x.Source)))
                     {
+                        item.WinGetClientIssue = rejection;
+                        if (!item.CanInstall) continue;
                         item.CanInstall = false;
                         item.IsSelected = false;
                         item.Status = LocalizationService.Text("Aggiornamento manuale", "Manual update");
                         item.ResultDetails = rejection;
                     }
                 }
+                else
+                    await ResolveAlternativesAsync(applicable, incompatible.ToHashSet(), read, cancellationToken).ConfigureAwait(false);
                 phase?.Complete();
             }
-            ScanDiagnostics.Count("winget.returned", applicable.Count);
+            ScanDiagnostics.Count("winget.returned", applicable.Length);
             scan?.Complete(result.Success ? "success" : "partial");
             return applicable;
         }
@@ -186,19 +222,21 @@ public sealed class WinGetService
         IEnumerable<UpdateItem> candidates,
         IEnumerable<WinGetPackageRow> installedRows)
     {
-        var installedCounts = installedRows
+        var byId = installedRows
             .Where(row => IsSafePackageId(row.Id))
             .GroupBy(row => row.Id, StringComparer.OrdinalIgnoreCase)
-            .ToDictionary(group => group.Key, group => group.Count(), StringComparer.OrdinalIgnoreCase);
+            .ToDictionary(group => group.Key, group => group.ToArray(), StringComparer.OrdinalIgnoreCase);
 
         return candidates
-            .Where(candidate => IsSafePackageId(candidate.Id) && installedCounts.ContainsKey(candidate.Id))
+            .Where(candidate => IsSafePackageId(candidate.Id) && byId.ContainsKey(candidate.Id))
             .GroupBy(candidate => candidate.Id, StringComparer.OrdinalIgnoreCase)
             .Select(group =>
             {
                 var candidate = group.First();
-                if (installedCounts[candidate.Id] > 1)
+                if (byId[candidate.Id].Length > 1)
                 {
+                    candidate.CopyChoices = byId[candidate.Id].Select(x => new WinGetCopyChoice(x.Name,
+                        x.InstalledVersion, "", "", "", WinGetScopeGuard.IncompleteCopyList())).ToArray();
                     candidate.CanInstall = false;
                     candidate.IsSelected = false;
                     candidate.Status = LocalizationService.Text("Aggiornamento manuale", "Manual update");
@@ -314,10 +352,10 @@ public sealed class WinGetService
     {
         token.ThrowIfCancellationRequested();
         if (ValidateTarget(item) is { } failure) return failure with { PreflightRejected = true };
-        if (item.WinGetBinding?.PythonBurnTransition is not null)
+        if (RequiresFixedInstallerOptions(item.WinGetBinding))
             return new(1, "", LocalizationService.Text(
-                "Questo upgrade Python richiede le opzioni vincolate del piano; l'installer interattivo non è disponibile.",
-                "This Python upgrade requires the plan's fixed options; the interactive installer is unavailable.")) { PreflightRejected = true };
+                "Questo aggiornamento richiede le opzioni di installazione confermate nel piano.",
+                "This update requires the installer options confirmed in the plan.")) { PreflightRejected = true };
         phase?.Invoke("winget-preflight");
         if (guard is not null && guard.ValidateAsync(item, token).GetAwaiter().GetResult() is { } rejected)
             return rejected with { PreflightRejected = true };
@@ -448,13 +486,14 @@ public sealed class WinGetService
     {
         var arguments = new List<string>
         {
-            "upgrade", "--id", item.Id, "--exact",
+            "upgrade", "--id", item.WinGetBinding?.CopySelection?.UseLocalId == true ? item.WinGetBinding.LocalId : item.Id, "--exact",
             "--version", item.AvailableVersion, "--source", item.Source,
             "--accept-package-agreements", "--accept-source-agreements", "--nowarn"
         };
 
         arguments.Add("--disable-interactivity");
-        if (silent) arguments.Add("--silent");
+        if (silent || item.WinGetBinding?.MsiMajorUpgrade is { TargetPackageCode.Length: > 0 } ||
+            item.WinGetBinding?.CopySelection?.TargetMsiPackageCode is not null) arguments.Add("--silent");
         AddScopeArguments(arguments, item);
         token.ThrowIfCancellationRequested();
         return execute(arguments, token, TimeSpan.FromMinutes(90)).GetAwaiter().GetResult();
@@ -468,12 +507,23 @@ public sealed class WinGetService
             return;
         }
         if (item.WinGetBinding is not { } binding) return;
-        if (binding.CopyEvidence?.UnspecifiedScope != true) arguments.AddRange(["--scope", binding.Scope]);
+        if (binding.CopySelection?.ExactName is { } exactName) arguments.AddRange(["--name", exactName]);
+        if (binding.MsiMajorUpgrade is not null || binding.CopySelection is not null || binding.CopyEvidence?.UnspecifiedScope != true)
+            arguments.AddRange(["--scope", binding.Scope]);
         if (binding.DependencySnapshot.Length > 0) arguments.Add("--skip-dependencies");
         arguments.AddRange(["--installer-type", binding.InstallerType]);
         if (binding.Architecture.Length > 0 && binding.Architecture != "neutral") arguments.AddRange(["--architecture", binding.Architecture]);
         if (binding.PythonBurnTransition is { } transition)
             arguments.AddRange(["--custom", transition.CustomArguments]);
+        if (WinGetScopeGuard.RequiresMachineMsiProperty(binding))
+            arguments.AddRange(["--custom", "ALLUSERS=1"]);
+        if (binding.UseNullsoftScopeSwitch)
+        {
+            // Both scope recipes can identify the same NSIS bytes. --custom is
+            // additive and a manifest Upgrade switch can follow it.
+            var mode = binding.Scope == "user" ? "/currentuser" : "/allusers";
+            arguments.AddRange(["--override", arguments.Contains("--silent") ? "/S " + mode : mode]);
+        }
     }
 
     private static (ProcessResult Result, List<WinGetPackageRow> Rows) QueryInstalled(
@@ -698,18 +748,25 @@ public sealed class WinGetService
         !string.IsNullOrWhiteSpace(source) && source.Length <= 160 && char.IsLetterOrDigit(source[0]) &&
         source.All(c => char.IsLetterOrDigit(c) || c is '-' or '_' or '.');
 
-    private static bool IsSafePackageId(string packageId) =>
+    internal static bool IsSafePackageId(string packageId) =>
         !string.IsNullOrWhiteSpace(packageId) && packageId.Length <= 160 &&
         packageId.All(c => char.IsLetterOrDigit(c) || c is '-' or '_' or '.' or '+');
 
     private static bool RequiresUpgradeGuard(PlanItem item) =>
         item.WinGetBinding is not null || item.WinGetVerification is not null || item.RemovalManifestSha256 != "";
 
+    internal static bool RequiresFixedInstallerOptions(WinGetScopeBinding? binding) =>
+        binding is { CopySelection: not null } or { PythonBurnTransition: not null } or { MsiMajorUpgrade: not null } or { InstallerType: "msix" }
+            or { UseNullsoftScopeSwitch: true };
+
     internal static ProcessResult? ValidateTarget(PlanItem item)
     {
-        var removalProof = item.WinGetVerification is { RemovalUpgradeCode: not null };
-        if (removalProof != (item.RemovalManifestSha256 != "") ||
-            removalProof && item.RemovalManifestSha256 != item.WinGetVerification!.ManifestSha256)
+        if (item.ChosenLocalId != (item.WinGetBinding?.CopySelection is not null ? item.WinGetBinding.LocalId : null))
+            return new(1, "", LocalizationService.Text("Il piano ha perso la scelta della copia. Ripeti la scansione.",
+                "The plan lost the chosen installation. Scan again."));
+        var removalDigest = item.WinGetVerification is { RemovalUpgradeCode: not null } burn
+            ? burn.ManifestSha256 : item.WinGetBinding is { MsiMajorUpgrade: not null } msi ? msi.ManifestSha256 : "";
+        if (item.RemovalManifestSha256 != removalDigest)
             return new ProcessResult(1, "", LocalizationService.Text(
                 "La prova della transizione e il manifest della rimozione devono corrispondere. Esegui una nuova scansione.",
                 "The transition evidence must match the removal manifest. Run a new scan."));
@@ -746,7 +803,7 @@ public sealed class WinGetService
     };
 
     // PackageVersion is a manifest string, not necessarily a System.Version or SemVer.
-    private static bool IsExactPackageVersion(string? value) =>
+    internal static bool IsExactPackageVersion(string? value) =>
         !string.IsNullOrWhiteSpace(value) && value.Length <= 128 &&
         value == value.Trim() && value[0] != '-' && value.Any(char.IsLetterOrDigit) &&
         !value.Any(char.IsControl) && value.IndexOfAny(['\\', '/', ':', '*', '?', '"', '<', '>', '|', '…']) < 0 &&
@@ -920,7 +977,7 @@ public sealed class WinGetService
         return columns;
     }
 
-    private static string Normalize(string text) => AnsiEscape.Replace(text, "").Replace("\b", "", StringComparison.Ordinal);
+    internal static string Normalize(string text) => AnsiEscape.Replace(text, "").Replace("\b", "", StringComparison.Ordinal);
 
     private static bool ContainsNoUpdatesMessage(string text) =>
         text.Contains("No applicable upgrade found", StringComparison.OrdinalIgnoreCase) ||

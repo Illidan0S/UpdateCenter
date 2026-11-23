@@ -360,10 +360,10 @@ public static class ElevatedUpdateRunner
             var decision = UpdateResultPolicy.Resolve(installerSucceeded, restartRequired, verification);
             var failureReason = WinGetService.ClassifyFailureReason(result, decision.Success);
             // A completed external attempt has one execution outcome. Applicability
-            // remains a technical cause and may suppress future version-pair offers.
+            // remains a technical cause and can qualify this copy and target for suppression.
             var finalOutcome = decision.Outcome;
 
-            if (installerOutcome.Equals(UpdateOutcomes.NotApplicable, StringComparison.Ordinal))
+            var suppressionRecorded = installerOutcome.Equals(UpdateOutcomes.NotApplicable, StringComparison.Ordinal) &&
                 WinGetApplicabilityStore.RecordNotApplicable(item);
             var output = string.Join(" ", (result.StandardOutput + "\n" + result.StandardError)
                 .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
@@ -403,7 +403,7 @@ public static class ElevatedUpdateRunner
                             ? $"WinGet ha restituito il codice {result.ExitCode}."
                             : output
                 };
-            if (installerOutcome.Equals(UpdateOutcomes.NotApplicable, StringComparison.Ordinal))
+            if (suppressionRecorded)
                 message += " " + LocalizationService.ApplicabilitySuppressionMessage;
 
             return new ItemRunResult
@@ -777,6 +777,7 @@ public static class ElevatedUpdateRunner
         PackageOperation = item.PackageOperation,
         WinGetClientVersion = item.WinGetClientVersion,
         RemovalManifestSha256 = item.RemovalManifestSha256,
+        ChosenLocalId = item.WinGetBinding?.CopySelection is null ? null : item.WinGetBinding.LocalId,
         WinGetBinding = item.WinGetBinding,
         WinGetVerification = item.WinGetVerification,
         WindowsUpdateId = item.WindowsUpdateId,

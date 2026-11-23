@@ -146,6 +146,56 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public bool CanScan => !IsBusy;
     public bool CanUpdate => !IsBusy && Updates.Any(x => x.CanInstall && x.IsSelected);
 
+    internal async Task SelectCopyAsync(UpdateItem item, WinGetCopyChoice choice)
+    {
+        if (IsBusy || !Updates.Contains(item) || !choice.Eligible || !item.CopyChoices.Contains(choice)) return;
+        IsBusy = true;
+        item.Status = T("Verifica della copia in corso…", "Checking the selected copy…");
+        try
+        {
+            var resolved = await RunnerReadOnlyWait.RunAsync(
+                token => new WinGetService().SelectCopyAsync(item, choice, token),
+                CancellationToken.None, TimeSpan.FromSeconds(90), T("verifica della copia", "installation check"));
+            ApplyCopyResolution(item, resolved);
+        }
+        catch (Exception ex)
+        {
+            LogService.Write("Verifica della copia WinGet fallita.", ex);
+            ApplyCopyResolution(item, null);
+        }
+        finally { IsBusy = false; }
+    }
+
+    internal bool ApplyCopyResolution(UpdateItem previous, UpdateItem? resolved)
+    {
+        var index = Updates.IndexOf(previous);
+        if (index < 0) return false;
+        if (resolved is null)
+        {
+            previous.CanInstall = false;
+            previous.IsSelected = false;
+            previous.SelectedCopy = null;
+            previous.CopyChoices = [];
+            previous.WinGetBinding = null;
+            previous.WinGetVerification = null;
+            previous.Status = T("Nuova scansione necessaria", "New scan required");
+            previous.ResultDetails = T("Impossibile confermare la copia scelta. Avvia una nuova scansione per verificare le installazioni disponibili.",
+                "The selected copy could not be verified. Scan again to check the available installations.");
+        }
+        else
+        {
+            previous.PropertyChanged -= UpdateItemOnPropertyChanged;
+            _observedSelections.Remove(previous);
+            resolved.IsSelected = false;
+            _observedSelections[resolved] = false;
+            resolved.PropertyChanged += UpdateItemOnPropertyChanged;
+            Updates[index] = resolved;
+        }
+        RefreshUpdatesView();
+        NotifyCounts();
+        return resolved is not null;
+    }
+
     public bool IsScanRunning
     {
         get => _isScanRunning;
@@ -238,13 +288,20 @@ public sealed class MainViewModel : INotifyPropertyChanged
             ? timestamp.ToLocalTime().ToString("MM/dd/yyyy 'at' HH:mm", LocalizationService.Culture)
             : timestamp.ToLocalTime().ToString("dd/MM/yyyy 'alle' HH:mm", LocalizationService.Culture)
         : LocalizationService.Text("Nessuna scansione completata", "No completed scans");
-    public string HomeScanSummary => !_hasCurrentScan
-        ? LocalizationService.Text("Avvia una scansione per ottenere risultati aggiornati.", "Start a scan to get current results.")
-        : AvailableCount == 0
-            ? LocalizationService.Text("Nessun aggiornamento disponibile al momento.", "No updates are currently available.")
-            : LocalizationService.IsEnglish
-                ? $"{SoftwareUpdateCount} software, {DriverUpdateCount} driver and {RuntimeUpdateCount} runtime updates to review."
-                : $"{SoftwareUpdateCount} software, {DriverUpdateCount} driver e {RuntimeUpdateCount} runtime da controllare.";
+    public string HomeScanSummary
+    {
+        get
+        {
+            if (!_hasCurrentScan)
+                return T("Avvia una scansione per ottenere risultati aggiornati.", "Start a scan to get current results.");
+            if (AvailableCount == 0)
+                return T("Nessun aggiornamento disponibile al momento.", "No updates are currently available.");
+            var summary = T($"{SoftwareUpdateCount} software, {DriverUpdateCount} driver e {RuntimeUpdateCount} runtime da controllare.",
+                $"{SoftwareUpdateCount} software, {DriverUpdateCount} driver and {RuntimeUpdateCount} runtime updates to review.");
+            var issue = Updates.Select(x => x.WinGetClientIssue).FirstOrDefault(x => x.Length > 0);
+            return issue is null ? summary : summary + Environment.NewLine + LocalizationService.Translate(issue);
+        }
+    }
     public IReadOnlyList<UpdateItem> SelectedItems => Updates.Where(x => x.CanInstall && x.IsSelected).ToList();
     public bool IsAppUpdateCheckBusy
     {

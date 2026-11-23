@@ -40,6 +40,7 @@ internal static class InitialSelectionTests
     private static async Task Exercise()
     {
         JsonStorage.SaveHistory([]);
+        await CommonClientIssueVisibleOnHome();
         var ordinary = Item("Example.Standard");
         var warning = Item("Example.Information"); warning.HasUnverifiedInstallerMetadata = true;
         var risk = Item("ElectronicArts.EADesktop", risk: true);
@@ -54,6 +55,18 @@ internal static class InitialSelectionTests
         await CancellationAndNewScan();
         SectionsSearchAndStability();
         RunnerConsentTests.CheckSelectionConsentBoundary();
+    }
+
+    private static async Task CommonClientIssueVisibleOnHome()
+    {
+        var first = Item("Example.Runtime", blocked: true);
+        var second = Item("Example.Msi", blocked: true);
+        first.WinGetClientIssue = second.WinGetClientIssue = "WinGet v1.29.380 · unavailable";
+        second.ResultDetails = "MSI";
+        var vm = new MainViewModel(Sources([first, second]));
+        await vm.ScanAsync();
+        Check(vm.HomeScanSummary.Split("v1.29.380").Length == 2 && second.ResultDetails == "MSI",
+            "The Home summary must show the common WinGet issue once and preserve individual reasons.");
     }
     private static async Task ManualChoicesAndChangingEligibility()
     {

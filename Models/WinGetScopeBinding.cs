@@ -15,7 +15,29 @@ public sealed record WinGetScopeBinding(string Scope, string LocalId, string Acc
     string ElevationRequirement = "", PythonBurnTransitionBinding? PythonBurnTransition = null,
     WinGetCopyEvidence? CopyEvidence = null, string DependencySnapshot = "", string InstalledType = "",
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    string? RegisteredInstallerCategory = null);
+    string? RegisteredInstallerCategory = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    MsiMajorUpgradeBinding? MsiMajorUpgrade = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    WinGetCopySelectionBinding? CopySelection = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    bool IsAlternative = false,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    bool UseNullsoftScopeSwitch = false);
+
+public sealed record WinGetCopySelectionBinding(int CopyCount, string SiblingsSha256, string? ExactName = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    bool UseLocalId = false,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? TargetMsiPackageCode = null);
+
+public sealed record WinGetCopyChoice(string Name, string InstalledVersion, string Scope, string Architecture,
+    string LocalId, string BlockReason)
+{
+    public bool Eligible => BlockReason.Length == 0;
+    public string AvailableVersion { get; init; } = "";
+    internal WinGetScopeBinding? ObservedBinding { get; init; }
+}
 
 // Read-only continuity evidence. It never authorizes executing this path.
 public sealed record WinGetCopyEvidence(string DisplayVersion, bool UnspecifiedScope = false,
@@ -24,7 +46,9 @@ public sealed record WinGetCopyEvidence(string DisplayVersion, bool UnspecifiedS
 
 // Registration identity, not permission to execute an MSI or infer a major upgrade.
 public sealed record MsiRegistrationEvidence(string ProductCode, int Context, string UserSid,
-    string ProductVersion, string Language, string PackageCode);
+    string ProductVersion, string Language, string PackageCode,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    string PackageArchitecture = "");
 
 // Explicit old -> target bundle continuity. This is not an MSI ProductCode rule.
 public sealed record PythonBurnTransitionBinding(string OldManifestSha256, string TargetLocalId,

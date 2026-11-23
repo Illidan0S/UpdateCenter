@@ -15,6 +15,10 @@ internal static class WinGetClientCompatibilityTests
         {
             EnglishDetailsRetainInstalledTechnology,
             ReviewedClientsBindObservedVersion,
+            ServicingPatchRequiresAdvertisedOperationContract,
+            NamedSelectorRequiresUpgradeName,
+            ServicingDispatchRechecksContractAndVersion,
+            ServicingScanRetainsPackageReasonsAndRefreshesContract,
             InstalledCategoryDriftRefusesDispatch,
             IncompatibleCategoryCannotBind,
             InstalledCategoryDriftCannotVerifyTarget,
@@ -44,6 +48,124 @@ internal static class WinGetClientCompatibilityTests
             "An installed-category change after consent reached dispatch.");
     }
 
+    internal static string Help(string command, string version)
+    {
+        var options = command switch
+        {
+            "list" => "--id --name --source --exact --scope --details --accept-source-agreements --disable-interactivity --nowarn",
+            "upgrade" => "--id --name --source --exact --version --scope --installer-type --architecture --skip-dependencies --interactive --silent --custom --accept-source-agreements --accept-package-agreements --disable-interactivity --nowarn --include-unknown",
+            "install" => "--id --source --exact --version --silent --accept-source-agreements --accept-package-agreements --disable-interactivity --nowarn",
+            _ => throw new InvalidOperationException(command)
+        };
+        return $"Windows Package Manager {version}\nUsage: winget {command} [options]\n" +
+            string.Join('\n', options.Split(' ').Select(option => "  " + option + "    Description"));
+    }
+
+    private static async Task NamedSelectorRequiresUpgradeName()
+    {
+        const string version = "v1.29.380";
+        foreach (var present in new[] { false, true })
+        {
+            var help = Help("upgrade", version);
+            if (!present) help = help.Replace("  --name ", "  --name-other ");
+            Task<ProcessResult> Probe(IReadOnlyList<string> args, CancellationToken token, TimeSpan timeout) =>
+                Task.FromResult(new ProcessResult(args is ["upgrade", "--help"] ? 0 : 1, help, ""));
+            Check(await WinGetClientContract.SupportsNamedUpgradeAsync(version, Probe, default) == present,
+                "Exact name selector capability incorrectly classified.");
+        }
+    }
+
+    private static async Task ServicingPatchRequiresAdvertisedOperationContract()
+    {
+        foreach (var version in new[] { "v1.29.380", "v1.30.320" })
+        {
+            var fixture = new Fixture(version) { AdvertiseContract = true };
+            var item = fixture.Proposal();
+            item.WinGetBinding = await fixture.Bind(item);
+            Check(item.WinGetBinding?.ClientVersion == version,
+                "A servicing patch with the required operation contract failed to bind its exact version: " + version);
+            var plan = Freeze(ElevatedUpdateRunner.ToPlanItem(item)).ToPlanItem();
+            Check(fixture.Upgrade(plan).Success && fixture.Dispatches == 1, "A matching servicing client failed preflight.");
+        }
+        foreach (var version in new[] { "v1.31.1", "v1.29.380-preview", "v1.29.280", "v1.29.0380" })
+        {
+            var fixture = new Fixture(version) { AdvertiseContract = true };
+            Check(await fixture.Bind(fixture.Proposal()) is null, "Unsupported version escaped the family boundary: " + version);
+        }
+    }
+
+    private static async Task ServicingDispatchRechecksContractAndVersion()
+    {
+        const string version = "v1.29.380";
+        foreach (var mode in new[] { "valid", "missing", "failed", "drift" })
+        {
+            var started = 0;
+            var probed = false;
+            Task<ProcessResult> Execute(IReadOnlyList<string> args, CancellationToken ct, TimeSpan timeout)
+            {
+                if (args is ["--version"])
+                    return Task.FromResult(new ProcessResult(0, mode == "drift" && probed ? "v1.29.390" : version, ""));
+                if (args is [var command, "--help"])
+                {
+                    probed = true;
+                    var help = Help(command, version);
+                    if (mode == "missing" && command == "upgrade")
+                        help = help.Replace("  --installer-type    Description", "  --installer-type-extra    See --installer-type");
+                    return Task.FromResult(new ProcessResult(mode == "failed" ? 1 : 0, help, ""));
+                }
+                started++;
+                return Task.FromResult(new ProcessResult(0, "", ""));
+            }
+            var result = await WinGetService.ExecutePinnedAsync(new PlanItem { WinGetClientVersion = version },
+                ["upgrade", "--id", "Fixture.Client"], default, TimeSpan.FromSeconds(1), Execute);
+            Check(mode == "valid" ? result.Success && started == 1 && probed : result.PreflightRejected && started == 0,
+                "Servicing client skipped the last capability or exact-version check: " + mode);
+        }
+    }
+
+    private static async Task ServicingScanRetainsPackageReasonsAndRefreshesContract()
+    {
+        const string version = "v1.29.380";
+        const string header = "Name                    Id                              Version       Available     Source\n";
+        static string Row(string name, string id) => $"{name,-24}{id,-32}{"1.0",-14}{"2.0",-14}winget\n";
+        var ordinary = Row("Runtime", "Fixture.Runtime");
+        var duplicate = Row("Duplicate", "Fixture.Duplicate");
+        var available = false;
+        var commands = new List<string>();
+        Task<ProcessResult> Read(IReadOnlyList<string> args, CancellationToken token, TimeSpan timeout)
+        {
+            if (args is ["--version"]) return Task.FromResult(new ProcessResult(0, version, ""));
+            if (args is [var command, "--help"])
+            {
+                lock (commands) commands.Add(command);
+                return Task.FromResult(new ProcessResult(0, available ? Help(command, version) : "unsupported", ""));
+            }
+            if (args.Contains("--id")) return Task.FromResult(new ProcessResult(0, "", ""));
+            var rows = header + new string('-', 93) + "\n" + ordinary + duplicate + (args[0] == "list" ? duplicate : "");
+            return Task.FromResult(new ProcessResult(0, rows, ""));
+        }
+        static string Manifest(string id, string target) => $"PackageIdentifier: {id}\nPackageVersion: {target}\n" +
+            "InstallerType: exe\nScope: machine\nUpgradeBehavior: install\nInstallers:\n- Architecture: x64\n";
+        var safety = new WinGetManifestSafetyService((id, target, _) => Task.FromResult(
+            new WinGetManifestSafetyService.ManifestInspection(WinGetUpgradeSafety.Safe, 0, "machine", Manifest(id, target))),
+            createGuard: read => new WinGetScopeGuard(read, (id, target, _) => Task.FromResult<string?>(Manifest(id, target)),
+                () => "S-1-5-21-1000", (_, _) => "machine", "x64"),
+            readScope: (_, _) => "machine", architecture: "x64", isAdministrator: () => false);
+        var scanner = new WinGetService(Read, safety);
+        var blocked = await scanner.ScanAsync(false, default);
+        Check(blocked.Count == 2 && blocked.All(x => !x.CanInstall && x.WinGetClientIssue.Contains(version)) &&
+            blocked.Single(x => x.Id == "Fixture.Runtime").ResultDetails.Contains(version) &&
+            !blocked.Single(x => x.Id == "Fixture.Duplicate").ResultDetails.Contains(version),
+            "Capability failure hid a package-specific reason or failed to report the common client issue.");
+        available = true;
+        commands.Clear();
+        var recovered = await scanner.ScanAsync(false, default);
+        Check(recovered.Single(x => x.Id == "Fixture.Runtime").CanInstall &&
+            !recovered.Single(x => x.Id == "Fixture.Duplicate").CanInstall &&
+            recovered.All(x => x.WinGetClientIssue.Length == 0) && commands.SequenceEqual(new[] { "list", "upgrade", "install" }),
+            "A fresh scan did not recover the servicing client, retained stale diagnostics, or repeated help reads.");
+    }
+
     private static async Task IncompatibleCategoryCannotBind()
     {
         foreach (var category in new[] { "msi", "msix", "portable", "inno", "unknown" })
@@ -58,9 +180,9 @@ internal static class WinGetClientCompatibilityTests
 
     private static async Task MissingCategoryRespectsHistoricalClient()
     {
-        foreach (var client in new[] { NewerClient, ServicedClient })
+        foreach (var client in new[] { NewerClient, ServicedClient, "v1.29.380" })
         {
-            var f = new Fixture(client);
+            var f = new Fixture(client) { AdvertiseContract = true };
             var item = f.Proposal();
             var original = await f.Bind(item);
             Check(original is not null, "Test requires a bound installation.");
@@ -267,6 +389,7 @@ internal static class WinGetClientCompatibilityTests
         public string Category { get; set; } = "exe";
         public string LocalVersion { get; set; } = "1.0";
         public int Dispatches { get; private set; }
+        public bool AdvertiseContract { get; init; }
 
         public UpdateItem Proposal() => new()
         {
@@ -285,6 +408,8 @@ internal static class WinGetClientCompatibilityTests
         private Task<ProcessResult> Read(IReadOnlyList<string> args, CancellationToken token, TimeSpan _)
         {
             token.ThrowIfCancellationRequested();
+            if (args is [var command, "--help"])
+                return Task.FromResult(AdvertiseContract ? new ProcessResult(0, Help(command, Client), "") : new ProcessResult(1, "", ""));
             return Task.FromResult(args[0] switch
             {
                 "--version" => new ProcessResult(0, Client, ""),

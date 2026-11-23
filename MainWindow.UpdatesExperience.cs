@@ -13,4 +13,13 @@ public partial class MainWindow
     {
         if (sender is CheckBox { IsLoaded: true } box) UiMotion.Reveal(box);
     }
+
+    private async void ChooseCopy_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is not FrameworkElement { DataContext: UpdateItem item } ||
+            _viewModel.IsBusy || !_viewModel.Updates.Contains(item) || !item.HasCopyChoices) return;
+        var dialog = new WinGetCopyWindow(item) { Owner = this };
+        if (dialog.ShowDialog() == true && dialog.ConfirmedCopy is { } choice)
+            await _viewModel.SelectCopyAsync(item, choice);
+    }
 }

@@ -59,8 +59,22 @@ public sealed class UpdateItem : INotifyPropertyChanged
     public Services.ReleaseNotesInfo ProviderReleaseNotes { get; init; } = new();
     public string PackageOperation { get; init; } = PackageOperations.Upgrade;
     public string WinGetClientVersion { get; set; } = "";
+    internal string WinGetClientIssue { get; set; } = "";
     public string RemovalManifestSha256 { get; set; } = "";
     public WinGetScopeBinding? WinGetBinding { get; set; }
+    private IReadOnlyList<WinGetCopyChoice> _copyChoices = [];
+    private WinGetCopyChoice? _selectedCopy;
+    public IReadOnlyList<WinGetCopyChoice> CopyChoices
+    {
+        get => _copyChoices;
+        set { _copyChoices = value; OnPropertyChanged(); OnPropertyChanged(nameof(HasCopyChoices)); }
+    }
+    public bool HasCopyChoices => CopyChoices.Count > 0;
+    public WinGetCopyChoice? SelectedCopy
+    {
+        get => _selectedCopy;
+        set { _selectedCopy = value; OnPropertyChanged(); }
+    }
     public WinGetVerificationBinding? WinGetVerification { get; set; }
     public string Size { get; set; } = "—";
     public long DownloadSizeBytes { get; set; }

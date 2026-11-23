@@ -17,7 +17,7 @@ internal static class MsiIdentityTests
         var tests = new Func<Task>[] { SameProductUpgrade, WrongScopeOrCopy, AmbiguousOrUnavailableRegistration,
             NestedWindowsInstallerRequiresRegistration, ArchiveCannotBorrowBoundMsiRegistration,
             RegisteredMsiCannotBindExe, RegisteredMsiCannotDispatchExe,
-            ChangedProductCodeStillNeedsTransition, LowerAndUnverifiableVersions, EvidenceDriftAfterConsent,
+            MsiDatabaseTests.ReadDatabaseOnly, NativeRemovalRows, NativeSequenceEffects, NativeAdvertisedVersion, DynamicMajorUpgrade, DynamicScopeFromMsi, ReviewedArduinoMajorUpgrade, Reviewed7ZipMsiPinsMachineContext, ChangedProductCodeStillNeedsTransition, LowerAndUnverifiableVersions, EvidenceDriftAfterConsent,
             ConsentContainsRegistration, LegacyCannotStripMsiProof, CancelledBeforeDispatch, PendingVerification };
         var failures = 0;
         foreach (var test in tests)
@@ -27,6 +27,159 @@ internal static class MsiIdentityTests
         Environment.ExitCode = failures == 0 ? 0 : 1;
     }
 
+    private static Task NativeRemovalRows()
+    {
+        var row = new MsiUpgradeRule(Other, "1.0", "2.0", "1033,1040", 256, null, "OLD_PRODUCTS");
+        Check(row.Removes(Proof()), "Native upgrade rule did not include its lower version bound.");
+        foreach (var refused in new[] {
+            row with { Attributes = 0 }, row with { Attributes = 258 }, row with { Attributes = 260 },
+            row with { Attributes = 1280 }, row with { Remove = "" }, row with { Remove = "[FEATURE]" },
+            row with { Maximum = "1.0" }, row with { Minimum = "0.300.0" }, row with { Languages = "unknown" } })
+            Check(!refused.Removes(Proof()), "Unproven native removal rule passed: " + refused);
+        Check((row with { Attributes = 768, Maximum = "1.0.0.5" }).Removes(Proof()), "Inclusive MSI upper bound ignores the fourth field.");
+        return Task.CompletedTask;
+    }
+
+    private static Task NativeAdvertisedVersion()
+    {
+        var recipe = new WinGetInstallerVariant("x86", "machine", "msi", "", "", "", Code, "", "", "", [], [], "",
+            DisplayVersion: "3.15.2150.0", MappingProductCode: Code, HasVersionMapping: true);
+        Check(MsiPackageFacts.MatchesAdvertisedVersion(recipe, "3.15.2", Code, "3.15.2150.0"), "Mapped MSI version.");
+        Check(!MsiPackageFacts.MatchesAdvertisedVersion(recipe with { MappingProductCode = Other }, "3.15.2", Code, "3.15.2150.0"),
+            "A different product borrowed an MSI display version mapping.");
+        Check(!MsiPackageFacts.MatchesAdvertisedVersion(recipe, "3.15.2", Code, "3.15.2"), "Ignored contradictory display version.");
+        return Task.CompletedTask;
+    }
+
+    private static Task NativeSequenceEffects()
+    {
+        HashSet<string> sensitive = ["ALLUSERS", "OLD"];
+        Check(MsiPackageReader.ChangesRemovalProof(1, "DLL", true, sensitive), "An immediate DLL can alter OLD.");
+        Check(MsiPackageReader.ChangesRemovalProof(307, "ALLUSERS", true, sensitive), "Context can be overwritten.");
+        Check(MsiPackageReader.ChangesRemovalProof(7, "OtherMSI", false, sensitive), "Unexpected nested installer.");
+        Check(!MsiPackageReader.ChangesRemovalProof(3073, "DLL", true, sensitive), "Deferred actions have no writable session properties.");
+        Check(!MsiPackageReader.ChangesRemovalProof(51, "LOGFILE", true, sensitive), "Independent property setter.");
+        return Task.CompletedTask;
+    }
+
+    private static Task DynamicMajorUpgrade() => ExerciseMajorUpgrade(useNativeRules: true);
+    private static Task DynamicScopeFromMsi() => ExerciseMajorUpgrade(useNativeRules: true, omittedScope: true);
+    private static Task ReviewedArduinoMajorUpgrade() => ExerciseMajorUpgrade(useNativeRules: false);
+
+    private static async Task ExerciseMajorUpgrade(bool useNativeRules, bool omittedScope = false)
+    {
+        const string oldProduct = "{3F00811F-1F52-4247-B739-4C5568850FA8}";
+        const string targetProduct = "{7D561C01-58C7-4C5B-ADE0-A1004F13FBB1}";
+        const string family = "{96AEA20C-2FB2-431D-87A4-D7A6E57F70B7}";
+        const string oldLocal = @"ARP\Machine\X64\" + oldProduct;
+        const string targetLocal = @"ARP\Machine\X64\" + targetProduct;
+        var id = useNativeRules ? "Example.NewPackage" : "ArduinoSA.CLI";
+        var assembly = typeof(MsiIdentityTests).Assembly;
+        using var reader = new StreamReader(assembly.GetManifestResourceStream(
+            assembly.GetManifestResourceNames().Single(x => x.EndsWith("MsiMajor.ArduinoSA.CLI.yaml", StringComparison.Ordinal)))!);
+        var reviewed = (await reader.ReadToEndAsync()).Replace("ArduinoSA.CLI", id);
+        if (omittedScope) reviewed = reviewed.Replace("Scope: machine", "");
+        var currentManifest = reviewed;
+        var targetFacts = new MsiPackageFacts(targetProduct, "{1ECE5E3E-BC49-4DC7-99A5-55A2D5E7E049}", family,
+            "1.6.0", "1033", "x64", "1", "OLDER", [new(family, null, "1.6.0", null, 0, null, "OLDER")]);
+        var observedHash = "FE89BCFBBFE30A9F179CB6FD0FB4A9EBD2FB6D1F57348D8F7C37E8C16C6118B6";
+        var completed = false;
+        var familyUnique = true;
+        var before = new WinGetCopyEvidence("1.5.1", MsiRegistration: new(oldProduct, 4, "", "1.5.1", "1033", Package, useNativeRules ? "x64" : ""));
+        var after = new WinGetCopyEvidence("1.6.0", MsiRegistration: new(targetProduct, 4, "", "1.6.0", "1033",
+            "{1ECE5E3E-BC49-4DC7-99A5-55A2D5E7E049}", useNativeRules ? "x64" : ""));
+        WinGetCopyEvidence? ReadCopy(string key) => completed ? key == targetLocal ? after : null : key == oldLocal ? before : null;
+        var item = new UpdateItem { Id = id, Name = "Arduino CLI", Kind = UpdateKind.Software, Source = "winget",
+            InstalledVersion = "1.5.1", AvailableVersion = "1.6.0", WinGetClientVersion = "v1.29.290" };
+        var guard = new WinGetScopeGuard((args, _, _) => Task.FromResult(new ProcessResult(0, args[0] switch
+        {
+            "--version" => "v1.29.290",
+            "show" => $"Found Arduino CLI [{id}]\nVersion: 1.6.0\nInstaller:\n  Installer Type: wix\n  Installer Url: https://github.com/arduino/arduino-cli/releases/download/v1.6.0/arduino-cli_1.6.0_Windows_64bit.msi\n  Installer SHA256: {observedHash}\n",
+            _ => $"Arduino CLI [{id}]\nVersion: {(completed ? "1.6.0" : "1.5.1")}\nLocal Identifier: {(completed ? targetLocal : oldLocal)}\nInstalled Scope: machine\nInstalled Architecture: x64\nInstaller Category: msi\n"
+        }, "")),
+            (_, _, _) => Task.FromResult<string?>(currentManifest), () => Sid, (_, _) => "machine", "x64",
+            isAdministrator: () => false, readDisplayVersion: key => ReadCopy(key)?.DisplayVersion, readCopyEvidence: ReadCopy,
+            registrationExists: key => ReadCopy(key) is not null,
+            matchesMsiFamily: (upgrade, expected, absent, competing) => familyUnique && upgrade == family && competing == "" &&
+                expected == (completed ? targetProduct : oldProduct) && absent == (completed ? oldProduct : targetProduct),
+            readMsiPackage: useNativeRules ? (_, hash, _) => Task.FromResult<MsiPackageFacts?>(hash == observedHash ? targetFacts : null) : null);
+        item.WinGetBinding = await guard.PrepareAsync(item, reviewed, default);
+        Check(item.WinGetBinding?.Safety == WinGetUpgradeSafety.RemovesPreviousVersion.ToString(),
+            "The exact replacement must become eligible with individual removal consent.");
+        if (useNativeRules) Check(item.WinGetBinding?.MsiMajorUpgrade?.TargetPackageCode == targetFacts.PackageCode, "Native receipt not bound.");
+        Check(WinGetService.ValidateTarget(ElevatedUpdateRunner.ToPlanItem(item)) is not null,
+            "The removal acknowledgement must match the major upgrade.");
+        item.RemovalManifestSha256 = item.WinGetBinding!.ManifestSha256;
+        var plan = ElevatedUpdateRunner.ToPlanItem(item);
+        Check(await guard.ValidateAsync(plan) is null, "The approved Arduino MSI recipe failed preflight.");
+        var dispatched = 0;
+        Task<ProcessResult> Dispatch(IReadOnlyList<string> args, CancellationToken _, TimeSpan timeout)
+        {
+            dispatched++;
+            Check(args.Contains("--installer-type") && args.Contains("wix") && args.Contains("--scope") &&
+                args.Contains("machine") && args.Contains("--architecture") && args.Contains("x64") &&
+                !args.Contains("--custom") && !args.Contains("--uninstall-previous"), "Unbound dispatch or unapproved installer option.");
+            return Task.FromResult(new ProcessResult(0, "", ""));
+        }
+        Check(WinGetService.Upgrade(plan, true, Dispatch, guard).Success && dispatched == 1, "Reviewed MSI was not dispatched.");
+        familyUnique = false;
+        Check(WinGetService.Upgrade(plan, true, Dispatch, guard).PreflightRejected && dispatched == 1, "A second related product was ignored.");
+        familyUnique = true;
+        observedHash = new string('0', 64);
+        Check(WinGetService.Upgrade(plan, true, Dispatch, guard).PreflightRejected && dispatched == 1, "The installer hash in WinGet drifted after consent.");
+        observedHash = item.WinGetBinding.MsiMajorUpgrade!.PayloadSha256;
+        currentManifest = reviewed + "\n# changed after consent";
+        Check(WinGetService.Upgrade(plan, true, Dispatch, guard).PreflightRejected && dispatched == 1, "A changed manifest reached dispatch.");
+        currentManifest = reviewed;
+        Check(!(await guard.VerifyAsync(plan)).Verified, "The source registration was treated as an updated target.");
+        completed = true;
+        Check((await guard.VerifyAsync(plan)).Verified, "The exact replacement registration was not verified.");
+        after = after with { MsiRegistration = after.MsiRegistration! with { PackageCode = Package } };
+        Check(!(await guard.VerifyAsync(plan)).Verified, "An unreviewed target package code was reported as success.");
+    }
+    private static async Task Reviewed7ZipMsiPinsMachineContext()
+    {
+        const string old = "{23170F69-40C1-2702-2602-000001000000}";
+        const string local = @"ARP\Machine\X64\" + old;
+        const string id = "7zip.7zip";
+        var assembly = typeof(MsiIdentityTests).Assembly;
+        using var reader = new StreamReader(assembly.GetManifestResourceStream(
+            assembly.GetManifestResourceNames().Single(x => x.EndsWith("MsiMajor.7zip.yaml", StringComparison.Ordinal)))!);
+        var manifest = await reader.ReadToEndAsync();
+        var version = "26.02.00.0";
+        var item = new UpdateItem { Id = id, Name = "7-Zip 26.02 (x64)", Source = "winget", Kind = UpdateKind.Software,
+            InstalledVersion = "26.02", AvailableVersion = "26.06", WinGetClientVersion = "v1.29.290" };
+        var guard = new WinGetScopeGuard((args, _, _) => Task.FromResult(new ProcessResult(0, args[0] switch
+        {
+            "--version" => "v1.29.290",
+            "show" => $"Found 7-Zip [{id}]\nVersion: 26.06\nInstaller:\n  Installer Type: wix\n  Installer Url: https://github.com/ip7z/7zip/releases/download/26.06/7z2606-x64.msi\n  Installer SHA256: 6DC822569E777D9A3ECD5FFCBC22B55600AF87E6C5D9810A64E8566CF5A4AF9F\n",
+            _ => $"{item.Name} [{id}]\nVersion: {item.InstalledVersion}\nLocal Identifier: {local}\nInstalled Scope: machine\nInstalled Architecture: x64\nInstaller Category: msi\n"
+        }, "")),
+            (_, _, _) => Task.FromResult<string?>(manifest), () => Sid, (_, _) => "machine", "x64",
+            isAdministrator: () => false, readDisplayVersion: _ => version,
+            readCopyEvidence: key => key == local ? new(version, MsiRegistration: new(old, 4, "", version, "1033", Package)) : null,
+            registrationExists: key => key == local, matchesMsiFamily: (family, source, target, extra) =>
+                family == "{23170F69-40C1-2702-0000-000004000000}" && source == old &&
+                target == "{23170F69-40C1-2702-2606-000001000000}" && extra == "");
+        item.WinGetBinding = await guard.PrepareAsync(item, manifest, default);
+        Check(item.WinGetBinding is not null, "Expected an exact machine MSI transition for 7-Zip 26.02.");
+        item.RemovalManifestSha256 = item.WinGetBinding!.ManifestSha256;
+        string[] arguments = [];
+        var plan = ElevatedUpdateRunner.ToPlanItem(item);
+        var result = WinGetService.Upgrade(plan, true, (args, _, _) => {
+            arguments = args.ToArray(); return Task.FromResult(new ProcessResult(0, "", "")); }, guard);
+        var custom = Array.IndexOf(arguments, "--custom");
+        Check(result.Success && custom >= 0 && custom + 1 < arguments.Length && arguments[custom + 1] == "ALLUSERS=1" &&
+            arguments.Count(x => x == "--custom") == 1 && !arguments.Contains("--override"), "7-Zip machine context not pinned.");
+        item.WinGetBinding = null;
+        foreach (var outside in new[] { "4.37.0", "26.06.0" })
+        {
+            version = outside;
+            item = new UpdateItem { Id = id, Name = item.Name, Source = "winget", Kind = UpdateKind.Software,
+                InstalledVersion = outside, AvailableVersion = "26.06", WinGetClientVersion = "v1.29.290" };
+            Check(await guard.PrepareAsync(item, manifest, default) is null, "7-Zip admitted a version outside its MSI Upgrade table.");
+        }
+    }
     private static Task NestedWindowsInstallerRequiresRegistration()
     {
         // GameInput 4.1.314 is packaged as a ZIP containing a WiX MSI with a new ProductCode.
