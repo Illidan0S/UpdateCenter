@@ -130,6 +130,7 @@ internal sealed partial class WinGetScopeGuard(WinGetCommand execute,
     private async Task<ProcessResult?> ValidateCoreAsync(PlanItem item, CancellationToken token,
         IReadOnlyList<string>? arguments)
     {
+        using var source = WinGetCommunitySource.Observe(execute, token);
         if (WinGetService.ValidateTarget(item) is { } invalid) return invalid;
         var approvedClient = item.WinGetBinding?.ClientVersion ?? item.WinGetClientVersion;
         if (item.WinGetBinding is not null && !string.IsNullOrEmpty(item.WinGetClientVersion) &&
@@ -141,11 +142,11 @@ internal sealed partial class WinGetScopeGuard(WinGetCommand execute,
         if (await WinGetClientContract.PlanRejectionAsync(item, arguments, execute, token).ConfigureAwait(false) is { } issue)
             return new(1, "", issue);
         if (item.PackageOperation != PackageOperations.Upgrade)
-            return item.WinGetBinding is null ? null : Failure();
-        if (!IsOfficialSource(item.Source)) return item.WinGetBinding is null ? null : Failure();
+            return item.WinGetBinding is null && item.UnboundManifestSha256 is null ? null : Failure();
+        if (!IsOfficialSource(item.Source)) return item.WinGetBinding is null && item.UnboundManifestSha256 is null ? null : Failure();
         var manifest = await readManifest(item.Id, item.AvailableVersion, token).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
-        if (manifest is null) return Failure();
+        if (manifest is null || item.UnboundManifestSha256 is { } approvedDigest && Digest(manifest) != approvedDigest) return Failure();
         var metadata = WinGetInstallerMetadata.Parse(manifest);
         if (metadata is null || metadata.Id != item.Id || metadata.Version != item.AvailableVersion) return Failure();
         if (item.WinGetBinding is { InstallerType: "portable" } portable)
@@ -750,7 +751,7 @@ internal sealed partial class WinGetScopeGuard(WinGetCommand execute,
         var identity = await ReadIdentity(item.Id, item.Source, "", token).ConfigureAwait(false);
         if (identity is null || !InstalledTechnologyMatches(identity.InstallerType, "burn") ||
             await ReadIdentity(item.Id, item.Source, "user", token).ConfigureAwait(false) != identity) return null;
-        var oldManifest = await readManifest(item.Id, item.InstalledVersion, token).ConfigureAwait(false);
+        var oldManifest = await WinGetCommunitySource.ReadHistoricalAsync(readManifest, item.Id, item.InstalledVersion, token).ConfigureAwait(false);
         if (oldManifest is null) return null;
         var binding = PythonBurnTransitionService.Prepare(item, oldManifest, manifest, state, identity, sid,
             architecture, windowsVersion ?? Environment.OSVersion.Version, (isAdministrator ?? CurrentIsAdministrator)(), clientVersion);
@@ -766,7 +767,7 @@ internal sealed partial class WinGetScopeGuard(WinGetCommand execute,
     private async Task<UpdateVerificationResult> VerifyPythonAsync(PlanItem item, CancellationToken token)
     {
         if (readPythonInventory is null || item.WinGetBinding is not { } binding) return Unavailable();
-        var oldManifest = await readManifest(item.Id, item.InstalledVersion, token).ConfigureAwait(false);
+        var oldManifest = await WinGetCommunitySource.ReadHistoricalAsync(readManifest, item.Id, item.InstalledVersion, token).ConfigureAwait(false);
         var targetManifest = await readManifest(item.Id, item.AvailableVersion, token).ConfigureAwait(false);
         if (oldManifest is null || targetManifest is null) return Unavailable();
         var firstEvidence = readPythonInventory();

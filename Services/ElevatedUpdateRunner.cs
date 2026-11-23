@@ -777,6 +777,7 @@ public static class ElevatedUpdateRunner
         PackageOperation = item.PackageOperation,
         WinGetClientVersion = item.WinGetClientVersion,
         RemovalManifestSha256 = item.RemovalManifestSha256,
+        UnboundManifestSha256 = item.UnboundManifestSha256,
         ChosenLocalId = item.WinGetBinding?.CopySelection is null ? null : item.WinGetBinding.LocalId,
         WinGetBinding = item.WinGetBinding,
         WinGetVerification = item.WinGetVerification,

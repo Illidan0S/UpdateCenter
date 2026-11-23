@@ -1,0 +1,19 @@
+AppsAndFeaturesEntries:
+- ProductCode: '{7D561C01-58C7-4C5B-ADE0-A1004F13FBB1}'
+  Publisher: Arduino Srl.
+  UpgradeCode: '{96AEA20C-2FB2-431D-87A4-D7A6E57F70B7}'
+InstallationMetadata:
+  DefaultInstallLocation: '%ProgramFiles%/Arduino CLI'
+InstallerLocale: en-US
+InstallerType: wix
+ManifestType: merged
+ManifestVersion: 1.12.0
+PackageIdentifier: ArduinoSA.CLI
+PackageVersion: 1.6.0
+ProductCode: '{7D561C01-58C7-4C5B-ADE0-A1004F13FBB1}'
+ReleaseDate: 2026-11-10
+Scope: machine
+Installers:
+- Architecture: x64
+  InstallerSha256: FE89BCFBBFE30A9F179CB6FD0FB4A9EBD2FB6D1F57348D8F7C37E8C16C6118B6
+  InstallerUrl: https://github.com/arduino/arduino-cli/releases/download/v1.6.0/arduino-cli_1.6.0_Windows_64bit.msi

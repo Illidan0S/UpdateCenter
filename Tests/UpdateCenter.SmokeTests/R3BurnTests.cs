@@ -82,6 +82,26 @@ internal static class R3BurnTests
         var failures = new List<string>();
         foreach (var (name, test) in new (string, Func<Task>)[]
         {
+            ("reviewed native manifests preserve the approved Python transition", async () => {
+                var f = new BurnFixture(nativeManifests: true);
+                var item = await f.Scan();
+                Check(item.WinGetBinding?.ManifestSha256 == WinGetScopeGuard.Digest(f.TargetManifest) &&
+                    item.WinGetBinding.PythonBurnTransition?.OldManifestSha256 == WinGetScopeGuard.Digest(f.OldManifest),
+                    "Consent did not bind the observed native representation.");
+                Check(f.Run(item, true, true).Verified && f.InstallCalls == 1, "Native receipts failed simulated dispatch.");
+            }),
+            ("changed field outside the chosen native installer rejected", async () => {
+                var f = new BurnFixture(nativeManifests: true);
+                f.TargetManifest = ReplaceRequired(f.TargetManifest, "ReleaseDate: 2026-10-21", "ReleaseDate: 2026-10-22");
+                Check(!(await f.Scan(false)).CanInstall, "Changed native receipt admitted an upgrade.");
+            }),
+            ("approved Python plan rejects a different reviewed representation", async () => {
+                var f = new BurnFixture(nativeManifests: true);
+                var item = await f.Scan();
+                f.AfterConsent = () => f.TargetManifest = new BurnFixture().TargetManifest;
+                var result = f.Run(item, true, true);
+                Check(f.InstallCalls == 0 && !result.Verified, "A representation change reached dispatch.");
+            }),
             ("successful transition through runner", async () => {
                 var f = new BurnFixture(); var item = await f.Scan();
                 var result = f.Run(item, approve: true, transition: true);
@@ -253,13 +273,20 @@ internal static class R3BurnTests
         internal string Client = "v1.29.290";
         private bool _target;
 
-        internal BurnFixture()
+        internal BurnFixture(bool nativeManifests = false)
         {
             var manifests = Path.Combine(_root, "Tests", "UpdateCenter.SmokeTests", "Fixtures", "R3B1");
             Sid = "S-1-5-21-1000";
             _details = $"{Name} [{Id}]\nVersion: {Installed}\nLocal Identifier: {LocalId}\nInstalled Scope: user\nInstalled Architecture: x64\n";
-            OldManifest = File.ReadAllText(Path.Combine(manifests, Id + "-" + Installed + ".installer.yaml"));
-            TargetManifest = File.ReadAllText(Path.Combine(manifests, Id + "-" + Target + ".installer.yaml"));
+            OldManifest = ReadFixture(Installed);
+            TargetManifest = ReadFixture(Target);
+            string ReadFixture(string version)
+            {
+                var suffix = nativeManifests ? ".native-inspection.yaml" : ".installer.yaml";
+                var text = File.ReadAllText(Path.Combine(manifests, Id + "-" + version + suffix));
+                // Both reviewed wire representations use LF; a Windows checkout may use CRLF.
+                return text.ReplaceLineEndings("\n");
+            }
             var registration = new PythonBurnRegistration(LocalId, Name, "3.13.15150.0", "3.13.15150.0",
                 "{F96F59BD-3E48-5E4E-B1A4-6CAFADEFEAE8}", "CPython-3.13", "Python Software Foundation");
             Inventory = _initial = new PythonBurnInventory(Sid, [registration], @"C:\Test\Python313",

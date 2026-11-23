@@ -45,8 +45,10 @@ public sealed partial class WinGetService
             !await HasSingleInventoryRowAsync(item, run, token).ConfigureAwait(false))
             return new ProcessResult(1, "", LocalizationService.Text("L’inventario WinGet non identifica più una sola copia. Ripeti la scansione.",
                 "The WinGet inventory no longer identifies a single installation. Scan again.")) { PreflightRejected = true };
-        return await ExecutePinnedAsync(item, arguments, token, timeout,
-            run).ConfigureAwait(false);
+        Task<ProcessResult> Dispatch(IReadOnlyList<string> args, CancellationToken ct, TimeSpan limit) =>
+            args[0] == "upgrade" && args is not [_, "--help"] && WinGetScopeGuard.IsOfficialSource(item.Source)
+                ? WinGetCommunitySource.DispatchAsync(run, args, ct, limit) : run(args, ct, limit);
+        return await ExecutePinnedAsync(item, arguments, token, timeout, Dispatch).ConfigureAwait(false);
     };
 
     internal static async Task<ProcessResult> ExecutePinnedAsync(PlanItem item, IReadOnlyList<string> arguments,
@@ -100,6 +102,7 @@ public sealed partial class WinGetService
 
     internal async Task<IReadOnlyList<UpdateItem>> ScanAsync(bool includeUnknown, bool silent, CancellationToken cancellationToken)
     {
+        using var source = WinGetCommunitySource.Observe(_execute, cancellationToken);
         using var scan = ScanDiagnostics.Begin("winget.scan", cancellationToken);
         string clientVersion;
         using (var phase = ScanDiagnostics.Begin("winget.identify", cancellationToken))
@@ -820,7 +823,7 @@ public sealed partial class WinGetService
         packageId.All(c => char.IsLetterOrDigit(c) || c is '-' or '_' or '.' or '+');
 
     private static bool RequiresUpgradeGuard(PlanItem item) =>
-        item.WinGetBinding is not null || item.WinGetVerification is not null || item.RemovalManifestSha256 != "";
+        item.WinGetBinding is not null || item.WinGetVerification is not null || item.UnboundManifestSha256 is not null || item.RemovalManifestSha256 != "";
 
     internal static bool RequiresFixedInstallerOptions(WinGetScopeBinding? binding) =>
         binding is { CopySelection: not null } or { PythonBurnTransition: not null } or { MsiMajorUpgrade: not null } or { InstallerType: "msix" }

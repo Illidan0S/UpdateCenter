@@ -10,7 +10,7 @@ internal sealed partial class WinGetScopeGuard
     {
         if (SoftwareVersionEvidence.Compare(item.AvailableVersion, item.InstalledVersion) != SoftwareVersionRelation.Greater)
             return null;
-        var installedManifest = installedManifestForScan ?? await readManifest(item.Id, item.InstalledVersion, token).ConfigureAwait(false);
+        var installedManifest = installedManifestForScan ?? await WinGetCommunitySource.ReadHistoricalAsync(readManifest, item.Id, item.InstalledVersion, token).ConfigureAwait(false);
         var installed = installedManifest is null ? null : WinGetInstallerMetadata.Parse(installedManifest);
         var target = WinGetInstallerMetadata.Parse(targetManifest);
         if (installed?.Id != item.Id || installed.Version != item.InstalledVersion ||

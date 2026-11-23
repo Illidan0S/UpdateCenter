@@ -179,6 +179,7 @@ internal static class CoverageInventory
         var allowed = args switch
         {
             ["--version"] => true,
+            ["source", "export", "--name", "winget", "--disable-interactivity", "--nowarn"] => true,
             ["pin", "list", "--disable-interactivity", "--nowarn"] => true,
             ["pin", "list", "--source", "winget", "--disable-interactivity", "--nowarn"] => true,
             ["show", "--id", var id, "--exact", "--source", "winget", "--versions", "--disable-interactivity", "--nowarn"]

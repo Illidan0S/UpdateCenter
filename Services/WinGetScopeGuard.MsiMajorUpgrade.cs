@@ -10,26 +10,35 @@ internal sealed partial class WinGetScopeGuard
     // GitHub CLI also removes an older x86 family. 7-Zip needs a fixed ALLUSERS=1 at dispatch.
     private sealed record MsiReceipt(string Id, string Version, string ManifestDigest, string PackageCode,
         MsiMajorUpgradeBinding Transition, string OtherRemovalFamily = "", Version? MinimumSource = null,
-        bool PinMachineContext = false);
+        bool PinMachineContext = false, string? MergedManifestDigest = null);
 
     private static readonly MsiReceipt[] MsiReceipts =
     [
         new("ArduinoSA.CLI", "1.6.0", "C86C74CFFE839AE5FA819E823EEC1806CEB392E901129E0F3F569D585183470D",
             "{1ECE5E3E-BC49-4DC7-99A5-55A2D5E7E049}", new("FE89BCFBBFE30A9F179CB6FD0FB4A9EBD2FB6D1F57348D8F7C37E8C16C6118B6",
-                "{7D561C01-58C7-4C5B-ADE0-A1004F13FBB1}", "{96AEA20C-2FB2-431D-87A4-D7A6E57F70B7}")),
+                "{7D561C01-58C7-4C5B-ADE0-A1004F13FBB1}", "{96AEA20C-2FB2-431D-87A4-D7A6E57F70B7}"),
+            MergedManifestDigest: "39A8EE188DED0FDBD5C528901B0EE2C702B5B19DE79DDDC457ADAA5CCD1B86A6"),
         new("GitHub.cli", "2.105.0", "4E9AD6422F1E7627108A5396BB8590927D70B2F07D1BA9688762534EBADB590C",
             "{84228C33-1B56-4FB5-96E6-A12DEA71815D}", new("D18367836C7DCF689AD2052730ACF3EC6B9E8B1259A8BAE3D512584F680D7525",
                 "{D3E795CB-6946-49BE-ACDD-AEAE5C03C198}", "{8CFB9531-B959-4E1B-AA2E-4AF0FFCC4AF4}"),
-            "{7C0A5736-5B8E-4176-B350-613FA2D8A1B3}"),
+            "{7C0A5736-5B8E-4176-B350-613FA2D8A1B3}",
+            MergedManifestDigest: "3394B2D466C74D22C5406534326A6157B9F1E534CD1644DD1C5235F9BEE5536F"),
         new("7zip.7zip", "26.06", "9826689B28F1A7018A957227FA01444B5CEADFE225B2FBDEF7F5379951B089BC",
             "{23170F69-40C1-2702-2606-000002000000}", new("6DC822569E777D9A3ECD5FFCBC22B55600AF87E6C5D9810A64E8566CF5A4AF9F",
                 "{23170F69-40C1-2702-2606-000001000000}", "{23170F69-40C1-2702-0000-000004000000}"),
-            MinimumSource: new Version(4, 38, 0), PinMachineContext: true)
+            MinimumSource: new Version(4, 38, 0), PinMachineContext: true,
+            MergedManifestDigest: "943B4C4F09550D73AB9912712E622DA91A6C2F976BBED0638AE817E465CD6289")
     ];
 
-    private static MsiReceipt? ReviewedMsi(string id, string version, string manifest) =>
-        MsiReceipts.FirstOrDefault(x => x.Id == id && x.Version == version &&
-            x.ManifestDigest == Digest(manifest.Replace("\r\n", "\n", StringComparison.Ordinal)));
+    private static MsiReceipt? ReviewedMsi(string id, string version, string manifest)
+    {
+        var receipt = MsiReceipts.FirstOrDefault(x => x.Id == id && x.Version == version);
+        if (receipt is null) return null;
+        // Both representations were checked field-for-field, including every installer.
+        // Consent continues to bind the digest actually observed at scan time.
+        var digest = Digest(manifest.Replace("\r\n", "\n", StringComparison.Ordinal));
+        return digest == receipt.ManifestDigest || digest == receipt.MergedManifestDigest ? receipt : null;
+    }
 
     private static bool ValidMsiMajorBinding(WinGetScopeBinding b)
     {
@@ -103,7 +112,7 @@ internal sealed partial class WinGetScopeGuard
         if (SoftwareVersionEvidence.Compare(item.InstalledVersion, old.ProductVersion) != SoftwareVersionRelation.Equal)
         {
             if (!nativeRules) return null;
-            var previousManifest = await readManifest(item.Id, item.InstalledVersion, token).ConfigureAwait(false);
+            var previousManifest = await WinGetCommunitySource.ReadHistoricalAsync(readManifest, item.Id, item.InstalledVersion, token).ConfigureAwait(false);
             if (previousManifest is null || WinGetInstallerMetadata.Parse(previousManifest) is not { } previous ||
                 previous.Id != item.Id || previous.Version != item.InstalledVersion || DirectRecipe(previous, arch) is not { } sourceRecipe ||
                 sourceRecipe.DisplayVersion.Length == 0 ||

@@ -18,13 +18,45 @@ internal static class MsiIdentityTests
             NestedWindowsInstallerRequiresRegistration, ArchiveCannotBorrowBoundMsiRegistration,
             RegisteredMsiCannotBindExe, RegisteredMsiCannotDispatchExe,
             MsiDatabaseTests.ReadDatabaseOnly, NativeRemovalRows, NativeSequenceEffects, NativeAdvertisedVersion, DynamicMajorUpgrade, DynamicScopeFromMsi, ReviewedArduinoMajorUpgrade, Reviewed7ZipMsiPinsMachineContext, ChangedProductCodeStillNeedsTransition, LowerAndUnverifiableVersions, EvidenceDriftAfterConsent,
-            ConsentContainsRegistration, LegacyCannotStripMsiProof, CancelledBeforeDispatch, PendingVerification };
+            ConsentContainsRegistration, LegacyCannotStripMsiProof, CancelledBeforeDispatch, PendingVerification,
+            ReviewedNativeMsiRepresentations };
         var failures = 0;
         foreach (var test in tests)
             try { await test(); Console.WriteLine("PASS MSI " + test.Method.Name); }
             catch (Exception ex) { failures++; Console.WriteLine("FAIL MSI " + test.Method.Name + ": " + ex.Message); }
         Console.WriteLine($"MSI: {tests.Length - failures} PASS, {failures} FAIL; simulated dispatch only");
         Environment.ExitCode = failures == 0 ? 0 : 1;
+    }
+
+    private static async Task ReviewedNativeMsiRepresentations()
+    {
+        foreach (var (id, installed, target) in new[] { ("ArduinoSA.CLI", "1.5.1", "1.6.0"),
+            ("GitHub.cli", "2.104.0", "2.105.0"), ("7zip.7zip", "26.02", "26.06") })
+        {
+            var assembly = typeof(MsiIdentityTests).Assembly;
+            using var fixture = new StreamReader(assembly.GetManifestResourceStream(
+                assembly.GetManifestResourceNames().Single(x => x.EndsWith($"MsiNative.{id}.yaml", StringComparison.Ordinal)))!);
+            var manifest = await fixture.ReadToEndAsync();
+            var msi = WinGetInstallerMetadata.Parse(manifest)!.DispatchRecipes("machine", "wix", "x64").Single();
+            var local = @"ARP\Machine\X64\" + Code;
+            var item = new UpdateItem { Id = id, Name = id, Source = "winget", Kind = UpdateKind.Software,
+                InstalledVersion = installed, AvailableVersion = target, WinGetClientVersion = "v1.29.290" };
+            var guard = new WinGetScopeGuard((args, _, _) => Task.FromResult(new ProcessResult(0, args[0] switch
+            {
+                "--version" => item.WinGetClientVersion,
+                "show" => $"Found {id} [{id}]\nVersion: {target}\nInstaller:\n  Installer Type: wix\n  Installer Url: {msi.Url}\n  Installer SHA256: {msi.Hash}\n",
+                _ => $"{id} [{id}]\nVersion: {installed}\nLocal Identifier: {local}\nInstalled Scope: machine\nInstalled Architecture: x64\nInstaller Category: msi\n"
+            }, "")), (_, _, _) => Task.FromResult<string?>(manifest), () => Sid, (_, _) => "machine", "x64",
+                isAdministrator: () => false, readCopyEvidence: key => key == local ?
+                    new(installed, MsiRegistration: new(Code, 4, "", installed, "1033", Package)) : null,
+                registrationExists: key => key == local, matchesMsiFamily: (_, _, _, _) => true);
+            var binding = await guard.PrepareAsync(item, manifest, default);
+            Check(binding?.MsiMajorUpgrade is not null &&
+                binding.ManifestSha256 == WinGetScopeGuard.Digest(manifest) && binding.MsiMajorUpgrade.PayloadSha256 == msi.Hash,
+                $"The reviewed native {id} receipt required a second MSI payload inspection or failed to bind consent.");
+            var altered = manifest.Replace("Installers:", "InstallerSwitches:\n  Upgrade: /example\nInstallers:");
+            Check(await guard.PrepareAsync(item, altered, default) is null, $"Changed {id} command borrowed a reviewed receipt.");
+        }
     }
 
     private static Task NativeRemovalRows()

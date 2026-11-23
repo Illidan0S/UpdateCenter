@@ -1789,11 +1789,6 @@ if (WinGetManifestSafetyService.ParseUpgradeSafety(safeManifest, "x64") != WinGe
     WinGetManifestSafetyService.ParseUpgradeSafety(mixedArchitectureManifest, "x64") != WinGetUpgradeSafety.RemovesPreviousVersion ||
     WinGetManifestSafetyService.ParseUpgradeSafety(unknownManifest) != WinGetUpgradeSafety.Unknown)
     throw new InvalidOperationException("Classificazione di sicurezza dei manifest WinGet non valida.");
-var installerUris = WinGetManifestSafetyService.ParseInstallerUrls(
-    "Installers:\n- Architecture: x64\n  InstallerUrl: https://example.com/package-x64.exe\n" +
-    "- Architecture: x86\n  InstallerUrl: 'https://example.com/package-x86.exe'");
-if (installerUris.Count != 2 || installerUris.Any(x => x.Scheme != Uri.UriSchemeHttps))
-    throw new InvalidOperationException("Parsing delle dimensioni installer WinGet non valido.");
 var manifestUris = WinGetManifestSafetyService.BuildManifestUris("JetBrains.CLion", "2026.2");
 if (!manifestUris[0].AbsoluteUri.EndsWith(
         "/manifests/j/JetBrains/CLion/2026.2/JetBrains.CLion.installer.yaml",

@@ -11,8 +11,11 @@ internal static class WinGetClientCompatibilityTests
     internal static async Task RunAsync()
     {
         Check(AppPaths.DataDirectory != AppPaths.ResolveDefaultRoot(), "Production data root selected.");
+        WinGetNativeManifestCacheTests.Run();
+        WinGetMergedManifestTests.Run();
         foreach (var test in new Func<Task>[]
         {
+            WinGetCommunitySourceTests.RunAsync,
             WinGetManifestSourceTests.ManifestRateLimitAsync,
             CapabilityChecksFollowDispatchedArguments,
             FreshInstallPreflightUsesOnlyInstallCapabilities,
@@ -30,6 +33,7 @@ internal static class WinGetClientCompatibilityTests
             UnsupportedClientNeverDispatches,
             ReviewedClientDriftStopsDispatch,
             SnapshotFreezesClientVersion,
+            UnboundManifestIsFrozen,
             FinalNativeBoundaryRejectsChangedClient,
             VerificationClientLossRemainsPending,
             IncidentEngineTests.UnreviewedClientBlocksScanAndDispatch
@@ -485,6 +489,17 @@ internal static class WinGetClientCompatibilityTests
         throw new InvalidOperationException(message);
     }
 
+    private static async Task UnboundManifestIsFrozen()
+    {
+        var f = new Fixture(ServicedClient) { AdvertiseContract = true };
+        var row = f.Proposal();
+        row.UnboundManifestSha256 = WinGetScopeGuard.Digest(f.CurrentManifest);
+        var plan = new RunnerPlanItem(ElevatedUpdateRunner.ToPlanItem(row)).ToPlanItem();
+        Check(await f.Validate(plan) is null, "Unchanged unbound recipe failed preflight.");
+        f.CurrentManifest = f.CurrentManifest.Replace("installer.exe", "other.exe");
+        Check(await f.Validate(plan) is not null, "A changed installer URL passed the original consent.");
+    }
+
     private sealed class Fixture(string client)
     {
         private const string Id = "Fixture.Client";
@@ -503,6 +518,8 @@ internal static class WinGetClientCompatibilityTests
               InstallerSha256: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
             """;
 
+        public string CurrentManifest { get; set; } = Manifest;
+        public Task<ProcessResult?> Validate(PlanItem plan) => Guard().ValidateAsync(plan);
         public string Client { get; set; } = client;
         public string Category { get; set; } = "exe";
         public string LocalVersion { get; set; } = "1.0";
@@ -519,7 +536,7 @@ internal static class WinGetClientCompatibilityTests
         public ProcessResult Upgrade(PlanItem item) => WinGetService.Upgrade(item, true, Dispatch, Guard());
         public Task<UpdateVerificationResult> Verify(PlanItem item) => Guard().VerifyAsync(item);
 
-        private WinGetScopeGuard Guard() => new(Read, (_, _, _) => Task.FromResult<string?>(Manifest),
+        private WinGetScopeGuard Guard() => new(Read, (_, _, _) => Task.FromResult<string?>(CurrentManifest),
             () => "S-1-5-21-1000", (_, _) => "user", "x64", isAdministrator: () => false,
             readDisplayVersion: _ => LocalVersion);
 

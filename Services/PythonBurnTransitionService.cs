@@ -19,6 +19,10 @@ internal static class PythonBurnTransitionService
     private const string Publisher = "Python Software Foundation";
     private const string OldManifest = "7FE6AAB138453720882711688FFB220F9FD81A42C56BFE7D4A10939E6DE052C2";
     private const string TargetManifest = "58EBFF63FDD8E89A0F2CFE722C72E724F6C038FFC1AB2497620E4A5735650FAB";
+    // The signed-source projections have identical installer maps for all six variants.
+    // Each approved plan retains the digest of the exact representation it observed.
+    private const string NativeOldManifest = "DD7E5F0CC8E35321CEDF5AEFE4573C49EF171C3708D1DB41EA57DEB26A557957";
+    private const string NativeTargetManifest = "022B393C1C580541C8069A86ED7F19AF2C6ACFFF97CC13CE68F965F062730D2C";
 
     internal static bool IsCandidate(string id) => id == PackageId;
 
@@ -26,7 +30,8 @@ internal static class PythonBurnTransitionService
         string id, string installed, string target, string oldManifest, string targetManifest)
     {
         if (id != PackageId || installed != "3.13.15" || target != "3.13.17" ||
-            WinGetScopeGuard.Digest(oldManifest) != OldManifest || WinGetScopeGuard.Digest(targetManifest) != TargetManifest)
+            WinGetScopeGuard.Digest(oldManifest) is not (OldManifest or NativeOldManifest) ||
+            WinGetScopeGuard.Digest(targetManifest) is not (TargetManifest or NativeTargetManifest))
             return null;
         var old = Recipe(oldManifest, id, installed);
         var next = Recipe(targetManifest, id, target);
@@ -109,8 +114,8 @@ internal static class PythonBurnTransitionService
         var t = binding.PythonBurnTransition;
         return t is not null && WinGetScopeGuard.IsSupportedClientVersion(binding.ClientVersion) &&
             binding.Scope == "user" && binding.Architecture == "x64" && binding.InstallerType == "burn" &&
-            binding.Safety == "Safe" && binding.ElevationRequirement == "" && binding.ManifestSha256 == TargetManifest &&
-            t.OldManifestSha256 == OldManifest && t.UpgradeCode == UpgradeCode && t.ProviderKey == Provider &&
+            binding.Safety == "Safe" && binding.ElevationRequirement == "" && binding.ManifestSha256 is (TargetManifest or NativeTargetManifest) &&
+            t.OldManifestSha256 is (OldManifest or NativeOldManifest) && t.UpgradeCode == UpgradeCode && t.ProviderKey == Provider &&
             Regex.IsMatch(t.TargetLocalId ?? "", @"^ARP\\User\\X64\\\{[a-fA-F0-9-]{36}\}$") &&
             t.TargetLocalId != binding.LocalId && SafePath(t.InstallPath) && Features(t.FeatureNames) &&
             Hash(t.ExecutableSha256) && Hash(t.WindowedExecutableSha256) && Hash(t.UserPathSha256) &&

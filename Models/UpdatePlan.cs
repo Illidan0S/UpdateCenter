@@ -122,6 +122,8 @@ public sealed class PlanItem
     public string WinGetClientVersion { get; set; } = "";
     public string RemovalManifestSha256 { get; set; } = "";
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? UnboundManifestSha256 { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? ChosenLocalId { get; set; }
     public WinGetScopeBinding? WinGetBinding { get; set; }
     public WinGetVerificationBinding? WinGetVerification { get; set; }

@@ -61,6 +61,8 @@ public sealed class UpdateItem : INotifyPropertyChanged
     public string WinGetClientVersion { get; set; } = "";
     internal string WinGetClientIssue { get; set; } = "";
     public string RemovalManifestSha256 { get; set; } = "";
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? UnboundManifestSha256 { get; set; }
     public WinGetScopeBinding? WinGetBinding { get; set; }
     private IReadOnlyList<WinGetCopyChoice> _copyChoices = [];
     private WinGetCopyChoice? _selectedCopy;

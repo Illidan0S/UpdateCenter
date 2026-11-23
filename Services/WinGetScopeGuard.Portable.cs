@@ -29,7 +29,7 @@ internal sealed partial class WinGetScopeGuard
         bool administrator = (isAdministrator ?? CurrentIsAdministrator)();
         var next = PortableCandidate(target, identity.Scope, identity.Architecture, architecture, windowsVersion, administrator);
         if (next?.Portable is not { } nextFile) return null;
-        var installedManifest = await readManifest(item.Id, item.InstalledVersion, token).ConfigureAwait(false);
+        var installedManifest = await WinGetCommunitySource.ReadHistoricalAsync(readManifest, item.Id, item.InstalledVersion, token).ConfigureAwait(false);
         var installed = installedManifest is null ? null : WinGetInstallerMetadata.Parse(installedManifest);
         if (installed?.Id != item.Id || installed.Version != item.InstalledVersion ||
             DeclaredChannel(installedManifest!) is not { } channel || !WinGetPortableRegistration.Equal(channel, DeclaredChannel(manifest)) ||

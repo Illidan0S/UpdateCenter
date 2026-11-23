@@ -5,7 +5,31 @@ namespace UpdateCenter.Services;
 internal static class DeferredWinGetVerification
 {
     internal static Task<bool> ReconcileAsync(IEnumerable<HistoryEntry> entries, CancellationToken token) =>
-        ReconcileAsync(entries, (plan, ct) => Task.Run(() => WinGetService.VerifyInstallation(plan, token: ct), ct), token);
+        ReconcileAsync(entries, VerifySavedAsync, token);
+
+    // A previous build can have approved the raw installer manifest before native merged manifests were supported.
+    // This path only reconciles recorded outcomes. It is never used to select or dispatch an installer.
+    private static Task<UpdateVerificationResult> VerifySavedAsync(PlanItem plan, CancellationToken token)
+    {
+        if (plan.WinGetBinding is null && plan.WinGetVerification is null)
+            return Task.FromResult(WinGetService.VerifyInstallation(plan, token: token));
+        Task<string?> Read(string id, string version, CancellationToken ct) => ReadApprovedAsync(plan, id, version, ct,
+            WinGetManifestSafetyService.ReadManifestAsync, WinGetManifestSafetyService.ReadCurrentRawAsync);
+        return WinGetScopeGuard.Native(WinGetService.ExecuteAsync, Read).VerifyAsync(plan, token);
+    }
+
+    internal static async Task<string?> ReadApprovedAsync(PlanItem plan, string id, string version, CancellationToken token,
+        Func<string, string, CancellationToken, Task<string?>> current, Func<string, string, CancellationToken, Task<string?>> raw)
+    {
+        var manifest = await current(id, version, token).ConfigureAwait(false);
+        if (id != plan.Id) return manifest;
+        var expected = version == plan.AvailableVersion ? plan.WinGetBinding?.ManifestSha256 ?? plan.WinGetVerification?.ManifestSha256 :
+            version == plan.InstalledVersion ? plan.WinGetBinding?.PythonBurnTransition?.OldManifestSha256 ??
+                plan.WinGetBinding?.Portable?.InstalledManifestSha256 : null;
+        if (expected is null || manifest is not null && WinGetScopeGuard.Digest(manifest) == expected) return manifest;
+        var original = await raw(id, version, token).ConfigureAwait(false);
+        return original is not null && WinGetScopeGuard.Digest(original) == expected ? original : null;
+    }
 
     internal static async Task<bool> ReconcileAsync(IEnumerable<HistoryEntry> entries,
         Func<PlanItem, CancellationToken, Task<UpdateVerificationResult>> verify, CancellationToken token)
