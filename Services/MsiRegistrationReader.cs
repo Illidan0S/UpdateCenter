@@ -39,9 +39,12 @@ internal static class MsiRegistrationReader
     }
 
     // Read only for a major replacement. Existing same-product plans do not depend on the cached package.
-    internal static MsiRegistrationEvidence WithPackageArchitecture(MsiRegistrationEvidence registration)
+    internal static MsiRegistrationEvidence WithPackageArchitecture(MsiRegistrationEvidence registration, bool requireUnpatched = false)
     {
         if (registration.PackageArchitecture.Length > 0) return registration;
+        // A reviewed source uninstaller is identified by its base package. An MSP can alter that database.
+        if (requireUnpatched && MsiEnumPatchesExW(registration.ProductCode, null, 4, 15, 0,
+            new StringBuilder(39), new StringBuilder(39), out _, null, IntPtr.Zero) != 259) return registration;
         uint count = 4096;
         var path = new StringBuilder((int)count);
         if (MsiGetProductInfoExW(registration.ProductCode, registration.Context == 4 ? null : registration.UserSid,
@@ -85,6 +88,9 @@ internal static class MsiRegistrationReader
 
     [DllImport("msi.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern uint MsiEnumRelatedProductsW(string upgradeCode, uint reserved, uint index, StringBuilder product);
+    [DllImport("msi.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
+    private static extern uint MsiEnumPatchesExW(string product, string? userSid, uint context, uint states, uint index,
+        StringBuilder patch, StringBuilder target, out uint targetContext, StringBuilder? targetSid, IntPtr targetSidLength);
     [DllImport("msi.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern uint MsiEnumProductsExW(string product, string? userSid, uint contexts, uint index,
         StringBuilder installedProduct, out uint installedContext, StringBuilder sid, ref uint sidLength);

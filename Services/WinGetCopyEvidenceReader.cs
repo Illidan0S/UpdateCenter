@@ -8,8 +8,26 @@ namespace UpdateCenter.Services;
 
 internal static class WinGetCopyEvidenceReader
 {
-    internal static WinGetCopyEvidence? Read(string localId)
+    internal static WinGetCopyEvidence? Read(string localId) => Read(localId, locationOnly: false, out _);
+
+    internal static string? ReadMachineExeLocation(string localId)
     {
+        Read(localId, locationOnly: true, out var location);
+        return location;
+    }
+
+    internal static bool ValidMachineExeLocation(string? path)
+    {
+        if (!WinGetPortableRegistration.ValidLocation(path)) return false;
+        var parent = Path.GetDirectoryName(path);
+        return new[] { Environment.SpecialFolder.ProgramFiles, Environment.SpecialFolder.ProgramFilesX86 }
+            .Any(folder => WinGetPortableRegistration.Equal(parent, Environment.GetFolderPath(folder))) &&
+            !new[] { "Common Files", "WindowsApps", "ModifiableWindowsApps" }.Contains(Path.GetFileName(path), StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static WinGetCopyEvidence? Read(string localId, bool locationOnly, out string? location)
+    {
+        location = null;
         var parts = localId.Split('\\');
         if (parts.Length != 4 || parts[0] != "ARP" || parts[1] is not ("User" or "Machine") ||
             parts[2] is not ("X64" or "X86" or "Arm64" or "Arm")) return null;
@@ -42,6 +60,22 @@ internal static class WinGetCopyEvidenceReader
             var uninstallVersion = FileVersionInfo.GetVersionInfo(uninstaller);
             if (string.IsNullOrWhiteSpace(uninstallVersion.ProductName) || uninstallVersion.FileVersion != raw ||
                 NormalizePublisher(uninstallVersion.CompanyName) != NormalizePublisher(publisher)) return basic;
+            if (locationOnly)
+            {
+                if (parts[1] != "Machine" || basic.MsiRegistration is not null || NormalizePublisher(publisher).Length == 0 ||
+                    entry?.GetValue("InstallLocation") is not string registered || !ValidMachineExeLocation(directory) ||
+                    !WinGetPortableRegistration.Equal(Path.TrimEndingDirectorySeparator(registered), directory) ||
+                    entry.GetValue("DisplayIcon") is not string displayIcon) return basic;
+                // A locked application can stay at its old version after the uninstaller and ARP have advanced.
+                var app = displayIcon.Trim('"');
+                if (WinGetPortableRegistration.Equal(app, uninstaller) ||
+                    !WinGetPortableRegistration.Equal(Path.GetDirectoryName(app), directory) || !SafePath(app)) return basic;
+                var product = FileVersionInfo.GetVersionInfo(app);
+                if (product.ProductName == uninstallVersion.ProductName && product.CompanyName == uninstallVersion.CompanyName &&
+                    SoftwareVersionEvidence.Compare(product.ProductVersion, raw) == SoftwareVersionRelation.Equal)
+                    location = directory;
+                return basic;
+            }
             var paths = Directory.EnumerateFiles(directory, "*.exe", SearchOption.TopDirectoryOnly).Take(33).ToArray();
             if (paths.Length > 32) return basic;
             var candidates = new List<WinGetCopyEvidence>();

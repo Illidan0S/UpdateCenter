@@ -70,7 +70,8 @@ internal sealed record WinGetInstallerMetadata(string Id, string Version, IReadO
                     !HasExecutionSwitches(block, indent + 2, scopeOnly: true),
                 Value("MappingDisplayName"),
                 WinGetPortableRecipe.Parse(Value("InstallerType"), Value("NestedInstallerType"), Value("InstallerUrl"),
-                    lines[..header], lines[end..], block, indent + 2)));
+                    lines[..header], lines[end..], block, indent + 2),
+                Value("InstallerType") == "exe" && SupportsExeLocation(lines[..header], block, indent + 2)));
         }
         return new(root.GetValueOrDefault("PackageIdentifier", ""), root.GetValueOrDefault("PackageVersion", ""), variants);
     }
@@ -83,9 +84,18 @@ internal sealed record WinGetInstallerMetadata(string Id, string Version, IReadO
             (architecture.Length == 0 || architecture == "neutral" || x.Architecture == architecture ||
                 x.Architecture is "" or "neutral")).ToArray();
 
+    // WinGet expands the location switch during upgrade and uses the silent experience.
+    // Accept only an explicit, unambiguous command that pins both values.
+    private static bool SupportsExeLocation(string[] common, string[] installer, int indent)
+    {
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        return !HasExecutionSwitches(common, 0, exeKeys: keys) && !HasExecutionSwitches(installer, indent, exeKeys: keys) &&
+            keys.Contains("Silent") && keys.Contains("InstallLocation");
+    }
+
     // WinGet merges installer switches by key. A local log/location switch cannot
     // cancel an inherited upgrade argument that changes the MSI's behavior.
-    private static bool HasExecutionSwitches(string[] lines, int indent, bool scopeOnly = false)
+    private static bool HasExecutionSwitches(string[] lines, int indent, bool scopeOnly = false, HashSet<string>? exeKeys = null)
     {
         var inSwitches = false;
         var seen = false;
@@ -107,6 +117,15 @@ internal sealed record WinGetInstallerMetadata(string Id, string Version, IReadO
                 continue;
             }
             if (!inSwitches) continue;
+            if (exeKeys is not null)
+            {
+                var pair = value.Split(':', 2);
+                if (depth != indent + 2 || pair.Length != 2 || !exeKeys.Add(pair[0])) return true;
+                var arg = ReadScalar(pair[1]);
+                if (!(pair[0] is "Silent" or "SilentWithProgress" && arg == "/S" ||
+                    pair[0] == "InstallLocation" && arg == "/D=\"<INSTALLPATH>\"")) return true;
+                continue;
+            }
             if (scopeOnly)
             {
                 var scopeSwitch = Regex.Match(value, @"^Custom:\s*(.+)$");
@@ -247,7 +266,7 @@ internal sealed record WinGetInstallerVariant(string Architecture, string Scope,
     string DisplayVersion = "", string MappingProductCode = "", bool HasVersionMapping = false,
     string MappingUpgradeCode = "", string InstallLocation = "", IReadOnlyList<WinGetPackageDependency>? Dependencies = null,
     string PackageFamilyName = "", bool HasExecutionSwitches = false, bool OnlyNullsoftScopeSwitch = false,
-    string MappingDisplayName = "", WinGetPortableRecipe? Portable = null)
+    string MappingDisplayName = "", WinGetPortableRecipe? Portable = null, bool SupportsExeLocation = false)
 {
     // Null represents a declaration outside the supported subset, never absence.
     internal bool HasDependencies => Dependencies is not { Count: 0 };

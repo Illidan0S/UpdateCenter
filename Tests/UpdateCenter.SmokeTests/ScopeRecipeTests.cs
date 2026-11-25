@@ -9,7 +9,7 @@ internal static class ScopeRecipeTests
     internal static async Task RunAsync()
     {
         var failed = 0;
-        var tests = new Func<Task>[] { ExactCopyAndContext, WrongCopyOrScope, AmbiguousRecipe,
+        var tests = new Func<Task>[] { ExactCopyAndContext, RegisteredExeWithMsiAlternative, WrongCopyOrScope, AmbiguousRecipe,
             TechnologyCannotChange, FrozenConsent, DriftBeforeDispatch, DowngradeAndOpaqueVersion,
             BlockedWithoutDispatch, CancelledBeforeDispatch, PostInstallContinuity, PortableDependenciesStayWithPortable,
             UnboundRemovalRequiresUnchangedConsent, AlternativeRequiresMatchingRegisteredCopy };
@@ -37,6 +37,90 @@ internal static class ScopeRecipeTests
                 Check(args[Array.IndexOf(args, pair.Item1) + 1] == pair.Item2, "Dispatch constraint missing: " + pair.Item1);
             Check(!args.Contains("--override") && !args.Contains("--custom"), "Installer scope forced by custom switches");
         }
+    }
+
+    private static async Task RegisteredExeWithMsiAlternative()
+    {
+        const string id = "7zip.7zip", client = "v1.29.380", local = @"ARP\Machine\X64\7-Zip";
+        var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "7-Zip");
+        var observedDirectory = directory;
+        var version = "26.02";
+        var assembly = typeof(ScopeRecipeTests).Assembly;
+        using var reader = new StreamReader(assembly.GetManifestResourceStream(
+            assembly.GetManifestResourceNames().Single(x => x.EndsWith("MsiMajor.7zip.yaml")))!);
+        var manifest = await reader.ReadToEndAsync();
+        var original = manifest;
+        var exe = WinGetInstallerMetadata.Parse(manifest)!.DispatchRecipes("machine", "exe", "x64").Single();
+        var hash = exe.Hash;
+        string[] flags = ["--id", "--exact", "--source", "--version", "--scope", "--architecture", "--installer-type",
+            "--location", "--disable-interactivity", "--nowarn", "--details", "--accept-package-agreements", "--accept-source-agreements", "--silent"];
+        Task<ProcessResult> Read(IReadOnlyList<string> args, CancellationToken ct, TimeSpan timeout)
+        {
+            var output = args switch {
+                ["--version"] => client,
+                [_, "--help"] => "WinGet " + client + "\n" + string.Join("\n", flags.Select(x => "  " + x + "  Option")),
+                ["show", ..] => $"Trovato 7-Zip [{id}]\nVersione: 26.06\nProgramma di installazione:\n  Tipo di programma di installazione: exe\n  URL del programma di installazione: {exe.Url}\n  SHA256 del programma di installazione: {hash}",
+                ["list", ..] => $"7-Zip {version} (x64) [{id}]\nVersione: {version}\nEditore: Igor Pavlov\nIdentificatore locale: {local}\nCodice prodotto: 7-zip\nCategoria programma di installazione: exe\nAmbito installazione: Machine\nArchitettura installata: X64\nPosizione installata: {observedDirectory}\\\nOrigine: winget\n",
+                _ => throw new Exception("Unexpected read: " + string.Join(' ', args))
+            };
+            return Task.FromResult(new ProcessResult(0, output, ""));
+        }
+        var guard = new WinGetScopeGuard(Read, (_, _, _) => Task.FromResult<string?>(manifest), () => Sid,
+            (_, _) => "machine", "x64", isAdministrator: () => false, readDisplayVersion: _ => version,
+            readCopyEvidence: key => key == local ? new(version) : null, readMachineExeLocation: key => key == local ? observedDirectory : null);
+        var item = new UpdateItem { Id = id, Name = "7-Zip 26.02 (x64)", Kind = UpdateKind.Software, Source = "winget",
+            InstalledVersion = version, AvailableVersion = "26.06", WinGetClientVersion = client };
+        var safety = new WinGetManifestSafetyService((_, _, _) => Task.FromResult(new WinGetManifestSafetyService.ManifestInspection(
+            WinGetManifestSafetyService.ParseUpgradeSafety(manifest), 0, WinGetManifestSafetyService.ParseInstallerScope(manifest), manifest)),
+            _ => guard, (_, _) => "machine", "x64", () => false);
+        await safety.ApplyAsync([item], default, Read);
+        Check(item.CanInstall && item.WinGetBinding is { InstalledType: "exe", InstallerType: "exe", Scope: "machine", Architecture: "x64" },
+            "The registered EXE copy was blocked by the alternate MSI recipe.");
+        var plan = ElevatedUpdateRunner.ToPlanItem(item);
+        Check(!WinGetScopeGuard.ValidBinding(plan.WinGetBinding! with { ExeInstallLocation = null }) &&
+            WinGetService.RequiresFixedInstallerOptions(plan.WinGetBinding), "A stripped location or interactive fallback was permitted.");
+        Check(await guard.ValidateAsync(plan) is null, "The laptop EXE failed preflight.");
+        var calls = 0;
+        Task<ProcessResult> Dispatch(IReadOnlyList<string> args, CancellationToken ct, TimeSpan timeout)
+        {
+            if (args[0] != "upgrade" || args.Contains("--help")) return Read(args, ct, timeout);
+            var argv = args.ToArray();
+            foreach (var (flag, value) in new[] { ("--id", id), ("--scope", "machine"), ("--architecture", "x64"),
+                ("--installer-type", "exe"), ("--location", directory), ("--version", "26.06") })
+                Check(argv.Count(x => x == flag) == 1 && argv[Array.IndexOf(argv, flag) + 1] == value, "Missing " + flag);
+            Check(args.Contains("--silent") && !args.Contains("--override") && !args.Contains("--custom"), "EXE options changed.");
+            calls++;
+            return Task.FromResult(new ProcessResult(0, "", ""));
+        }
+        Check(WinGetService.Upgrade(plan, false, Dispatch, guard).Success && calls == 1, "Approved EXE did not reach simulated dispatch.");
+        observedDirectory += "-moved";
+        Check(await guard.ValidateAsync(plan) is not null, "Directory drift passed preflight.");
+        var approved = WinGetService.BuildOperationArguments(plan, silent: true);
+        Check((await WinGetService.ExecutePinnedAsync(plan, approved, default, TimeSpan.FromSeconds(5), Dispatch, guard)).PreflightRejected &&
+            calls == 1, "A change of directory after preflight reached dispatch.");
+        observedDirectory = directory;
+        Check((await WinGetService.ExecutePinnedAsync(plan, approved.Where(a => a != "--silent").ToArray(), default,
+            TimeSpan.FromSeconds(5), Dispatch, guard)).PreflightRejected && calls == 1, "A command different from the approved one was executed.");
+        hash = new string('0', 64);
+        Check(await guard.ValidateAsync(plan) is not null, "A different native payload was accepted.");
+        hash = exe.Hash;
+        foreach (var altered in new[] {
+            original.Replace("  InstallerType: wix", "  InstallerType: exe"),
+            original.Replace("  InstallerType: wix", "  InstallerType: zip\n  NestedInstallerType: exe"),
+            original.Replace("Installers:", "InstallerSwitches :\n  Upgrade: /other\nInstallers:"),
+            original.Replace("    Silent: /S", "    Silent: /other"),
+            original.Replace("  ProductCode: 7-Zip", "  ProductCode: 7-Zip\n  AppsAndFeaturesEntries:\n  - InstallerType: msi"),
+            original.Replace("  ProductCode: 7-Zip", "  ProductCode: AnotherProduct")
+        })
+        {
+            manifest = altered;
+            Check(await guard.PrepareAsync(item, manifest, default) is null, "An ambiguous recipe, switch or registration was accepted.");
+        }
+        manifest = original;
+        version = "26.06";
+        Check((await guard.VerifyAsync(plan)).Verified, "Target version in the same location was not verified.");
+        observedDirectory += "-other";
+        Check(!(await guard.VerifyAsync(plan)).Verified, "Another directory was reported as the upgraded copy.");
     }
 
     private static async Task UnboundRemovalRequiresUnchangedConsent()

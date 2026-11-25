@@ -20,7 +20,8 @@ internal sealed partial class WinGetScopeGuard(WinGetCommand execute,
     Func<string, string, CancellationToken, Task<MsiPackageFacts?>>? readMsiPackage = null,
     Func<string, string, string, string?>? readCopyArchitecture = null,
     Func<string, string, string, string, string, bool, WinGetPortableFile?>? readPortableFile = null,
-    Func<string, WinGetPortableBinding, bool>? portableDestinationAvailable = null)
+    Func<string, WinGetPortableBinding, bool>? portableDestinationAvailable = null,
+    Func<string, string?>? readMachineExeLocation = null)
 {
     internal const string ReviewedClient = "v1.29.290";
     internal const string ReviewedClient130 = "v1.30.300";
@@ -44,7 +45,8 @@ internal sealed partial class WinGetScopeGuard(WinGetCommand execute,
         readMsixPackage: MsixPackageRegistration.ReadCurrentUser, matchesMsiFamily: MsiRegistrationReader.MatchesFamily,
         readMsiPackage: MsiPackageReader.ReadAsync, readCopyArchitecture: WinGetCopyEvidenceReader.ReadArchitecture,
         readPortableFile: WinGetPortableRegistration.Read,
-        portableDestinationAvailable: WinGetPortableRegistration.DestinationAvailable);
+        portableDestinationAvailable: WinGetPortableRegistration.DestinationAvailable,
+        readMachineExeLocation: WinGetCopyEvidenceReader.ReadMachineExeLocation);
 
     private static string CurrentSid()
     {
@@ -93,8 +95,14 @@ internal sealed partial class WinGetScopeGuard(WinGetCommand execute,
         if (copy is not null) copy = copy with { UnspecifiedScope = unspecified };
         var selection = Select(manifest, item.Id, item.AvailableVersion, scope, identity.Architecture, identity.LocalId, unspecified);
         var installedType = "";
-        if (selection is null && ExactCopyRecipe(metadata, item.Id, item.InstalledVersion, item.AvailableVersion, identity, copy) is { } recipe)
+        string? exeLocation = null;
+        if (selection is null && ExactCopyRecipe(metadata, item.Id, item.InstalledVersion, item.AvailableVersion, identity, copy, allowLocatedExe: true) is { } recipe)
         {
+            if (recipe.Type == "exe")
+            {
+                exeLocation = readMachineExeLocation?.Invoke(identity.LocalId);
+                if (!WinGetCopyEvidenceReader.ValidMachineExeLocation(exeLocation)) return null;
+            }
             selection = (recipe.Type, WinGetUpgradeSafety.Safe);
             installedType = identity.InstallerType;
         }
@@ -104,8 +112,11 @@ internal sealed partial class WinGetScopeGuard(WinGetCommand execute,
         var binding = new WinGetScopeBinding(scope, identity.LocalId, sid, clientVersion, Digest(manifest), selection.Value.Type,
             identity.Architecture, selection.Value.Safety.ToString(),
             BoundElevation(metadata!, unspecified ? "" : scope, selection.Value.Type, identity.Architecture), CopyEvidence: copy,
-            InstalledType: installedType, RegisteredInstallerCategory: identity.InstallerType.Length == 0 ? null : identity.InstallerType);
+            InstalledType: installedType, RegisteredInstallerCategory: identity.InstallerType.Length == 0 ? null : identity.InstallerType,
+            ExeInstallLocation: exeLocation);
         if (!ValidBinding(binding)) return null;
+        if (exeLocation is not null && !await CatalogPayloadMatchesAsync(item.Id, item.AvailableVersion, binding, metadata!, token).ConfigureAwait(false))
+            return null;
         if (copy is not null && (CertainlyLowerTarget(item.AvailableVersion, binding, metadata!, copy) ||
             await ReadIdentity(item.Id, item.Source, "", token).ConfigureAwait(false) != identity ||
             await ReadIdentity(item.Id, item.Source, scope, token).ConfigureAwait(false) != identity ||
@@ -256,11 +267,14 @@ internal sealed partial class WinGetScopeGuard(WinGetCommand execute,
         var unspecified = binding.CopyEvidence?.UnspecifiedScope == true;
         var selection = binding.InstalledType.Length == 0
             ? Select(manifest, item.Id, item.AvailableVersion, binding.Scope, binding.Architecture, binding.LocalId, unspecified)
-            : ExactCopyRecipe(metadata, item.Id, item.InstalledVersion, item.AvailableVersion, identity, binding.CopyEvidence) is { } recipe
+            : ExactCopyRecipe(metadata, item.Id, item.InstalledVersion, item.AvailableVersion, identity, binding.CopyEvidence,
+                allowLocatedExe: binding.ExeInstallLocation is not null) is { } recipe
                 ? (recipe.Type, WinGetUpgradeSafety.Safe) : ((string Type, WinGetUpgradeSafety Safety)?)null;
         if (selection is null || selection.Value.Type != binding.InstallerType || selection.Value.Safety.ToString() != binding.Safety ||
             BoundElevation(metadata, unspecified ? "" : binding.Scope, binding.InstallerType, binding.Architecture) != binding.ElevationRequirement)
             return Failure();
+        if (binding.ExeInstallLocation is not null && (!ExeLocationMatches(binding) ||
+            !await CatalogPayloadMatchesAsync(item.Id, item.AvailableVersion, binding, metadata, token).ConfigureAwait(false))) return Failure();
         var boundRequirements = AssessRequirements(metadata, item.Id, item.AvailableVersion, architecture, binding.Scope, binding,
             windowsVersion, (isAdministrator ?? CurrentIsAdministrator)());
         if (binding.DependencySnapshot.Length > 0 && (!WinGetDependencyPolicy.Matches(metadata, binding) ||
@@ -574,7 +588,7 @@ internal sealed partial class WinGetScopeGuard(WinGetCommand execute,
         if (binding.CopyEvidence is not null && (copy != readCopyEvidence?.Invoke(binding.LocalId) ||
             (binding.CopySelection is not null ? !await SiblingsUnchanged(item, binding, token).ConfigureAwait(false) :
                 await ReadIdentity(item.Id, item.Source, "", token).ConfigureAwait(false) != identity))) return Unavailable();
-        if (await ReadBound().ConfigureAwait(false) != identity ||
+        if (!ExeLocationMatches(binding) || await ReadBound().ConfigureAwait(false) != identity ||
             readSid() != binding.AccountSid || !await ClientMatches(binding.ClientVersion, token).ConfigureAwait(false)) return Unavailable();
 
         return evidence;
@@ -684,8 +698,11 @@ internal sealed partial class WinGetScopeGuard(WinGetCommand execute,
             type == "portable" ? Field("Origin Source|Source|Origine", true) : null);
     }
 
-    internal static bool ValidBinding(WinGetScopeBinding b) => b.InstallerType == "portable" ? ValidPortableBinding(b) :
-        b.Portable is null && (!b.IsAlternative || ValidAlternativeBinding(b)) &&
+    internal bool ExeLocationMatches(WinGetScopeBinding binding) => binding.ExeInstallLocation is null ||
+        WinGetPortableRegistration.Equal(binding.ExeInstallLocation, readMachineExeLocation?.Invoke(binding.LocalId));
+
+    internal static bool ValidBinding(WinGetScopeBinding b) => b.InstallerType == "portable" ? b.ExeInstallLocation is null && ValidPortableBinding(b) :
+        b.Portable is null && ValidExeLocationBinding(b) && (!b.IsAlternative || ValidAlternativeBinding(b)) &&
         (!b.UseNullsoftScopeSwitch || b.IsAlternative && b.InstallerType == "nullsoft" && b.Scope is "user" or "machine") &&
         ValidCopySelection(b) && (b.InstallerType == "msix"
         ? b.MsiMajorUpgrade is null && ValidMsixBinding(b)
@@ -702,7 +719,7 @@ internal sealed partial class WinGetScopeGuard(WinGetCommand execute,
         (b.CopyEvidence is null || WinGetCopyEvidenceReader.Valid(b.CopyEvidence)) &&
         (b.CopyEvidence?.MsiRegistration is not { } msi || MsiRegistrationReader.Matches(msi, b.LocalId, b.CopyEvidence.DisplayVersion, b.AccountSid)) &&
         ((b.InstallerType is "msi" or "wix") == (b.CopyEvidence?.MsiRegistration is not null)) &&
-        (b.InstalledType == "" || b.InstalledType == "exe" && b.InstallerType is "nullsoft" or "inno" &&
+        (b.InstalledType == "" || b.InstalledType == "exe" && b.InstallerType is "nullsoft" or "inno" or "exe" &&
             b.Architecture is "x64" or "x86" or "arm64" && b.Safety == "Safe" && b.PythonBurnTransition is null &&
             b.CopyEvidence is { UnspecifiedScope: false, MsiRegistration: null } && b.DependencySnapshot == "") &&
         b.DependencySnapshot is not null && (b.DependencySnapshot.Length == 0 ||
@@ -710,6 +727,12 @@ internal sealed partial class WinGetScopeGuard(WinGetCommand execute,
             WinGetDependencyPolicy.ValidSnapshot(b)) &&
         (b.PythonBurnTransition is null || b.CopyEvidence is null && PythonBurnTransitionService.ValidBinding(b)) &&
         (b.MsiMajorUpgrade is null || ValidMsiMajorBinding(b)));
+
+    private static bool ValidExeLocationBinding(WinGetScopeBinding b) =>
+        b is { InstallerType: "exe", InstalledType: "exe" }
+            ? b is { Scope: "machine", RegisteredInstallerCategory: "exe", IsAlternative: false, CopySelection: null } &&
+                WinGetCopyEvidenceReader.ValidMachineExeLocation(b.ExeInstallLocation)
+            : b.ExeInstallLocation is null;
 
     private static bool CertainlyLowerTarget(string target, WinGetScopeBinding binding, WinGetInstallerMetadata metadata, WinGetCopyEvidence copy)
     {
@@ -806,7 +829,7 @@ internal sealed partial class WinGetScopeGuard(WinGetCommand execute,
     // transition or an installer switch. WinGet receives its existing type/scope
     // filters; all recipes that those filters could select must be the same one.
     private static WinGetInstallerVariant? ExactCopyRecipe(WinGetInstallerMetadata? metadata, string id,
-        string installed, string target, InstalledIdentity identity, WinGetCopyEvidence? copy)
+        string installed, string target, InstalledIdentity identity, WinGetCopyEvidence? copy, bool allowLocatedExe = false)
     {
         if (metadata is null || metadata.Id != id || metadata.Version != target ||
             identity.InstallerType != "exe" || identity.Architecture is not ("x64" or "x86" or "arm64") ||
@@ -817,7 +840,8 @@ internal sealed partial class WinGetScopeGuard(WinGetCommand execute,
                 !(x.Scope == "" && x.Type == "zip" && x.NestedType == "portable"))) return null;
         var key = identity.LocalId.Split('\\', 4).Last();
         var exact = metadata.Installers.Where(x => x.Scope == identity.Scope && x.Architecture == identity.Architecture &&
-            x.Type is "nullsoft" or "inno" && x.ProductCode.Equals(key, StringComparison.OrdinalIgnoreCase) &&
+            (x.Type is "nullsoft" or "inno" || allowLocatedExe && identity.Scope == "machine" && x.Type == "exe" &&
+                x.SupportsExeLocation && !x.HasVersionMapping && x.Custom.Length == 0) && x.ProductCode.Equals(key, StringComparison.OrdinalIgnoreCase) &&
             (x.MappingProductCode.Length == 0 || x.MappingProductCode.Equals(key, StringComparison.OrdinalIgnoreCase)) &&
             (x.DisplayVersion.Length == 0 || SoftwareVersionEvidence.Compare(x.DisplayVersion, target) == SoftwareVersionRelation.Equal)).ToArray();
         if (exact.Length != 1) return null;

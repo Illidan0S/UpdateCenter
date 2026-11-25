@@ -25,7 +25,9 @@ public sealed record WinGetScopeBinding(string Scope, string LocalId, string Acc
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
     bool UseNullsoftScopeSwitch = false,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    WinGetPortableBinding? Portable = null);
+    WinGetPortableBinding? Portable = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? ExeInstallLocation = null);
 
 public sealed record WinGetPortableBinding(string InstallLocation, string CommandAlias, string InstalledRelativePath,
     string TargetRelativePath, string InstalledFileSha256, string InstalledManifestSha256, string TargetFileSha256, bool InstalledArchive);

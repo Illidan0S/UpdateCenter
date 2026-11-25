@@ -84,6 +84,11 @@ public sealed partial class WinGetService
                 return new ProcessResult(1, "", "WinGet changed during capability checks. Scan again and renew consent.") { PreflightRejected = true };
         }
         token.ThrowIfCancellationRequested();
+        if (isExecution && item.WinGetBinding is { ExeInstallLocation: not null } located &&
+            (!arguments.SequenceEqual(BuildOperationArguments(item, silent: true)) ||
+             !(dispatchGuard ?? WinGetScopeGuard.Native(execute)).ExeLocationMatches(located)))
+            return new ProcessResult(1, "", LocalizationService.Text("La directory o gli argomenti dell’aggiornamento sono cambiati.",
+                "The upgrade directory or arguments have changed.")) { PreflightRejected = true };
         return await execute(arguments, token, timeout).ConfigureAwait(false);
     }
 
@@ -562,7 +567,7 @@ public sealed partial class WinGetService
         };
 
         arguments.Add("--disable-interactivity");
-        if (silent || item.WinGetBinding?.MsiMajorUpgrade is { TargetPackageCode.Length: > 0 } ||
+        if (silent || item.WinGetBinding?.ExeInstallLocation is not null || item.WinGetBinding?.MsiMajorUpgrade is { TargetPackageCode.Length: > 0 } ||
             item.WinGetBinding?.CopySelection?.TargetMsiPackageCode is not null) arguments.Add("--silent");
         AddScopeArguments(arguments, item);
         return arguments;
@@ -583,6 +588,7 @@ public sealed partial class WinGetService
         arguments.AddRange(["--installer-type", binding.InstallerType]);
         if (binding.Architecture.Length > 0 && binding.Architecture != "neutral") arguments.AddRange(["--architecture", binding.Architecture]);
         if (binding.Portable is { } portable) arguments.AddRange(["--location", portable.InstallLocation]);
+        if (binding.ExeInstallLocation is { } directory) arguments.AddRange(["--location", directory]);
         if (binding.PythonBurnTransition is { } transition)
             arguments.AddRange(["--custom", transition.CustomArguments]);
         if (WinGetScopeGuard.RequiresMachineMsiProperty(binding))
@@ -827,7 +833,7 @@ public sealed partial class WinGetService
 
     internal static bool RequiresFixedInstallerOptions(WinGetScopeBinding? binding) =>
         binding is { CopySelection: not null } or { PythonBurnTransition: not null } or { MsiMajorUpgrade: not null } or { InstallerType: "msix" }
-            or { UseNullsoftScopeSwitch: true } or { Portable: not null };
+            or { UseNullsoftScopeSwitch: true } or { Portable: not null } or { ExeInstallLocation: not null };
 
     internal static ProcessResult? ValidateTarget(PlanItem item)
     {

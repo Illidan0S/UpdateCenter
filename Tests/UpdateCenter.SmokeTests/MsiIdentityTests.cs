@@ -19,7 +19,7 @@ internal static class MsiIdentityTests
             RegisteredMsiCannotBindExe, RegisteredMsiCannotDispatchExe,
             MsiDatabaseTests.ReadDatabaseOnly, NativeRemovalRows, NativeSequenceEffects, NativeAdvertisedVersion, DynamicMajorUpgrade, DynamicScopeFromMsi, ReviewedArduinoMajorUpgrade, Reviewed7ZipMsiPinsMachineContext, ChangedProductCodeStillNeedsTransition, LowerAndUnverifiableVersions, EvidenceDriftAfterConsent,
             ConsentContainsRegistration, LegacyCannotStripMsiProof, CancelledBeforeDispatch, PendingVerification,
-            ReviewedNativeMsiRepresentations };
+            ReviewedNativeMsiRepresentations, UnreviewedProductCodeConflict, ReviewedProductCodeFromPayload };
         var failures = 0;
         foreach (var test in tests)
             try { await test(); Console.WriteLine("PASS MSI " + test.Method.Name); }
@@ -98,7 +98,69 @@ internal static class MsiIdentityTests
     private static Task DynamicScopeFromMsi() => ExerciseMajorUpgrade(useNativeRules: true, omittedScope: true);
     private static Task ReviewedArduinoMajorUpgrade() => ExerciseMajorUpgrade(useNativeRules: false);
 
-    private static async Task ExerciseMajorUpgrade(bool useNativeRules, bool omittedScope = false)
+    private static Task UnreviewedProductCodeConflict() => ExerciseMajorUpgrade(useNativeRules: true, staleCode: true);
+
+    private static async Task ReviewedProductCodeFromPayload()
+    {
+        const string id = "OneWare.OneWareStudio";
+        const string sourceCode = "{E517439E-1B6C-46FD-9AF1-6C4DE5B04D8C}";
+        const string targetCode = "{A2B2C912-2F5A-4A42-A0E6-D380E6D21724}";
+        const string family = "{5A012316-D68C-4FB9-94F3-BB504A21B77C}";
+        const string root = @"ARP\Machine\X64\";
+        var assembly = typeof(MsiIdentityTests).Assembly;
+        using var input = new StreamReader(assembly.GetManifestResourceStream(
+            assembly.GetManifestResourceNames().Single(x => x.EndsWith("MsiMajor.OneWare.OneWareStudio.yaml")))!);
+        var manifest = await input.ReadToEndAsync();
+        var recipe = WinGetInstallerMetadata.Parse(manifest)!.DispatchRecipes("machine", "wix", "x64").Single();
+        var old = new MsiRegistrationEvidence(sourceCode, 4, "", "1.0.23.0", "1033", "{7813374E-B7C8-4DDD-9194-57D852401A46}", "x64");
+        var target = new MsiRegistrationEvidence(targetCode, 4, "", "1.0.48.0", "1033", "{1247816A-56BA-4191-918B-5479495694D6}", "x64");
+        bool upgraded = false, unique = true;
+        var listAfterUpgrade = new ProcessResult(unchecked((int)0x8A150014), "", "");
+        var item = new UpdateItem { Id = id, Name = "OneWare Studio", Kind = UpdateKind.Software, Source = "winget",
+            InstalledVersion = old.ProductVersion, AvailableVersion = "1.0.48", WinGetClientVersion = WinGetScopeGuard.ReviewedClient };
+        WinGetCopyEvidence? Copy(string local)
+        {
+            var product = upgraded ? target : old;
+            return local == root + product.ProductCode ? new(product.ProductVersion, MsiRegistration: product) : null;
+        }
+        var guard = new WinGetScopeGuard((args, _, _) => Task.FromResult(upgraded && args[0] == "list" ? listAfterUpgrade : new ProcessResult(0, args[0] switch {
+            "--version" => item.WinGetClientVersion,
+            "show" => $"Found OneWare Studio [{id}]\nVersion: 1.0.48\nInstaller:\n  Installer Type: wix\n  Installer Url: {recipe.Url}\n  Installer SHA256: {recipe.Hash}\n",
+            _ => $"OneWare Studio [{id}]\nVersion: 1.0.23.0\nLocal Identifier: {root}{sourceCode}\nInstalled Scope: machine\nInstalled Architecture: x64\nInstaller Category: msi\n"
+        }, "")), (_, _, _) => Task.FromResult<string?>(manifest), () => Sid, (_, _) => "machine", "x64",
+            isAdministrator: () => false, readCopyEvidence: Copy, registrationExists: key => Copy(key) != null,
+            matchesMsiFamily: (code, present, absent, other) => unique && code == family && other == "" &&
+                present == (upgraded ? targetCode : sourceCode) && absent == (upgraded ? sourceCode : targetCode));
+        item.WinGetBinding = await guard.PrepareAsync(item, manifest, default);
+        Check(item.WinGetBinding?.MsiMajorUpgrade?.TargetProductCode == targetCode, "Reviewed payload must supply the actual MSI identity.");
+        item.RemovalManifestSha256 = item.WinGetBinding!.ManifestSha256;
+        var plan = ElevatedUpdateRunner.ToPlanItem(item);
+        Check(await guard.ValidateAsync(plan) is null, "The approved source registration failed preflight.");
+        var command = WinGetService.BuildOperationArguments(plan, silent: false);
+        Check(command.Contains("--silent") && !command.Contains("--interactive"), "The reviewed execute sequence requires silent dispatch.");
+        unique = false;
+        Check(await guard.ValidateAsync(plan) is not null, "A second family member must stop dispatch.");
+        unique = true;
+        var original = old;
+        old = old with { PackageCode = Package };
+        Check(await guard.PrepareAsync(item, manifest, default) is null, "An unreviewed source package was admitted.");
+        old = original;
+        Check(!(await guard.VerifyAsync(plan)).Verified, "The old registration was reported as an upgrade.");
+        upgraded = true;
+        Check((await guard.VerifyAsync(plan)).Verified, "Exact native replacement was not verified.");
+        foreach (var response in new[] { new ProcessResult(0, "", ""), new ProcessResult(1, "", "Source unavailable"),
+            new ProcessResult(unchecked((int)0x8A150016), "", ""),
+            new ProcessResult(0, $"OneWare Studio [{id}]\nVersion: 1.0.48\nLocal Identifier: {root}{Other}\nInstalled Scope: machine\nInstalled Architecture: x64\nInstaller Category: msi\n", "") })
+        {
+            listAfterUpgrade = response;
+            Check(!(await guard.VerifyAsync(plan)).Verified, "An ambiguous, unavailable or conflicting identity passed verification.");
+        }
+        listAfterUpgrade = new(unchecked((int)0x8A150014), "", "");
+        target = target with { PackageCode = Package };
+        Check(!(await guard.VerifyAsync(plan)).Verified, "A different MSI package was reported as the reviewed target.");
+    }
+
+    private static async Task ExerciseMajorUpgrade(bool useNativeRules, bool omittedScope = false, bool staleCode = false)
     {
         const string oldProduct = "{3F00811F-1F52-4247-B739-4C5568850FA8}";
         const string targetProduct = "{7D561C01-58C7-4C5B-ADE0-A1004F13FBB1}";
@@ -111,6 +173,12 @@ internal static class MsiIdentityTests
             assembly.GetManifestResourceNames().Single(x => x.EndsWith("MsiMajor.ArduinoSA.CLI.yaml", StringComparison.Ordinal)))!);
         var reviewed = (await reader.ReadToEndAsync()).Replace("ArduinoSA.CLI", id);
         if (omittedScope) reviewed = reviewed.Replace("Scope: machine", "");
+        if (staleCode)
+        {
+            var start = reviewed.IndexOf("AppsAndFeaturesEntries:", StringComparison.Ordinal);
+            var end = reviewed.IndexOf("InstallationMetadata:", start, StringComparison.Ordinal);
+            reviewed = reviewed.Remove(start, end - start).Replace(targetProduct, Other);
+        }
         var currentManifest = reviewed;
         var targetFacts = new MsiPackageFacts(targetProduct, "{1ECE5E3E-BC49-4DC7-99A5-55A2D5E7E049}", family,
             "1.6.0", "1033", "x64", "1", "OLDER", [new(family, null, "1.6.0", null, 0, null, "OLDER")]);
@@ -136,6 +204,11 @@ internal static class MsiIdentityTests
                 expected == (completed ? targetProduct : oldProduct) && absent == (completed ? oldProduct : targetProduct),
             readMsiPackage: useNativeRules ? (_, hash, _) => Task.FromResult<MsiPackageFacts?>(hash == observedHash ? targetFacts : null) : null);
         item.WinGetBinding = await guard.PrepareAsync(item, reviewed, default);
+        if (staleCode)
+        {
+            Check(item.WinGetBinding is null, "An unreviewed disagreement with the catalog was accepted.");
+            return;
+        }
         Check(item.WinGetBinding?.Safety == WinGetUpgradeSafety.RemovesPreviousVersion.ToString(),
             "The exact replacement must become eligible with individual removal consent.");
         if (useNativeRules) Check(item.WinGetBinding?.MsiMajorUpgrade?.TargetPackageCode == targetFacts.PackageCode, "Native receipt not bound.");

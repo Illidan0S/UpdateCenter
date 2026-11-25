@@ -186,7 +186,7 @@ internal static class CoverageInventory
                 => WinGetService.IsSafePackageId(id),
             ["list" or "upgrade" or "install", "--help"] => true,
             ["show", "--id", var id, "--exact", "--source", "winget", "--version", var version, "--scope", "machine" or "user",
-                "--architecture", "x64" or "x86" or "arm64", "--installer-type", "msix" or "wix" or "msi" or "inno" or "nullsoft" or "portable",
+                "--architecture", "x64" or "x86" or "arm64", "--installer-type", "msix" or "wix" or "msi" or "exe" or "inno" or "nullsoft" or "portable",
                 "--disable-interactivity", "--nowarn"] => WinGetService.IsSafePackageId(id) && WinGetService.IsExactPackageVersion(version),
             ["list" or "upgrade", "--accept-source-agreements", "--disable-interactivity", "--nowarn"] => true,
             ["upgrade", "--accept-source-agreements", "--disable-interactivity", "--nowarn", "--include-unknown"] => true,
