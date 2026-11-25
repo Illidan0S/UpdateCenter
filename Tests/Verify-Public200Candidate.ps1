@@ -29,8 +29,17 @@ try {
     # Build only the test driver. The project references the verified, extracted DLLs by path.
     & dotnet build (Join-Path $probe 'Public200Candidate.csproj') -c Release --nologo --artifacts-path (Join-Path $scratch 'build') -o $compiled "-p:PublicAssemblyDirectory=$assemblies" -p:NuGetAudit=false
     if ($LASTEXITCODE -ne 0) { throw 'The public-binary test driver did not compile.' }
-    & dotnet (Join-Path $compiled 'UpdateCenter.SmokeTests.dll') $published $candidate
+    $receiptPath = Join-Path $scratch 'completed.txt'
+    & dotnet (Join-Path $compiled 'UpdateCenter.SmokeTests.dll') $published $candidate $receiptPath
     if ($LASTEXITCODE -ne 0) { throw 'The published updater compatibility check failed.' }
+    if (-not [IO.File]::Exists($receiptPath)) { throw 'The test driver exited before confirming both package handoffs.' }
+    $receipt = [IO.File]::ReadAllLines($receiptPath)
+    $expectedPortable = "Portable $($before[0])"
+    $expectedSetup = "Setup $($before[2]) UpdateCenter-Setup-v2.0.2.exe runas /VERYSILENT /NORESTART /CLOSEAPPLICATIONS /SUPPRESSMSGBOXES /SELFUPDATE"
+    if ($receipt.Count -ne 2 -or $receipt[0] -cne $expectedPortable -or $receipt[1] -cne $expectedSetup) {
+        throw 'The completion receipt did not match both candidate hashes and the verified Setup command.'
+    }
+    Write-Output "PASS Public200VerifiedHandoffs $($receipt -join ' | ')"
     if (Compare-Object $before @(Get-CandidateHashes) -SyncWindow 0) { throw 'Candidate assets changed during verification.' }
     Write-Output 'PASS Public200CandidateInputsUnchanged'
 }

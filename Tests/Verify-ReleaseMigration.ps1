@@ -15,9 +15,13 @@ $windowsPowerShell = Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/
 $scratch = [IO.Directory]::CreateTempSubdirectory('UpdateCenter.ReleaseMigration.').FullName
 $oldFixtures = $env:UPDATECENTER_FUTURE_FIXTURES
 
-function Run-Smoke([string[]]$Options) {
-    & $smoke @Options
-    if ($LASTEXITCODE -ne 0) { throw "Migration test failed: $($Options[0])" }
+function Run-Smoke([string[]]$Options, [string]$FinalPass) {
+    $output = @(& $smoke @Options)
+    $exitCode = $LASTEXITCODE
+    $output
+    if ($exitCode -ne 0 -or "PASS $FinalPass" -notin $output) {
+        throw "Migration test did not finish: $($Options[0])"
+    }
 }
 
 function Get-PublicDirectory([string]$Directory, [string]$Version) {
@@ -49,10 +53,10 @@ try {
     & (Join-Path $PSScriptRoot 'Verify-Public200Candidate.ps1') -PublicDirectory $public200 -CandidateDirectory $candidate
 
     $previous = Join-Path $public115 'UpdateCenter-v1.1.5-Portable.exe'
-    Run-Smoke @('--app-update-detection')
-    Run-Smoke @('--self-update-migration', $previous)
-    Run-Smoke @('--legacy-portable-202', $previous, $candidate)
-    Run-Smoke @('--unsigned-update-authorization', (Join-Path $candidate "UpdateCenter-v$version-update.json"))
+    Run-Smoke @('--app-update-detection') 'PendingOfferSurvivesCooldownAndManualCheck'
+    Run-Smoke @('--self-update-migration', $previous) 'Legacy115SettingsAndHistorySurviveInPlaceUpdate'
+    Run-Smoke @('--legacy-portable-202', $previous, $candidate) 'LegacyCommitsOnlyAfterStartupConfirmation'
+    Run-Smoke @('--unsigned-update-authorization', (Join-Path $candidate "UpdateCenter-v$version-update.json")) 'TamperedMarkerRejectedByProductionReader'
 
     # The PowerShell 5.1 Setup predicate is exercised as data. No Setup is started.
     $predecessors = New-Item -ItemType Directory -Path (Join-Path $scratch 'predecessors')
@@ -68,7 +72,7 @@ try {
 
     $env:UPDATECENTER_FUTURE_FIXTURES = Join-Path $scratch 'future'
     & (Join-Path $PSScriptRoot 'Build-FutureUnsignedFixtures.ps1') -OutputDirectory $env:UPDATECENTER_FUTURE_FIXTURES
-    Run-Smoke @('--future-unsigned-update', (Join-Path $candidate "UpdateCenter-v$version-Portable.exe"))
+    Run-Smoke @('--future-unsigned-update', (Join-Path $candidate "UpdateCenter-v$version-Portable.exe")) 'SourceUpdateCommitsSelectedFutureAfterWindowAcknowledgement'
     Confirm-ReleaseAssets $candidate $version approved
 }
 finally {

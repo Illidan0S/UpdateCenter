@@ -18,7 +18,7 @@
   <Target Name="CheckFixtureParameters" BeforeTargets="PrepareForBuild">
     <Error Condition="'$(FixtureKind)' != 'Portable' And '$(FixtureKind)' != 'Setup'"
            Text="FixtureKind must be Portable or Setup." />
-    <Error Condition="'$(FixtureVersion)' != '2.0.2' And '$(FixtureVersion)' != '2.4.0'"
-           Text="FixtureVersion must be 2.0.2 or 2.4.0." />
+    <Error Condition="'$(FixtureVersion)' != '2.0.3' And '$(FixtureVersion)' != '2.4.0'"
+           Text="FixtureVersion must be 2.0.3 or 2.4.0." />
   </Target>
 </Project>

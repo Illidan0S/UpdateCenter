@@ -9,7 +9,8 @@ using UpdateCenter.Services;
 
 internal static class FutureUnsignedUpdateTests
 {
-    private static readonly SemanticVersion Current = AppUpdateService.GetInstalledVersion();
+    private static SemanticVersion Current => ReleasePublisherVerifier.UnsignedSourceVersion
+        ?? throw new InvalidOperationException("Expected the release application's explicit unsigned source version.");
 
     internal static async Task RunAsync(string? packaged)
     {

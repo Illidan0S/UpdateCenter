@@ -15,6 +15,9 @@ internal static class PublicUpdateCheck
 
     private static async Task Main(string[] args)
     {
+        if (args.Length != 3) throw new ArgumentException("Expected public directory, candidate directory and new receipt path.");
+        string? portableReceipt = null;
+        string? setupReceipt = null;
         var root = Path.Combine(Path.GetTempPath(), "UpdateCenter.PublicTransaction." + Guid.NewGuid().ToString("N"));
         AppPaths.InitializeRoot(root);
         Require(AppPaths.DataDirectory == root && !Directory.Exists(root) &&
@@ -70,18 +73,30 @@ internal static class PublicUpdateCheck
                 Require(await Verify(), "Unsigned package authorization failed");
                 Console.WriteLine($"PASS Public200VerifiesRealRcBytesAndMarker{kind}");
                 if (setup)
-                    VerifySetupHandoff(staged);
+                {
+                    var request = VerifySetupHandoff(staged);
+                    setupReceipt = $"Setup {asset.Sha256} {Path.GetFileName(request.FileName)} {request.Verb} {string.Join(" ", request.ArgumentList)}";
+                }
                 else
+                {
                     await VerifyPortableTransaction(feed, service);
+                    portableReceipt = $"Portable {asset.Sha256}";
+                }
             }
         }
         finally
         {
             Directory.Delete(root, recursive: true);
         }
+
+        if (portableReceipt is null || setupReceipt is null)
+            throw new InvalidOperationException("Missing a completed package check.");
+        using var receipt = new StreamWriter(new FileStream(args[2], FileMode.CreateNew, FileAccess.Write, FileShare.None));
+        receipt.WriteLine(portableReceipt);
+        receipt.WriteLine(setupReceipt);
     }
 
-    private static void VerifySetupHandoff(string verifiedSetup)
+    private static ProcessStartInfo VerifySetupHandoff(string verifiedSetup)
     {
         // This shipped method returns the exact request normally passed to Process.Start.
         var factory = typeof(AppUpdateService).GetMethod("CreateSetupSelfUpdateStartInfo",
@@ -92,6 +107,7 @@ internal static class PublicUpdateCheck
                 new[] { "/VERYSILENT", "/NORESTART", "/CLOSEAPPLICATIONS", "/SUPPRESSMSGBOXES", "/SELFUPDATE" }),
             "Setup handoff differs from expected version, package or switches");
         Console.WriteLine("PASS Public200PreparesAuthorizedSetupHandoffWithoutLaunch");
+        return request;
     }
 
     private static async Task VerifyPortableTransaction(LocalReleaseFeed feed, AppUpdateService service)

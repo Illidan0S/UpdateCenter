@@ -13,7 +13,7 @@ foreach ($version in @('2.0.3', '2.4.0')) {
         $artifacts = Join-Path $workRoot "$version\$kind"
         $compiled = Join-Path $artifacts 'compiled'
         & dotnet build $project --configuration Release --artifacts-path $artifacts --output $compiled `
-            "-p:FixtureVersion=$version" "-p:FixtureKind=$kind" --nologo
+            "-p:FixtureVersion=$version" "-p:FixtureKind=$kind" --nologo | Write-Output
         if ($LASTEXITCODE -ne 0) { throw "SDK fixture build failed for $kind $version." }
 
         $file = "UpdateCenter.FutureFixture.$kind.dll"
