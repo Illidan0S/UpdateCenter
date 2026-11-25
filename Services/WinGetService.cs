@@ -86,9 +86,9 @@ public sealed partial class WinGetService
         token.ThrowIfCancellationRequested();
         if (isExecution && item.WinGetBinding is { ExeInstallLocation: not null } located &&
             (!arguments.SequenceEqual(BuildOperationArguments(item, silent: true)) ||
-             !(dispatchGuard ?? WinGetScopeGuard.Native(execute)).ExeLocationMatches(located)))
-            return new ProcessResult(1, "", LocalizationService.Text("La directory o gli argomenti dell’aggiornamento sono cambiati.",
-                "The upgrade directory or arguments have changed.")) { PreflightRejected = true };
+             !(dispatchGuard ?? WinGetScopeGuard.Native(execute)).ExeLocationMatches(located, located.CopyEvidence?.DisplayVersion)))
+            return new ProcessResult(1, "", LocalizationService.Text("La copia installata o gli argomenti dell’aggiornamento sono cambiati.",
+                "The installed copy or the upgrade arguments have changed.")) { PreflightRejected = true };
         return await execute(arguments, token, timeout).ConfigureAwait(false);
     }
 

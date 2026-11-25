@@ -1,14 +1,14 @@
 # Update Center
 
-**Update Center v2.0.0 corretta (candidato locale)** mostra le nuove versioni dell’app nella Home e riassume i risultati della scansione in una sola riga. Le tabelle si adattano ai risultati senza dover ridimensionare la finestra. [Note in italiano e inglese](docs/RELEASE-2.0.0.md)
+**Update Center 2.0.1 · Release Candidate locale.** Questa build amplia gli aggiornamenti gestibili tramite WinGet e verifica quale copia riceverà l’aggiornamento. [Note in italiano e inglese](docs/RELEASE-2.0.1.md)
 
 Update Center è un’app desktop per Windows che riunisce aggiornamenti software, driver, runtime e informazioni hardware in un’unica interfaccia chiara. L’utente decide sempre cosa installare: nessun aggiornamento parte automaticamente.
 
 ## Funzioni principali
 
 - Aggiornamento controllato dei software tramite WinGet, con verifica più affidabile dell’installazione completata.
-- Nella preview locale, **Scegli copia** mostra le installazioni associate allo stesso ID WinGet. Indica versione, ambito e identificatore locale di ciascuna. Dopo la scelta e la verifica, spunta la riga per includerla nell’aggiornamento.
-- Per gli aggiornamenti MSI che cambiano codice prodotto, la preview può scaricare il pacchetto indicato da WinGet, verificarne lo SHA-256 e leggerne le regole di sostituzione durante la scansione. La rimozione della vecchia copia richiede una conferma esplicita.
+- **Scegli copia** mostra le installazioni associate allo stesso ID WinGet. Indica versione, ambito e identificatore locale di ciascuna. Dopo la scelta e la verifica, spunta la riga per includerla nell’aggiornamento.
+- Per gli aggiornamenti MSI che cambiano codice prodotto, l’app può scaricare il pacchetto indicato da WinGet, verificarne lo SHA-256 e leggerne le regole di sostituzione durante la scansione. La rimozione della vecchia copia richiede una conferma esplicita.
 - Gestione sicura delle applicazioni aperte che bloccano un aggiornamento, con possibilità di chiuderle e riprovare.
 - Possibilità di continuare con l’installer normale quando serve un intervento dell’utente.
 - Ricerca di driver compatibili da fonti ufficiali e verificate.
@@ -30,11 +30,11 @@ Update Center è un’app desktop per Windows che riunisce aggiornamenti softwar
 
 ## Download
 
-Il candidato locale comprende `UpdateCenter-Setup-v2.0.0.exe`, `UpdateCenter-v2.0.0-Portable.exe` e i due checksum SHA-256. La sostituzione della precedente release pubblica richiede una promozione separata.
+Il candidato locale comprende `UpdateCenter-Setup-v2.0.1.exe`, `UpdateCenter-v2.0.1-Portable.exe` e i rispettivi checksum SHA-256. I pacchetti di prova locali sono senza firma Authenticode. [Release pubbliche](https://github.com/Illidan0S/UpdateCenter/releases)
 
 ### Migrazione
 
-La 1.1.5 può rilevare la 2.0.0 corretta quando diventa la release Latest ufficiale. Per una copia già installata della 2.0.0 originaria o della 2.0.1 serve il recupero manuale. Dopo aver salvato il profilo e verificato il checksum, chiudi l’app e avvia il Setup nello stesso account e nella stessa directory, oppure sostituisci il Portable a programma chiuso.
+La 2.0.0 pubblica esclude dall’aggiornamento integrato il numero 2.0.1, già usato da una release ritirata. Per provare la RC, verifica il checksum locale, chiudi l’app e avvia il Portable dalla sua cartella con lo stesso account. [Policy di aggiornamento](docs/CODE-SIGNING.md)
 
 Impostazioni e cronologia rimangono in `%LOCALAPPDATA%\UpdateCenter` per lo stesso profilo Windows.
 
@@ -61,7 +61,7 @@ L’app non riavvia il computer senza chiedere conferma.
 ## Requisiti
 
 - Per la linea 2.0 il target tecnico è Windows x64 dalla build 17763. Il Portable e l'eseguibile incluso nel Setup contengono il runtime .NET 10 Desktop. [Edizioni e build ammesse](https://github.com/Illidan0S/UpdateCenter/releases/tag/v2.0.0)
-- La preview ammette WinGet `v1.29.290`, `v1.30.300` e `v1.30.310`. Per le patch stabili successive a `1.29.290` del ramo 1.29 e a `1.30.310` del ramo 1.30 controlla sul PC le opzioni esposte dal client Microsoft. Un cambio di versione dopo il consenso richiede una nuova scansione e conferma. [Requisiti WinGet](https://learn.microsoft.com/en-us/windows/package-manager/winget/)
+- L’app ammette WinGet `v1.29.290`, `v1.30.300` e `v1.30.310`. Per le patch stabili successive a `1.29.290` del ramo 1.29 e a `1.30.310` del ramo 1.30 controlla sul PC le opzioni esposte dal client Microsoft. Un cambio di versione dopo il consenso richiede una nuova scansione e conferma. [Requisiti WinGet](https://learn.microsoft.com/en-us/windows/package-manager/winget/)
 - Connessione Internet.
 - Privilegi di amministratore solo per gli elementi che li richiedono.
 

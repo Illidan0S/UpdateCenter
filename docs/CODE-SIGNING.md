@@ -1,6 +1,6 @@
 # Firma Authenticode delle release di Update Center
 
-Le versioni 2.0.0 e 2.0.1 hanno eccezioni distinte in `UpdateCenter.csproj`. Il workflow richiede corrispondenza esatta fra versione, tag e policy, verifica gli hash e rifiuta di sostituire gli asset pubblicati di entrambe. Le versioni successive richiedono Authenticode.
+La 2.0.0 corretta usa l’eccezione storica. La RC locale 2.0.1 usa il percorso di sviluppo senza tag. Il workflow richiede Authenticode per un tag 2.0.1 e il client pubblico esclude comunque il numero ritirato. Per le versioni successive sono previsti la firma oppure il meccanismo di autorizzazione per tag descritto sotto.
 
 Per le release stabili firmate servono tre valori configurati nell'ambiente GitHub Actions.
 
@@ -22,7 +22,9 @@ La 2.0.0 corretta ammette un successore senza Authenticode solo se la release st
 
 Il Portable conserva una copia della versione precedente fino alla conferma del nuovo avvio. Per il Setup il recupero dopo un avvio applicativo fallito richiede la reinstallazione verificata del pacchetto precedente nello stesso profilo.
 
-### Comportamento delle release precedentemente distribuite
+### Comportamento storico della 2.0.0 originaria e della 2.0.1 ritirata
+
+Le indicazioni che seguono descrivono quei binari storici. Il comportamento della 2.0.0 corretta e della RC locale è descritto sopra.
 
 Il client controlla il checksum del download e usa il provider Authenticode di Windows per verificare le firme incorporate dell'app in esecuzione e del nuovo Portable o Setup. Entrambe devono essere attendibili, con timestamp e con lo stesso certificato del publisher. Nel percorso Portable la verifica viene ripetuta prima della sostituzione.
 

@@ -10,10 +10,10 @@ internal static class WinGetCopyEvidenceReader
 {
     internal static WinGetCopyEvidence? Read(string localId) => Read(localId, locationOnly: false, out _);
 
-    internal static string? ReadMachineExeLocation(string localId)
+    internal static (string Location, string DisplayVersion)? ReadMachineExeLocation(string localId)
     {
-        Read(localId, locationOnly: true, out var location);
-        return location;
+        var copy = Read(localId, locationOnly: true, out var location);
+        return location is not null && copy is not null ? (location, copy.DisplayVersion) : null;
     }
 
     internal static bool ValidMachineExeLocation(string? path)

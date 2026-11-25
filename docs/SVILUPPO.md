@@ -40,7 +40,7 @@ Per verifiche isolate usare `-AppSourceDirectory` e `-OutputDirectory`, per esem
 
 Il payload deve avere ProductVersion e FileVersion coerenti con il progetto. Non usare un vecchio `dist` per validare una nuova build. La firma di produzione è descritta in [CODE-SIGNING.md](CODE-SIGNING.md).
 
-La Release Candidate è `2.0.0`. Il confronto byte per byte usa due build con lo stesso SDK, la stessa versione di PowerShell, lo stesso ISCC e gli stessi input. MSBuild normalizza i percorsi Release e il Setup registra una data UTC fissa per i tre file incorporati. Esegui il confronto prima della firma con timestamp.
+La Release Candidate locale è `2.0.1`. Il client pubblico 2.0.0 esclude questo numero dal canale di aggiornamento integrato. La procedura di build senza tag consente di produrre entrambi i pacchetti per le prove fisiche. Il confronto byte per byte usa lo stesso SDK, la stessa versione di PowerShell, lo stesso ISCC e gli stessi input. MSBuild normalizza i percorsi Release e il Setup usa una data UTC fissa per i file incorporati.
 
 ## Test
 
@@ -91,14 +91,10 @@ La rimozione conserva intenzionalmente binari e dati; la loro cancellazione rima
 
 ## Pubblicazione di una versione
 
-1. Aggiorna `Version`, `AssemblyVersion`, `FileVersion` e `InformationalVersion` in `UpdateCenter.csproj`, oltre al fallback visibile nell’interfaccia.
+1. Aggiorna `Version`, `AssemblyVersion`, `FileVersion` e `InformationalVersion` in `UpdateCenter.csproj`. L’interfaccia legge la versione dall’assembly.
 2. Esegui build e smoke test locali.
 3. Pubblica le modifiche su `main`.
 4. Crea il tag stabile corrispondente dopo l’approvazione della pubblicazione.
-5. Verifica i quattro asset della Release `2.0.0`.
-   - `UpdateCenter-Setup-v2.0.0.exe`
-   - `UpdateCenter-Setup-v2.0.0.exe.sha256`
-   - `UpdateCenter-v2.0.0-Portable.exe`
-   - `UpdateCenter-v2.0.0-Portable.exe.sha256`
+5. Verifica i nomi e i checksum previsti per la versione scelta. Per la RC locale sono `UpdateCenter-Setup-v2.0.1.exe`, `UpdateCenter-v2.0.1-Portable.exe` e i due file con suffisso `.exe.sha256`. Una futura release unsigned ammessa dal protocollo richiederà anche il manifesto del tag approvato.
 
 Il workflow GitHub verifica versione, firma e checksum prima di pubblicare la Release. I due eseguibili e i relativi sidecar mantengono i nomi attesi dall’updater 1.1.5.

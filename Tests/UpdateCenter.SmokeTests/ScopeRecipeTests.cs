@@ -67,7 +67,8 @@ internal static class ScopeRecipeTests
         }
         var guard = new WinGetScopeGuard(Read, (_, _, _) => Task.FromResult<string?>(manifest), () => Sid,
             (_, _) => "machine", "x64", isAdministrator: () => false, readDisplayVersion: _ => version,
-            readCopyEvidence: key => key == local ? new(version) : null, readMachineExeLocation: key => key == local ? observedDirectory : null);
+            readCopyEvidence: key => key == local ? new(version) : null,
+            readMachineExeLocation: key => key == local ? (observedDirectory, version) : null);
         var item = new UpdateItem { Id = id, Name = "7-Zip 26.02 (x64)", Kind = UpdateKind.Software, Source = "winget",
             InstalledVersion = version, AvailableVersion = "26.06", WinGetClientVersion = client };
         var safety = new WinGetManifestSafetyService((_, _, _) => Task.FromResult(new WinGetManifestSafetyService.ManifestInspection(
@@ -92,13 +93,19 @@ internal static class ScopeRecipeTests
             calls++;
             return Task.FromResult(new ProcessResult(0, "", ""));
         }
-        Check(WinGetService.Upgrade(plan, false, Dispatch, guard).Success && calls == 1, "Approved EXE did not reach simulated dispatch.");
+        Check(WinGetService.Upgrade(plan, false,
+            (args, ct, timeout) => WinGetService.ExecutePinnedAsync(plan, args, ct, timeout, Dispatch, guard), guard).Success &&
+            calls == 1, "Approved EXE did not reach simulated dispatch.");
         observedDirectory += "-moved";
         Check(await guard.ValidateAsync(plan) is not null, "Directory drift passed preflight.");
         var approved = WinGetService.BuildOperationArguments(plan, silent: true);
         Check((await WinGetService.ExecutePinnedAsync(plan, approved, default, TimeSpan.FromSeconds(5), Dispatch, guard)).PreflightRejected &&
             calls == 1, "A change of directory after preflight reached dispatch.");
         observedDirectory = directory;
+        version = "26.07";
+        Check((await WinGetService.ExecutePinnedAsync(plan, approved, default, TimeSpan.FromSeconds(5), Dispatch, guard)).PreflightRejected &&
+            calls == 1, "A newer installation in the approved directory after preflight reached dispatch.");
+        version = "26.02";
         Check((await WinGetService.ExecutePinnedAsync(plan, approved.Where(a => a != "--silent").ToArray(), default,
             TimeSpan.FromSeconds(5), Dispatch, guard)).PreflightRejected && calls == 1, "A command different from the approved one was executed.");
         hash = new string('0', 64);

@@ -21,7 +21,7 @@ internal sealed partial class WinGetScopeGuard(WinGetCommand execute,
     Func<string, string, string, string?>? readCopyArchitecture = null,
     Func<string, string, string, string, string, bool, WinGetPortableFile?>? readPortableFile = null,
     Func<string, WinGetPortableBinding, bool>? portableDestinationAvailable = null,
-    Func<string, string?>? readMachineExeLocation = null)
+    Func<string, (string Location, string DisplayVersion)?>? readMachineExeLocation = null)
 {
     internal const string ReviewedClient = "v1.29.290";
     internal const string ReviewedClient130 = "v1.30.300";
@@ -100,8 +100,9 @@ internal sealed partial class WinGetScopeGuard(WinGetCommand execute,
         {
             if (recipe.Type == "exe")
             {
-                exeLocation = readMachineExeLocation?.Invoke(identity.LocalId);
-                if (!WinGetCopyEvidenceReader.ValidMachineExeLocation(exeLocation)) return null;
+                if (readMachineExeLocation?.Invoke(identity.LocalId) is not { } observed ||
+                    observed.DisplayVersion != copy?.DisplayVersion || !WinGetCopyEvidenceReader.ValidMachineExeLocation(observed.Location)) return null;
+                exeLocation = observed.Location;
             }
             selection = (recipe.Type, WinGetUpgradeSafety.Safe);
             installedType = identity.InstallerType;
@@ -273,7 +274,7 @@ internal sealed partial class WinGetScopeGuard(WinGetCommand execute,
         if (selection is null || selection.Value.Type != binding.InstallerType || selection.Value.Safety.ToString() != binding.Safety ||
             BoundElevation(metadata, unspecified ? "" : binding.Scope, binding.InstallerType, binding.Architecture) != binding.ElevationRequirement)
             return Failure();
-        if (binding.ExeInstallLocation is not null && (!ExeLocationMatches(binding) ||
+        if (binding.ExeInstallLocation is not null && (!ExeLocationMatches(binding, binding.CopyEvidence?.DisplayVersion) ||
             !await CatalogPayloadMatchesAsync(item.Id, item.AvailableVersion, binding, metadata, token).ConfigureAwait(false))) return Failure();
         var boundRequirements = AssessRequirements(metadata, item.Id, item.AvailableVersion, architecture, binding.Scope, binding,
             windowsVersion, (isAdministrator ?? CurrentIsAdministrator)());
@@ -588,7 +589,7 @@ internal sealed partial class WinGetScopeGuard(WinGetCommand execute,
         if (binding.CopyEvidence is not null && (copy != readCopyEvidence?.Invoke(binding.LocalId) ||
             (binding.CopySelection is not null ? !await SiblingsUnchanged(item, binding, token).ConfigureAwait(false) :
                 await ReadIdentity(item.Id, item.Source, "", token).ConfigureAwait(false) != identity))) return Unavailable();
-        if (!ExeLocationMatches(binding) || await ReadBound().ConfigureAwait(false) != identity ||
+        if (!ExeLocationMatches(binding, rawDisplayVersion) || await ReadBound().ConfigureAwait(false) != identity ||
             readSid() != binding.AccountSid || !await ClientMatches(binding.ClientVersion, token).ConfigureAwait(false)) return Unavailable();
 
         return evidence;
@@ -698,8 +699,9 @@ internal sealed partial class WinGetScopeGuard(WinGetCommand execute,
             type == "portable" ? Field("Origin Source|Source|Origine", true) : null);
     }
 
-    internal bool ExeLocationMatches(WinGetScopeBinding binding) => binding.ExeInstallLocation is null ||
-        WinGetPortableRegistration.Equal(binding.ExeInstallLocation, readMachineExeLocation?.Invoke(binding.LocalId));
+    internal bool ExeLocationMatches(WinGetScopeBinding binding, string? expectedVersion) => binding.ExeInstallLocation is null ||
+        readMachineExeLocation?.Invoke(binding.LocalId) is { } observed && observed.DisplayVersion == expectedVersion &&
+        WinGetPortableRegistration.Equal(binding.ExeInstallLocation, observed.Location);
 
     internal static bool ValidBinding(WinGetScopeBinding b) => b.InstallerType == "portable" ? b.ExeInstallLocation is null && ValidPortableBinding(b) :
         b.Portable is null && ValidExeLocationBinding(b) && (!b.IsAlternative || ValidAlternativeBinding(b)) &&
