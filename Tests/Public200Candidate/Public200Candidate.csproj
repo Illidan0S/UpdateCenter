@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <OutputType>Exe</OutputType>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <!-- The public assembly grants this name access to its existing test seams. -->
+    <AssemblyName>UpdateCenter.SmokeTests</AssemblyName>
+    <AssemblyVersion>2.0.0.0</AssemblyVersion>
+  </PropertyGroup>
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.WindowsDesktop.App" />
+    <Reference Include="UpdateCenter" HintPath="$(PublicAssemblyDirectory)/UpdateCenter.dll" />
+    <Reference Include="UpdateCenter.Core" HintPath="$(PublicAssemblyDirectory)/UpdateCenter.Core.dll" />
+    <Reference Include="UpdateCenter.Contracts" HintPath="$(PublicAssemblyDirectory)/UpdateCenter.Contracts.dll" />
+  </ItemGroup>
+</Project>

@@ -103,6 +103,12 @@ if (args.Length == 3 && args[0] == "--unsigned-release-200")
     return;
 }
 
+if (args is ["--legacy-portable-202", var legacyPortable, var rcDirectory])
+{
+    await LegacyPortable202Tests.RunAsync(legacyPortable, rcDirectory);
+    return;
+}
+
 if (args.Length == 2 && args[0] == "--self-update-migration")
 {
     SelfUpdateMigrationTests.Run(args[1]);

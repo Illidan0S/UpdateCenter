@@ -1,6 +1,6 @@
 # Firma Authenticode delle release di Update Center
 
-La 2.0.0 corretta usa l’eccezione storica. La RC locale 2.0.1 usa il percorso di sviluppo senza tag. Il workflow richiede Authenticode per un tag 2.0.1 e il client pubblico esclude comunque il numero ritirato. Per le versioni successive sono previsti la firma oppure il meccanismo di autorizzazione per tag descritto sotto.
+La 2.0.0 corretta usa l’eccezione storica. Il client pubblico esclude la 2.0.1 ritirata. Per la 2.0.2 il progetto dichiara `UnsignedReleaseVersion=2.0.2`. L’autorizzazione sul repository ufficiale richiede separatamente la variabile `UNSIGNED_UPDATE_APPROVED_TAG=v2.0.2` e la verifica del tag e del commit nel workflow di pubblicazione.
 
 Per le release stabili firmate servono tre valori configurati nell'ambiente GitHub Actions.
 

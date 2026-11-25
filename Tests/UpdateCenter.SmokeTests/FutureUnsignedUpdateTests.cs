@@ -9,6 +9,8 @@ using UpdateCenter.Services;
 
 internal static class FutureUnsignedUpdateTests
 {
+    private static readonly SemanticVersion Current = AppUpdateService.GetInstalledVersion();
+
     internal static async Task RunAsync(string? packaged)
     {
         if (AppPaths.DataDirectory.Equals(AppPaths.ResolveDefaultRoot(), StringComparison.OrdinalIgnoreCase))
@@ -21,13 +23,13 @@ internal static class FutureUnsignedUpdateTests
         var hash = Digest(current);
         if (packaged is not null)
         {
-            const string name = "UpdateCenter-v2.0.0-Portable.exe";
-            CheckWindowsVersion(current, new(2, 0, 0));
+            var name = Package(Current.ToString(), false);
+            CheckWindowsVersion(current, Current);
             if (Path.GetFileName(current) != name || File.ReadAllText(current + ".sha256").TrimEnd('\r','\n') != $"{hash}  {name}")
                 throw new InvalidDataException("The supplied Portable or its sidecar does not match the expected package.");
             Console.WriteLine("PASS SuppliedPortableHasExpectedVersionAndMatchesItsSidecar");
         }
-        foreach (var version in new[] { new SemanticVersion(2, 0, 2), new SemanticVersion(2, 4, 0) })
+        foreach (var version in new[] { new SemanticVersion(2, 0, 3), new SemanticVersion(2, 4, 0) })
         {
             var text = version.ToString();
             string PathFor(bool setup) => Path.Combine(AppPaths.UpdatesDirectory, Package(text, setup));
@@ -115,7 +117,7 @@ internal static class FutureUnsignedUpdateTests
         {
             var name = Package(offered.ToString(), setup);
             var url = Root + $"download/v{offered}/{name}";
-            return new AppUpdateInfo { InstalledVersion = new(2, 0, 0), AvailableVersion = offered, AssetName = name,
+            return new AppUpdateInfo { InstalledVersion = Current, AvailableVersion = offered, AssetName = name,
                 DownloadUri = new(url), Sha256Uri = new(url + ".sha256"), ReleasePageUri = new(Root + "tag/v" + offered),
                 ApiSha256 = setup ? _setup : _portable, DownloadSize = new FileInfo(setup ? setupPath : portablePath).Length,
                 ReleaseNotes = "", IsInstallerPackage = setup };
@@ -123,8 +125,9 @@ internal static class FutureUnsignedUpdateTests
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
         {
             var url = request.RequestUri!.AbsoluteUri;
-            var previous = url.Contains("/v2.0.0", StringComparison.Ordinal);
-            var v = previous ? "2.0.0" : version;
+            var previous = url.EndsWith("/v" + Current, StringComparison.Ordinal) ||
+                url.Contains("/v" + Current + "/", StringComparison.Ordinal);
+            var v = previous ? Current.ToString() : version;
             var tag = "v" + v;
             var marker = $"UpdateCenter-{tag}-update.json";
             var portable = previous ? (FalseCurrent ? new string('0', 64) : currentHash) : _portable;
@@ -182,7 +185,8 @@ internal static class FutureUnsignedUpdateTests
         await Reject(() => Transition(Path.Combine(Path.GetDirectoryName(target)!, "foreign.exe"), version),
             "SourceUpdateRejectsUnrelatedDestination");
         await Reject(() => Transition(target, new(2,0,1)), "WithdrawnVersionRefusedAtCommit");
-        await Reject(() => Transition(target, new(2,0,0)), "EqualVersionRefusedAtCommit");
+        await Reject(() => Transition(target, Current), "EqualVersionRefusedAtCommit");
+        await Reject(() => Transition(target, new(2,0,0)), "DowngradeRefusedAtCommit");
         File.Copy(current, helper, true);
         var heldOriginal = target + ".verified-fixture";
         File.Move(target, heldOriginal);

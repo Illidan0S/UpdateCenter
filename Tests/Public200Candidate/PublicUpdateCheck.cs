@@ -1,0 +1,241 @@
+using System.Diagnostics;
+using System.Net;
+using System.Reflection;
+using System.Reflection.PortableExecutable;
+using System.Security.Cryptography;
+using System.Text.Json;
+using UpdateCenter.Models;
+using UpdateCenter.Services;
+
+internal static class PublicUpdateCheck
+{
+    private const string PublicAssemblyHash = "691F5FEB84D78EA9A4E1EBC42FEDE8C0391012B910AAF74697354B0CA3991CA9";
+    private static readonly SemanticVersion Previous = new(2, 0, 0);
+    private static readonly SemanticVersion Candidate = new(2, 0, 2);
+
+    private static async Task Main(string[] args)
+    {
+        var root = Path.Combine(Path.GetTempPath(), "UpdateCenter.PublicTransaction." + Guid.NewGuid().ToString("N"));
+        AppPaths.InitializeRoot(root);
+        Require(AppPaths.DataDirectory == root && !Directory.Exists(root) &&
+            !root.Equals(AppPaths.ResolveDefaultRoot(), StringComparison.OrdinalIgnoreCase), "Fresh isolated profile required");
+        var assembly = typeof(AppUpdateService).Assembly;
+        Require(Hash(assembly.Location) == PublicAssemblyHash && assembly.GetName().Version == new Version(2, 0, 0, 0) &&
+            ReleasePublisherVerifier.UnsignedSourceVersion == Previous, "Loaded assembly must match the public 2.0.0 bundle");
+        Console.WriteLine($"PASS LoadedShippedPublic200Assembly {assembly.ManifestModule.ModuleVersionId} {Hash(assembly.Location)}");
+        AppPaths.EnsureCreated();
+        try
+        {
+            var feed = new LocalReleaseFeed(args[0], args[1]);
+            Console.WriteLine($"Candidate Portable {feed.Asset(Candidate, false).Sha256} Setup {feed.Asset(Candidate, true).Sha256}");
+            using var http = new HttpClient(feed);
+            var service = new AppUpdateService(http);
+            var current = feed.Asset(Previous, false).Path;
+            foreach (var setup in new[] { false, true })
+            {
+                var kind = setup ? "Setup" : "Portable";
+                feed.Withdrawn = true;
+                Require(await service.CheckForUpdateAsync(Previous, setup, default) is null, "Withdrawn 2.0.1 offered");
+                await Reject(() => service.DownloadAndStartUpdateAsync(LocalReleaseFeed.WithdrawnOffer(setup), null, default));
+                Console.WriteLine($"PASS Public200IgnoresWithdrawn201{kind}");
+                feed.Withdrawn = false;
+                var asset = feed.Asset(Candidate, setup);
+                var staged = Path.Combine(AppPaths.UpdatesDirectory, Path.GetFileName(asset.Path));
+                var offer = await service.CheckForUpdateAsync(Previous, setup, default);
+                Require(offer is not null && offer.AvailableVersion == Candidate && offer.InstalledVersion == Previous &&
+                    offer.IsInstallerPackage == setup && offer.AssetName == Path.GetFileName(asset.Path) &&
+                    offer.ApiSha256 == asset.Sha256 && offer.DownloadSize == new FileInfo(asset.Path).Length,
+                    "Latest did not select the intended RC package");
+                Console.WriteLine($"PASS Public200DetectsRc202{kind}");
+                feed.WrongSidecar = true;
+                // The public download entry point must reject before requesting an EXE.
+                // The transport only serves metadata, checksums and the marker.
+                await Reject(() => service.DownloadAndStartUpdateAsync(offer!, null, default));
+                File.Copy(asset.Path, staged);
+                using var bytes = File.OpenRead(staged);
+                using (var image = new PEReader(bytes, PEStreamOptions.LeaveOpen))
+                    Require(image.PEHeaders.IsExe && !image.PEHeaders.IsDll, "Expected a packaged Windows executable");
+                Task<bool> Verify() => ReleasePublisherVerifier.VerifyDownloadAsync(current, staged, bytes, offer!, service, default);
+                await Reject(Verify);
+                feed.WrongSidecar = false;
+                Console.WriteLine($"PASS Public200RejectsWrongRcSidecar{kind}");
+                feed.CorruptMarker = true;
+                await Reject(Verify);
+                feed.CorruptMarker = false;
+                Console.WriteLine($"PASS Public200RejectsCorruptRcMarker{kind}");
+                feed.HideMarker = true;
+                await Reject(Verify);
+                feed.HideMarker = false;
+                Console.WriteLine($"PASS Public200RequiresMarkerForUnsignedRc{kind}");
+                Require(await Verify(), "Unsigned package authorization failed");
+                Console.WriteLine($"PASS Public200VerifiesRealRcBytesAndMarker{kind}");
+                if (setup)
+                    VerifySetupHandoff(staged);
+                else
+                    await VerifyPortableTransaction(feed, service);
+            }
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    private static void VerifySetupHandoff(string verifiedSetup)
+    {
+        // This shipped method returns the exact request normally passed to Process.Start.
+        var factory = typeof(AppUpdateService).GetMethod("CreateSetupSelfUpdateStartInfo",
+            BindingFlags.Static | BindingFlags.NonPublic, [typeof(string)])!;
+        var request = (ProcessStartInfo)factory.Invoke(null, [verifiedSetup])!;
+        Require(request.FileName == verifiedSetup && request.WorkingDirectory == AppPaths.UpdatesDirectory &&
+            request.UseShellExecute && request.Verb == "runas" && request.ArgumentList.SequenceEqual(
+                new[] { "/VERYSILENT", "/NORESTART", "/CLOSEAPPLICATIONS", "/SUPPRESSMSGBOXES", "/SELFUPDATE" }),
+            "Setup handoff differs from expected version, package or switches");
+        Console.WriteLine("PASS Public200PreparesAuthorizedSetupHandoffWithoutLaunch");
+    }
+
+    private static async Task VerifyPortableTransaction(LocalReleaseFeed feed, AppUpdateService service)
+    {
+        var previous = feed.Asset(Previous, false);
+        var next = feed.Asset(Candidate, false);
+        var session = Guid.NewGuid();
+        var live = Path.Combine(Directory.CreateDirectory(Path.Combine(AppPaths.DataDirectory, "installed")).FullName, "UpdateCenter.exe");
+        var backup = live + ".update-backup";
+        var download = Path.Combine(AppPaths.UpdatesDirectory, Path.GetFileName(next.Path));
+        File.Copy(previous.Path, live);
+        File.Copy(previous.Path, PortableSourceUpdate.HelperPath(session));
+        int handoffs = 0, confirmations = 0, restarts = 0;
+        bool simulateFailure = true;
+        Task Apply() => PortableSourceUpdate.VerifyAndApplyAsync(live, Candidate, session, service,
+            () => { handoffs++; return Task.CompletedTask; },
+            (destination, saved, staged, selected) =>
+            {
+                Require(destination == live && saved == backup && staged == download && selected == Candidate.ToString() &&
+                    Hash(destination) == next.Sha256 && Hash(saved) == previous.Sha256,
+                    "Wrong files or version at simulated window acknowledgement");
+                confirmations++;
+                if (simulateFailure) throw new TimeoutException("Simulated startup timeout");
+            }, default, restored =>
+            {
+                Require(restored == live && Hash(restored) == previous.Sha256, "Original not restored for relaunch");
+                restarts++;
+            });
+        feed.HideMarker = true;
+        await Reject(Apply);
+        Require(handoffs == 0 && confirmations == 0 && restarts == 0 && !File.Exists(backup) && Hash(live) == previous.Sha256,
+            "A withdrawn authorization must preserve the original");
+        feed.HideMarker = false;
+        Console.WriteLine("PASS Public200RechecksRcMarkerBeforePortableCommit");
+        try { await Apply(); throw new InvalidOperationException("Unconfirmed startup accepted"); }
+        catch (TimeoutException) { }
+        Require(handoffs == 1 && confirmations == 1 && restarts == 1 && !File.Exists(backup) && Hash(live) == previous.Sha256,
+            "Failed startup did not roll back verified test copy");
+        Console.WriteLine("PASS Public200RollsBackRcPortableOnStartupTimeout");
+        simulateFailure = false;
+        await Apply();
+        Require(handoffs == 2 && confirmations == 2 && restarts == 1 && !File.Exists(backup) && Hash(live) == next.Sha256,
+            "Confirmed RC did not commit to temporary test copy");
+        Console.WriteLine("PASS Public200CommitsRcPortableAfterSimulatedAcknowledgement");
+    }
+
+    private static async Task Reject(Func<Task> action)
+    {
+        try { await action(); }
+        catch (Exception error) when (error is InvalidDataException or UnauthorizedAccessException) { return; }
+        throw new InvalidOperationException("Expected rejected package");
+    }
+
+    internal static string Hash(string path)
+    {
+        using var input = File.OpenRead(path);
+        return Convert.ToHexString(SHA256.HashData(input));
+    }
+
+    private static void Require(bool condition, string message)
+    {
+        if (!condition) throw new InvalidOperationException(message);
+    }
+
+    internal sealed record LocalAsset(string Path, string Sha256);
+
+    private sealed class LocalReleaseFeed : HttpMessageHandler
+    {
+        private const string Releases = "https://github.com/Illidan0S/UpdateCenter/releases/";
+        private const string Api = "https://api.github.com/repos/Illidan0S/UpdateCenter/releases/";
+        private const string Marker = "UpdateCenter-v2.0.2-update.json";
+        private readonly Dictionary<SemanticVersion, Dictionary<string, LocalAsset>> _assets = [];
+        internal bool Withdrawn, WrongSidecar, HideMarker, CorruptMarker;
+
+        internal LocalReleaseFeed(string published, string candidate)
+        {
+            ReadAssets(Previous, published, includeMarker: false);
+            ReadAssets(Candidate, candidate, includeMarker: true);
+        }
+
+        private void ReadAssets(SemanticVersion version, string directory, bool includeMarker)
+        {
+            var names = new[] { AssetName(version, false), AssetName(version, true) };
+            var all = names.Concat(names.Select(name => name + ".sha256"));
+            if (includeMarker) all = all.Append(Marker);
+            _assets.Add(version, all.ToDictionary(name => name, name =>
+            {
+                var path = Path.Combine(directory, name);
+                return new LocalAsset(path, Hash(path));
+            }));
+        }
+
+        private static string AssetName(SemanticVersion v, bool setup) =>
+            setup ? $"UpdateCenter-Setup-v{v}.exe" : $"UpdateCenter-v{v}-Portable.exe";
+
+        internal LocalAsset Asset(SemanticVersion version, bool setup) => _assets[version][AssetName(version, setup)];
+
+        internal static AppUpdateInfo WithdrawnOffer(bool setup)
+        {
+            var version = new SemanticVersion(2, 0, 1);
+            var name = AssetName(version, setup);
+            var uri = Releases + "download/v2.0.1/" + name;
+            return new AppUpdateInfo
+            {
+                InstalledVersion = Previous, AvailableVersion = version, IsInstallerPackage = setup,
+                AssetName = name, DownloadUri = new(uri), Sha256Uri = new(uri + ".sha256"),
+                ReleasePageUri = new(Releases + "tag/v2.0.1"), DownloadSize = 1, ReleaseNotes = ""
+            };
+        }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            token.ThrowIfCancellationRequested();
+            var url = request.RequestUri!.AbsoluteUri;
+            foreach (var (version, files) in _assets)
+            {
+                var latest = url == Api + "latest" && version == Candidate;
+                var tag = latest && Withdrawn ? "v2.0.1" : "v" + version;
+                var prefix = Releases + "download/" + tag + "/";
+                if (latest || url == Api + "tags/" + tag)
+                {
+                    var assets = files.Where(item => !HideMarker || item.Key != Marker).Select(item =>
+                    {
+                        var name = latest && Withdrawn ? item.Key.Replace("v2.0.2", tag, StringComparison.Ordinal) : item.Key;
+                        return new { name, state = "uploaded", digest = "sha256:" + item.Value.Sha256,
+                            size = new FileInfo(item.Value.Path).Length, browser_download_url = prefix + name };
+                    });
+                    var metadata = JsonSerializer.SerializeToUtf8Bytes(new { tag_name = tag, draft = false, prerelease = false,
+                        html_url = Releases + "tag/" + tag, assets });
+                    return Response(metadata);
+                }
+                if (!url.StartsWith(prefix, StringComparison.Ordinal)) continue;
+                var name = url[prefix.Length..];
+                if (name != Marker && !name.EndsWith(".sha256", StringComparison.Ordinal))
+                    throw new InvalidOperationException("Unexpected asset request " + url);
+                var bytes = File.ReadAllBytes(files[name].Path);
+                if (version == Candidate && (CorruptMarker && name == Marker || WrongSidecar && name.EndsWith(".sha256")))
+                    bytes[0] ^= 1;
+                return Response(bytes);
+            }
+            throw new InvalidOperationException("Unexpected network request " + url);
+        }
+
+        private static Task<HttpResponseMessage> Response(byte[] bytes) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(bytes) });
+    }
+}

@@ -12,7 +12,8 @@ internal static class SelfUpdateMigrationTests
         {
             Check(ReleasePublisherVerifier.IsOfficialLegacyTarget(original, "2.0.0"), "OfficialPortable115Recognized");
             Check(!ReleasePublisherVerifier.IsOfficialLegacyTarget(original, "2.0.1"), "Withdrawn201IsNeverALegacyDestination");
-            Check(!ReleasePublisherVerifier.IsOfficialLegacyTarget(original, "2.0.2"), "NoOpenEndedLegacyMigration");
+            Check(ReleasePublisherVerifier.IsOfficialLegacyTarget(original, "2.0.2"), "OfficialPortable115CanMigrateDirectlyTo202");
+            Check(!ReleasePublisherVerifier.IsOfficialLegacyTarget(original, "2.0.3"), "NoOpenEndedLegacyMigration");
         }
         // Change one byte in a copy, including if the input is a signed artifact.
         using (var altered = new MemoryStream(File.ReadAllBytes(officialPortable), writable: true))

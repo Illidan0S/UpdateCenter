@@ -204,40 +204,44 @@ public sealed partial class AppUpdateService
     {
         // The legacy process delegates replacement to this executable. If its
         // apphost cannot start, it never reaches the replacement code.
-        if (!SelfUpdateCompatibility.IsSupported()) return 1;
+        if (!SelfUpdateCompatibility.IsSupported() || version != GetInstalledVersion().ToString() ||
+            Environment.ProcessPath is not { } updaterPath) return 1;
+        return ApplyPortableUpdate(targetPathArgument, parentProcessId, version, updaterPath, new AppUpdateService(),
+            PortableUpdateStartup.WaitForWindow);
+    }
 
+    internal static int ApplyPortableUpdate(string targetPathArgument, int parentProcessId, string version, string updaterPath,
+        AppUpdateService releases, Action<string, string, string, string> confirm, Action<string>? launchRestored = null)
+    {
         string? targetPath = null;
         byte[]? originalHash = null;
+        IDisposable? directories = null;
         try
         {
-            var updaterPath = Path.GetFullPath(Environment.ProcessPath
-                ?? throw new InvalidOperationException("Percorso del programma di aggiornamento non disponibile."));
             var updatesRoot = Path.GetFullPath(AppPaths.UpdatesDirectory) + Path.DirectorySeparatorChar;
-            if (parentProcessId <= 0 || version != GetInstalledVersion().ToString() ||
+            if (parentProcessId <= 0 ||
                 !Path.GetDirectoryName(updaterPath)!.Equals(Path.TrimEndingDirectorySeparator(updatesRoot), StringComparison.OrdinalIgnoreCase) ||
                 !Path.GetFileName(updaterPath).Equals($"UpdateCenter-v{version}-Portable.exe", StringComparison.OrdinalIgnoreCase))
                 throw new UnauthorizedAccessException("Il programma di aggiornamento non proviene dalla cartella autorizzata.");
 
+            directories = PortableSourceUpdate.GuardPaths(targetPathArgument);
             targetPath = Path.GetFullPath(targetPathArgument);
-            if (!IsSupportedUpdateTargetName(Path.GetFileName(targetPath)) ||
-                targetPath.StartsWith(updatesRoot, StringComparison.OrdinalIgnoreCase) ||
-                updaterPath.Equals(targetPath, StringComparison.OrdinalIgnoreCase))
-                throw new UnauthorizedAccessException("Percorso di destinazione dell'aggiornamento non valido.");
-
             WaitForParentExit(parentProcessId, targetPath);
-            if (!File.Exists(targetPath))
-                throw new FileNotFoundException("L'eseguibile installato non è stato trovato.", targetPath);
-
             using var updater = File.OpenRead(updaterPath);
+            PortableSourceUpdate.RejectReparse(updaterPath);
             using (var installed = File.OpenRead(targetPath))
             {
-                ReleasePublisherVerifier.VerifyReplacementAsync(targetPath, installed, updaterPath, updater, version,
-                    new AppUpdateService()).GetAwaiter().GetResult();
-                installed.Position = 0;
-                originalHash = SHA256.HashData(installed);
+                PortableSourceUpdate.RejectReparse(targetPath);
+                var currentHash = SHA256.HashData(installed);
+                // The legacy UI already closed. Only its pinned original can be relaunched if approval was withdrawn.
+                if (ReleasePublisherVerifier.IsOfficialLegacyDigest(currentHash, version))
+                    originalHash = currentHash;
+                ReleasePublisherVerifier.VerifyReplacementAsync(targetPath, installed, updaterPath, updater, version, releases)
+                    .GetAwaiter().GetResult();
+                originalHash = currentHash;
             }
 
-            ReplacePortable(targetPath, updaterPath, updater, originalHash, version, PortableUpdateStartup.WaitForWindow);
+            ReplacePortable(targetPath, updaterPath, updater, originalHash, version, confirm);
             LogService.Write($"Aggiornamento dell'app v{version} applicato correttamente.");
             return 0;
         }
@@ -245,9 +249,10 @@ public sealed partial class AppUpdateService
         {
             LogService.Write($"Applicazione dell'aggiornamento app v{version} non riuscita.", ex);
             if (originalHash is not null && targetPath is not null)
-                RestartVerifiedOriginal(targetPath, originalHash);
+                RestartVerifiedOriginal(targetPath, originalHash, launchRestored);
             return 1;
         }
+        finally { directories?.Dispose(); }
     }
 
     internal static void RestartVerifiedOriginal(string targetPath, byte[] hash, Action<string>? launch = null)

@@ -6,7 +6,7 @@ $project = Join-Path $PSScriptRoot 'FuturePackageFixture\FuturePackageFixture.cs
 $outputRoot = [IO.Path]::GetFullPath($OutputDirectory)
 $workRoot = Join-Path ([IO.Path]::GetTempPath()) ('UpdateCenter.FutureFixtureBuild.' + [guid]::NewGuid().ToString('N'))
 
-foreach ($version in @('2.0.2', '2.4.0')) {
+foreach ($version in @('2.0.3', '2.4.0')) {
     $destination = Join-Path $outputRoot $version
     [IO.Directory]::CreateDirectory($destination) | Out-Null
     foreach ($kind in @('Portable', 'Setup')) {

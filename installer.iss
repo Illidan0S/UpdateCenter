@@ -13,6 +13,9 @@
   #if UnsignedReleaseVersion != MyAppVersion || UnsignedReleaseVersion == "2.0.1"
     #error Mismatched or unsupported unsigned release policy
   #endif
+  #if UnsignedReleaseVersion == "2.0.2"
+    #define PinSetupPredecessor
+  #endif
   #ifdef ApprovedUnsignedUpdateTag
     #if VersionToStr(StrToVersion(MyAppVersion + ".0")) != (MyAppVersion + ".0")
       #error Explicit update approval requires canonical PE version components
@@ -336,7 +339,7 @@ begin
 end;
 #endif
 
-function PrepareToInstall(var NeedsRestart: Boolean): String;
+function SelfUpdateDestinationError: String;
 var
   Directory, FileVersion: String;
 begin
@@ -345,8 +348,37 @@ begin
   if not VerifySelfUpdate(Directory, FileVersion) or (FileVersion <> SelfUpdateFileVersion) or
      (CompareText(Directory, SelfUpdateDirectory) <> 0) or
      (CompareText(RemoveBackslashUnlessRoot(ExpandFileName(WizardDirValue)), Directory) <> 0) then
+  begin
     Result := CustomMessage('UnverifiedUpdateOwner');
+    Exit;
+  end;
+#ifdef PinSetupPredecessor
+  if (Length(VerifiedInstalledAppHash) <> 64) or
+     (ReadInstalledAppHash(Directory) <> VerifiedInstalledAppHash) then
+    Result := CustomMessage('UnverifiedUpdateOwner');
+#endif
 end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+begin
+  Result := SelfUpdateDestinationError;
+end;
+
+#ifdef PinSetupPredecessor
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  ErrorMessage: String;
+begin
+  if CurStep <> ssInstall then Exit;
+  ErrorMessage := SelfUpdateDestinationError;
+  if ErrorMessage <> '' then
+  begin
+    Log(ErrorMessage);
+    SuppressibleMsgBox(ErrorMessage, mbCriticalError, MB_OK, IDOK);
+    Abort;
+  end;
+end;
+#endif
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin

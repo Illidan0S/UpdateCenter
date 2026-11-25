@@ -14,10 +14,11 @@
     <RootNamespace>UpdateCenter</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\UpdateCenter.ico</ApplicationIcon>
-    <Version>2.0.1</Version>
-    <AssemblyVersion>2.0.1.0</AssemblyVersion>
-    <FileVersion>2.0.1.0</FileVersion>
-    <InformationalVersion>2.0.1</InformationalVersion>
+    <Version>2.0.2</Version>
+    <AssemblyVersion>2.0.2.0</AssemblyVersion>
+    <FileVersion>2.0.2.0</FileVersion>
+    <InformationalVersion>2.0.2</InformationalVersion>
+    <UnsignedReleaseVersion>2.0.2</UnsignedReleaseVersion>
     <!-- WPF owns startup and reads PerMonitorV2 from the manifest. WinForms supplies
          the tray NotifyIcon. See https://github.com/dotnet/wpf/issues/6811. -->
     <NoWarn>$(NoWarn);WFO0003</NoWarn>

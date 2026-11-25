@@ -40,7 +40,7 @@ Per verifiche isolate usare `-AppSourceDirectory` e `-OutputDirectory`, per esem
 
 Il payload deve avere ProductVersion e FileVersion coerenti con il progetto. Non usare un vecchio `dist` per validare una nuova build. La firma di produzione è descritta in [CODE-SIGNING.md](CODE-SIGNING.md).
 
-La Release Candidate locale è `2.0.1`. Il client pubblico 2.0.0 esclude questo numero dal canale di aggiornamento integrato. La procedura di build senza tag consente di produrre entrambi i pacchetti per le prove fisiche. Il confronto byte per byte usa lo stesso SDK, la stessa versione di PowerShell, lo stesso ISCC e gli stessi input. MSBuild normalizza i percorsi Release e il Setup usa una data UTC fissa per i file incorporati.
+La Release Candidate è `2.0.2`. Per i pacchetti unsigned servono versione, repository e tag di approvazione esatti. I test locali usano questi valori nel solo processo di build. In GitHub la variabile di repository richiede l’approvazione del manutentore. Il confronto byte per byte usa lo stesso commit, SDK, versione di PowerShell, ISCC e input. MSBuild normalizza i percorsi Release e il Setup usa una data UTC fissa per i file incorporati.
 
 ## Test
 
@@ -95,6 +95,8 @@ La rimozione conserva intenzionalmente binari e dati; la loro cancellazione rima
 2. Esegui build e smoke test locali.
 3. Pubblica le modifiche su `main`.
 4. Crea il tag stabile corrispondente dopo l’approvazione della pubblicazione.
-5. Verifica i nomi e i checksum previsti per la versione scelta. Per la RC locale sono `UpdateCenter-Setup-v2.0.1.exe`, `UpdateCenter-v2.0.1-Portable.exe` e i due file con suffisso `.exe.sha256`. Una futura release unsigned ammessa dal protocollo richiederà anche il manifesto del tag approvato.
+5. Verifica i cinque asset della release unsigned. Per la 2.0.2 sono `UpdateCenter-Setup-v2.0.2.exe`, `UpdateCenter-v2.0.2-Portable.exe`, i due file con suffisso `.exe.sha256` e il manifesto `UpdateCenter-v2.0.2-update.json`.
+
+Per la sola validazione usa il workflow QA con permesso `contents: read`. Il job ricostruisce i pacchetti dal commit, esegue le prove di migrazione e archivia gli artefatti di Actions. In `release.yml` il push di un tag stabile, oppure un dispatch con tag stabile verificato, può avviare la pubblicazione. Per la QA si usa il branch dedicato, senza creare un tag Git. [Workflow QA](../.github/workflows/rc-verify.yml) · [Workflow release](../.github/workflows/release.yml)
 
 Il workflow GitHub verifica versione, firma e checksum prima di pubblicare la Release. I due eseguibili e i relativi sidecar mantengono i nomi attesi dall’updater 1.1.5.

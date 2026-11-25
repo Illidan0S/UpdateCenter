@@ -16,7 +16,14 @@ permissions:
   contents: read
 
 jobs:
+  verify-candidate:
+    if: (github.event_name == 'pull_request' && github.head_ref == 'qa/rc-202-self-update') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/qa/rc-202-self-update' && inputs.release_tag == '')
+    uses: ./.github/workflows/rc-verify.yml
+    permissions:
+      contents: read
+
   build:
+    if: ${{ !((github.event_name == 'pull_request' && github.head_ref == 'qa/rc-202-self-update') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/qa/rc-202-self-update' && inputs.release_tag == '')) }}
     runs-on: windows-2022
     timeout-minutes: 30
     outputs:
@@ -255,6 +262,13 @@ jobs:
           }
           "directory=$artifacts" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
 
+      - name: Verify published clients against the final 2.0.2 files
+        if: steps.version.outputs.value == '2.0.2' && steps.version.outputs.unsigned_release == 'true'
+        shell: pwsh
+        env:
+          CANDIDATE_DIRECTORY: ${{ steps.package.outputs.directory }}
+        run: .\Tests\Verify-ReleaseMigration.ps1 -CandidateDirectory $env:CANDIDATE_DIRECTORY
+
       - name: Upload verified artifacts
         uses: actions/upload-artifact@v7
         with:
@@ -323,7 +337,7 @@ jobs:
               throw "Il file delle note è vuoto: $notesPath"
             }
             $notesArgs = @('--notes-file', $notesPath)
-          } elseif ($env:RELEASE_TAG -cin @('v2.0.0', 'v2.0.1')) {
+          } elseif ($env:RELEASE_TAG -cin @('v2.0.0', 'v2.0.1', 'v2.0.2')) {
             throw "Mancano le note di rilascio: $notesPath"
           } else {
             $notesArgs = @('--generate-notes')

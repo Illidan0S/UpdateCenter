@@ -1,0 +1,19 @@
+# Aggiornamento interno alla 2.0.2
+
+La RC usa i cinque asset della distribuzione ufficiale senza Authenticode. Il passaggio è diretto dalla versione di partenza alla release `latest`. Le verifiche locali usano i file storici pubblicati da GitHub, una risposta HTTP di prova con i digest degli asset e una copia temporanea della destinazione. La disponibilità su `latest`, l’eventuale consenso UAC e il primo avvio interattivo sul PC si verificano dopo la pubblicazione.
+
+| Versione pubblica di partenza | Setup | Portable |
+| --- | --- | --- |
+| 1.0.0–1.0.7 | Aggiornamento manuale. I vecchi client cercano `UpdateCenter-v2.0.2.exe` e il relativo checksum. Il primo Setup Inno è la 1.0.2. La 1.0.6 oggi non ha un asset Setup pubblico. | Aggiornamento manuale per lo stesso nome storico dell’asset. |
+| 1.0.8 e 1.1.0–1.1.3 | Aggiornamento manuale. Il vecchio client trova il Setup corretto ma avvia l’installazione silenziosa senza `/SELFUPDATE`. | Percorso legacy con `--apply-update`. La 2.0.2 verifica l’hash esatto dell’eseguibile pubblico di ciascuna versione e la propria autorizzazione di release. |
+| 1.1.4 e 1.1.5 | Passaggio simulabile con il Setup ufficiale. Il client aggiunge `/SELFUPDATE`. Il ricevente verifica i byte della precedente installazione, l’AppId, la directory e l’account. | Percorso legacy simulabile con gli eseguibili ufficiali, sostituzione di file e ripristino dopo mancata conferma di avvio. |
+| 2.0.0 corretta, release pubblica attuale | Il codice distribuito dalla 2.0.0 verifica la release e prepara il comando del Setup. Le verifiche di ammissione del Setup si eseguono separatamente sui file reali. | Lo stesso codice verifica manifesto e digest, prepara e sostituisce una copia temporanea e ripristina l’originale se manca la conferma di avvio. |
+| Prima distribuzione della 2.0.0, poi sostituita | Aggiornamento manuale. Quei byte richiedono un successore con firma Authenticode prima di avviarlo. | Stesso requisito del vecchio client. |
+| 2.0.1 ritirata | La 2.0.0 corretta esclude questa destinazione. Per uscire da una 2.0.1 già installata occorre il passaggio manuale. | Stessa esclusione. |
+| 2.0.2 verso release future | La verifica della release successiva richiede una versione superiore, il formato Setup e l’autorizzazione prevista per quella specifica release. Ogni Setup futuro applica le proprie verifiche all’ingresso. | Stessa policy della release. Il Portable conserva l’originale fino alla conferma di avvio. |
+
+Per il recupero manuale, scaricare dalla release stabile ufficiale il formato già in uso e verificarne lo SHA-256. Per il Setup usare lo stesso account e la directory dell’installazione esistente. Per il Portable, chiudere l’app e sostituire l’eseguibile nella cartella locale originale, conservandone una copia. I file di configurazione e cronologia restano nel profilo Windows esistente. I percorsi Portable con reparse point o su condivisioni di rete richiedono il passaggio manuale.
+
+Il Setup mantiene l’identità Inno dell’installazione e avvia l’app al termine dell’aggiornamento interno. Se la nuova app installata non si avvia, il ripristino richiede il precedente Setup ufficiale verificato. Se il Setup rifiuta l’aggiornamento prima della copia dei file, la 1.1.5 potrebbe essersi già chiusa e va riaperta. Il Portable effettua invece la sostituzione con backup, conferma di avvio e ripristino dei byte precedenti.
+
+Fonti per i cambi di meccanismo e gli eseguibili pubblicati. [Updater 1.0.7](https://github.com/Illidan0S/UpdateCenter/blob/v1.0.7/Services/AppUpdateService.cs) · [Updater 1.0.8](https://github.com/Illidan0S/UpdateCenter/blob/v1.0.8/Services/AppUpdateService.cs) · [Updater 1.1.5](https://github.com/Illidan0S/UpdateCenter/blob/v1.1.5/Services/AppUpdateService.cs) · [Release 2.0.0 corretta](https://github.com/Illidan0S/UpdateCenter/releases/tag/v2.0.0)

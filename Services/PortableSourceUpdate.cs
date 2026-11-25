@@ -163,7 +163,7 @@ internal static class PortableSourceUpdate
             throw new UnauthorizedAccessException("Per questo recupero avvia il Portable dal tuo account senza elevazione.");
     }
 
-    private static DirectoryLocks GuardPaths(string target)
+    internal static IDisposable GuardPaths(string target)
     {
         var staging = Path.TrimEndingDirectorySeparator(Path.GetFullPath(AppPaths.UpdatesDirectory));
         if (!Path.IsPathFullyQualified(target) || !string.Equals(Path.GetFullPath(target), target, StringComparison.OrdinalIgnoreCase) ||
@@ -181,7 +181,7 @@ internal static class PortableSourceUpdate
         catch { locks.Dispose(); throw; }
     }
 
-    private static void RejectReparse(string path)
+    internal static void RejectReparse(string path)
     {
         if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
             throw new UnauthorizedAccessException("Il recupero richiede un percorso locale senza collegamenti.");

@@ -26,9 +26,23 @@ internal static class ReleasePublisherVerifier
 
     internal static bool IsOfficialLegacyTarget(Stream target, string incomingVersion)
     {
-        if (incomingVersion != "2.0.0") return false;
+        if (incomingVersion is not ("2.0.0" or "2.0.2")) return false;
         target.Position = 0;
-        return Convert.ToHexString(SHA256.HashData(target)) == OfficialPortable115Sha256;
+        return IsOfficialLegacyDigest(SHA256.HashData(target), incomingVersion);
+    }
+
+    internal static bool IsOfficialLegacyDigest(byte[] hash, string incomingVersion)
+    {
+        var digest = Convert.ToHexString(hash);
+        if (digest == OfficialPortable115Sha256) return incomingVersion is "2.0.0" or "2.0.2";
+        // These public Portable releases use the same candidate-owned command and asset name as 1.1.5.
+        return incomingVersion == "2.0.2" && digest is
+            "CC148D609A4FF50FB4002689F44FB73F43AB74EFFDAD3B27CA8BC21C5E5E46C8" or // 1.0.8
+            "38899955C005CB5481DEE905C1CD8296B6A6F2514E8A620D723D6FB5391F3CE8" or // 1.1.0
+            "D536564ADCE8FFB81BB403EC9AA7EB945A67B1AF037D0B263F223522F4E24A17" or // 1.1.1
+            "EA3E0496F8FEA65543317560206223D6CFF33CD654BC904F06465DE08E9B8089" or // 1.1.2
+            "7839085FF3D530DD11C3102A550328BD9C529AE7E1FAC4F18F8B0A594B41AB57" or // 1.1.3
+            "77F8A59A663471BE09EB69DD38F1B126A4E7AF79FA09E573A544C04948B5369E";   // 1.1.4
     }
 
     internal static async Task VerifyReplacementAsync(string installedPath, Stream installed, string candidatePath,
@@ -37,14 +51,22 @@ internal static class ReleasePublisherVerifier
         if (!SemanticVersion.TryParse(version, out var incoming) || incoming.ToString() != version ||
             incoming == WithdrawnVersion || BuildFileVersion != version + ".0")
             throw new InvalidDataException("Versione di destinazione non ammessa.");
-        if (version == "2.0.0" && IsOfficialLegacyTarget(installed, version))
+        if (IsOfficialLegacyTarget(installed, version))
         {
             if (UnsignedSourceVersion is not null)
             {
                 await VerifyUnsignedAsync(candidatePath, candidate, CancellationToken.None).ConfigureAwait(false);
                 await releases.VerifyOfficialAssetAsync(version, false, candidatePath, candidate, CancellationToken.None).ConfigureAwait(false);
+                if (version == "2.0.2" &&
+                    !await releases.CheckUnsignedAuthorizationAsync(version, false, candidate, CancellationToken.None).ConfigureAwait(false))
+                    throw new UnauthorizedAccessException("L'aggiornamento senza firma non è autorizzato dalla release.");
             }
-            else await VerifySignaturesAsync([candidatePath], RequirePublisherPin(PublisherPin), CancellationToken.None).ConfigureAwait(false);
+            else
+            {
+                await VerifySignaturesAsync([candidatePath], RequirePublisherPin(PublisherPin), CancellationToken.None).ConfigureAwait(false);
+                if (version == "2.0.2")
+                    await releases.VerifyOfficialAssetAsync(version, false, candidatePath, candidate, CancellationToken.None).ConfigureAwait(false);
+            }
             return;
         }
 

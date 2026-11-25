@@ -1,6 +1,8 @@
 # Update Center
 
-**Update Center 2.0.1 · Release Candidate locale.** Questa build amplia gli aggiornamenti gestibili tramite WinGet e verifica quale copia riceverà l’aggiornamento. [Note in italiano e inglese](docs/RELEASE-2.0.1.md)
+**Update Center 2.0.2 · Release Candidate.** Questa build amplia gli aggiornamenti gestibili tramite WinGet e verifica quale copia riceverà l’aggiornamento. [Note in italiano e inglese](docs/RELEASE-2.0.2.md)
+
+[Compatibilità degli aggiornamenti interni dalle release pubbliche](docs/COMPATIBILITA-UPDATER-2.0.2.md)
 
 Update Center è un’app desktop per Windows che riunisce aggiornamenti software, driver, runtime e informazioni hardware in un’unica interfaccia chiara. L’utente decide sempre cosa installare: nessun aggiornamento parte automaticamente.
 
@@ -30,11 +32,11 @@ Update Center è un’app desktop per Windows che riunisce aggiornamenti softwar
 
 ## Download
 
-Il candidato locale comprende `UpdateCenter-Setup-v2.0.1.exe`, `UpdateCenter-v2.0.1-Portable.exe` e i rispettivi checksum SHA-256. I pacchetti di prova locali sono senza firma Authenticode. [Release pubbliche](https://github.com/Illidan0S/UpdateCenter/releases)
+Il candidato comprende `UpdateCenter-Setup-v2.0.2.exe`, `UpdateCenter-v2.0.2-Portable.exe`, i due checksum SHA-256 e il manifesto `UpdateCenter-v2.0.2-update.json`. I pacchetti usano la policy di distribuzione senza Authenticode del progetto. [Release pubbliche](https://github.com/Illidan0S/UpdateCenter/releases)
 
 ### Migrazione
 
-La 2.0.0 pubblica esclude dall’aggiornamento integrato il numero 2.0.1, già usato da una release ritirata. Per provare la RC, verifica il checksum locale, chiudi l’app e avvia il Portable dalla sua cartella con lo stesso account. [Policy di aggiornamento](docs/CODE-SIGNING.md)
+Il client 2.0.0 corretto verifica che il manifesto e i digest appartengano alla release stabile ufficiale e alla copia installata. La 2.0.1 ritirata resta esclusa. Per provare il candidato prima della pubblicazione, verifica il checksum locale e avvia il Portable nello stesso profilo Windows. [Policy di aggiornamento](docs/CODE-SIGNING.md) · [Prove fisiche](docs/RC-2.0.2-PROVE-FISICHE.md)
 
 Impostazioni e cronologia rimangono in `%LOCALAPPDATA%\UpdateCenter` per lo stesso profilo Windows.
 

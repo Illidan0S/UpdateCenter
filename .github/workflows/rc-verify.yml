@@ -1,8 +1,9 @@
-name: Verify corrected UpdateCenter 2.0.0
+name: Verify UpdateCenter release candidate
 
 on:
+  workflow_call:
   push:
-    branches: [qa/rc-200-self-update]
+    branches: [qa/rc-202-self-update]
 
 permissions:
   contents: read
@@ -11,6 +12,8 @@ jobs:
   verify:
     runs-on: windows-2022
     timeout-minutes: 45
+    env:
+      UNSIGNED_UPDATE_APPROVED_TAG: ${{ vars.UNSIGNED_UPDATE_APPROVED_TAG }}
     defaults:
       run:
         shell: pwsh
@@ -26,14 +29,18 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
-      - name: Check corrected 2.0.0 project and restore solution
+      - name: Resolve candidate version and restore solution
         run: |
           . .\scripts\ReleaseArtifactPolicy.ps1
           [xml]$project = Get-Content -LiteralPath '.\UpdateCenter.csproj' -Raw
-          if ($project.SelectSingleNode('/Project/PropertyGroup/Version').InnerText -cne '2.0.0' -or
-              (Get-UnsignedReleaseMode $project '' '' $env:GITHUB_REPOSITORY) -cne 'historical') {
-            throw 'Expected the corrected 2.0.0 unsigned project.'
+          $version = $project.SelectSingleNode('/Project/PropertyGroup/Version').InnerText
+          $candidateTag = "v$version"
+          if ((Get-UnsignedReleaseMode $project $candidateTag $env:UNSIGNED_UPDATE_APPROVED_TAG $env:GITHUB_REPOSITORY) -cne 'approved') {
+            throw 'Expected an approved unsigned release candidate.'
           }
+          # Build inputs for this read-only job. No Git ref or release is created.
+          "RELEASE_TAG=$candidateTag" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
+          "RELEASE_VERSION=$version" | Out-File $env:GITHUB_ENV -Encoding utf8 -Append
           dotnet restore .\UpdateCenter.sln -p:Configuration=Release
 
       - name: Build Release solution
@@ -83,12 +90,13 @@ jobs:
           INNO_COMPILER: ${{ steps.inno.outputs.compiler }}
         run: .\build-installer.ps1 -NoAppBuild -SkipChecksum -InnoCompilerPath $env:INNO_COMPILER
 
-      - name: Prepare the four candidate assets
+      - name: Prepare the five candidate assets
         run: |
           . .\scripts\ReleaseArtifactPolicy.ps1
-          $directory = New-Item -ItemType Directory -Path '_output\rc-200-artifacts'
-          $portable = 'UpdateCenter-v2.0.0-Portable.exe'
-          $setup = 'UpdateCenter-Setup-v2.0.0.exe'
+          $directory = New-Item -ItemType Directory -Path '_output\rc-artifacts'
+          $v = $env:RELEASE_VERSION
+          $portable = "UpdateCenter-v$v-Portable.exe"
+          $setup = "UpdateCenter-Setup-v$v.exe"
           Copy-Item -LiteralPath '.\dist\UpdateCenter.exe' -Destination (Join-Path $directory $portable)
           Copy-Item -LiteralPath (Join-Path '.\installer-dist' $setup) -Destination (Join-Path $directory $setup)
           foreach ($name in $portable, $setup) {
@@ -96,69 +104,32 @@ jobs:
             $version = (Get-Item -LiteralPath $path).VersionInfo
             $fileParts = $version.FileMajorPart, $version.FileMinorPart, $version.FileBuildPart, $version.FilePrivatePart
             $productParts = $version.ProductMajorPart, $version.ProductMinorPart, $version.ProductBuildPart, $version.ProductPrivatePart
-            if ($version.ProductVersion.Trim() -cne '2.0.0' -or $version.FileVersion.Trim() -cne '2.0.0.0' -or
-                ($fileParts -join '.') -cne '2.0.0.0' -or ($productParts -join '.') -cne '2.0.0.0' -or
+            if ($version.ProductVersion.Trim() -cne $v -or $version.FileVersion.Trim() -cne "$v.0" -or
+                ($fileParts -join '.') -cne "$v.0" -or ($productParts -join '.') -cne "$v.0" -or
                 (Get-AuthenticodeSignature -LiteralPath $path).Status -ne 'NotSigned') {
               throw "Unexpected version or signature for $name."
             }
             $sha = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash
             Set-Content -LiteralPath "$path.sha256" -Value "$sha  $name" -Encoding ascii
           }
-          Confirm-ReleaseAssets $directory '2.0.0' 'historical'
+          New-UnsignedUpdateManifest $directory $v
+          Confirm-ReleaseAssets $directory $v approved
 
-      - name: Fetch the pinned public 1.1.5 Portable as test data
-        run: |
-          $name = 'UpdateCenter-v1.1.5-Portable.exe'
-          $path = Join-Path $env:RUNNER_TEMP $name
-          Invoke-WebRequest -Uri ('https://github.com/Illidan0S/UpdateCenter/releases/download/v1.1.5/' + $name) -OutFile $path
-          if ((Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash -cne '00912E56944F84B243ECF0F126CA2E67055F9BD3D1EAC98567E42636A198F826') {
-            throw 'Unexpected published Portable 1.1.5 digest.'
-          }
+      - name: Run the published-client and candidate migration checks
+        run: .\Tests\Verify-ReleaseMigration.ps1 -CandidateDirectory '_output\rc-artifacts'
 
-      - name: Verify detection, authorization and legacy migration
-        run: |
-          $smoke = '.\Tests\UpdateCenter.SmokeTests\bin\Release\net10.0-windows10.0.17763.0\win-x64\UpdateCenter.SmokeTests.exe'
-          $previous = Join-Path $env:RUNNER_TEMP 'UpdateCenter-v1.1.5-Portable.exe'
-          $candidate = (Resolve-Path -LiteralPath '_output\rc-200-artifacts\UpdateCenter-v2.0.0-Portable.exe').Path
-          & $smoke --app-update-detection
-          if ($LASTEXITCODE -ne 0) { throw 'Update detection failed.' }
-          & $smoke --unsigned-update-authorization
-          if ($LASTEXITCODE -ne 0) { throw 'Manifest authorization failed.' }
-          & $smoke --unsigned-release-200 $previous $candidate
-          if ($LASTEXITCODE -ne 0) { throw 'Legacy release admission failed.' }
-          & $smoke --self-update-migration $previous
-          if ($LASTEXITCODE -ne 0) { throw 'Migration, profile preservation or rollback failed.' }
-
-      - name: Test Setup verification offline with Windows PowerShell 5.1
-        shell: powershell
-        run: .\Tests\UnsignedSetupRelease.Tests.ps1
-
-      - name: Test workflow approval and generated manifest offline
+      - name: Check workflow approval and generated manifest offline
         run: .\Tests\UnsignedWorkflow.Tests.ps1
-
-      - name: Test future updates against the packaged RC and SDK-built data fixtures
-        run: |
-          $env:UPDATECENTER_FUTURE_FIXTURES = Join-Path $env:RUNNER_TEMP 'UpdateCenter.FutureFixtures'
-          .\Tests\Build-FutureUnsignedFixtures.ps1 -OutputDirectory $env:UPDATECENTER_FUTURE_FIXTURES
-          if ($LASTEXITCODE -ne 0) { throw 'SDK fixture build failed.' }
-          $smoke = '.\Tests\UpdateCenter.SmokeTests\bin\Release\net10.0-windows10.0.17763.0\win-x64\UpdateCenter.SmokeTests.exe'
-          $candidate = (Resolve-Path -LiteralPath '_output\rc-200-artifacts\UpdateCenter-v2.0.0-Portable.exe').Path
-          & $smoke --future-unsigned-update $candidate
-          if ($LASTEXITCODE -ne 0) { throw 'Packaged future update verification failed.' }
 
       - name: Recheck final candidate checksums
         run: |
           . .\scripts\ReleaseArtifactPolicy.ps1
-          Confirm-ReleaseAssets '_output\rc-200-artifacts' '2.0.0' 'historical'
+          Confirm-ReleaseAssets '_output\rc-artifacts' $env:RELEASE_VERSION approved
 
-      - name: Upload verified RC binaries and checksums
+      - name: Upload verified QA artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: UpdateCenter-v2.0.0-rc-${{ github.sha }}
+          name: UpdateCenter-rc-${{ github.sha }}
           if-no-files-found: error
           retention-days: 14
-          path: |
-            _output/rc-200-artifacts/UpdateCenter-v2.0.0-Portable.exe
-            _output/rc-200-artifacts/UpdateCenter-v2.0.0-Portable.exe.sha256
-            _output/rc-200-artifacts/UpdateCenter-Setup-v2.0.0.exe
-            _output/rc-200-artifacts/UpdateCenter-Setup-v2.0.0.exe.sha256
+          path: _output/rc-artifacts/

@@ -88,3 +88,11 @@ Check (!$workflow.Contains('--clobber') -and $workflow.Contains('--verify-tag') 
 Check ([regex]::Matches($workflow, '(?m)^\s+Confirm-ReleaseAssets ').Count -eq 2 -and
     [regex]::Matches($workflow, '(?m)^\s+New-UnsignedUpdateManifest ').Count -eq 1 -and
     [regex]::Matches($workflow, '(?m)^\s+\$mode = Get-VerifiedArtifactMode ').Count -eq 2) 'IndependentBuildAndPublicationValidation'
+
+$qa = Get-Content -LiteralPath (Join-Path $root '.github/workflows/rc-verify.yml') -Raw
+Check ($qa.Contains('branches: [qa/rc-202-self-update]') -and $qa.Contains('contents: read') -and
+    !$qa.Contains('contents: write') -and !$qa.Contains('gh release') -and !$qa.Contains('tags:') -and
+    $qa.Contains('Verify-ReleaseMigration.ps1')) 'DedicatedQaBranchChecksMigrationWithoutPublishing'
+$gate = $workflow.IndexOf('Verify-ReleaseMigration.ps1')
+Check ($gate -gt $workflow.IndexOf('Confirm-ReleaseAssets $artifacts') -and
+    $gate -lt $workflow.IndexOf('actions/upload-artifact')) 'MigrationChecksFinalBytesBeforeUpload'

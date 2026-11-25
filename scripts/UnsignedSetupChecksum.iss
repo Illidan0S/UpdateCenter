@@ -16,6 +16,20 @@ type
 
 var
   VerifiedSetupSource: TFileStream;
+#ifdef PinSetupPredecessor
+  VerifiedInstalledAppHash: String;
+
+// Use the registered installation's application, not its installer or uninstaller.
+// A sharing violation or an unreadable target must stop the automatic update.
+function ReadInstalledAppHash(const Directory: String): String;
+begin
+  try
+    Result := UpperCase(GetSHA256OfFile(AddBackslash(Directory) + '{#MyAppExeName}'));
+  except
+    Result := '';
+  end;
+end;
+#endif
 
 function HttpOpen(Agent: String; AccessType: Cardinal; Proxy, Bypass: UINT_PTR; Flags: Cardinal): UINT_PTR;
   external 'WinHttpOpen@{sys}\winhttp.dll stdcall delayload setuponly';
@@ -176,6 +190,8 @@ begin
 end;
 
 // Pure PowerShell predicate, exercised without HTTP by the Setup release fixtures.
+// The published portable assets pinned for 2.0.2 are also the UpdateCenter.exe
+// payloads in those three official Setup packages. The original 2.0.0 differs.
 function ReleaseMetadataPolicy: String;
 begin
   Result :=
@@ -191,7 +207,12 @@ begin
     'if ($targetVersion -ceq ''2.0.0'') { ' +
     'if ($installedVersion -cnotin @(''1.1.4.0'', ''1.1.5.0'')) { return $false } ' +
     '} else { ' +
-    'if ($targetVersion -cnotmatch ''\A(?:0|[1-9][0-9]{0,4})(?:\.(?:0|[1-9][0-9]{0,4})){2}\z'' -or ' +
+    'if ($targetVersion -ceq ''2.0.2'') { ' +
+    '$pins = @{''1.1.4.0''=''77F8A59A663471BE09EB69DD38F1B126A4E7AF79FA09E573A544C04948B5369E''; ' +
+    '''1.1.5.0''=''00912E56944F84B243ECF0F126CA2E67055F9BD3D1EAC98567E42636A198F826''; ' +
+    '''2.0.0.0''=''94C1265B2D53887BC537EAB66B5C04196D87A1EDF013826661A29FDA8201298C''}; ' +
+    'if (-not $pins.ContainsKey($installedVersion) -or $pins[$installedVersion] -cne $installedHash) { return $false } ' +
+    '} elseif ($targetVersion -cnotmatch ''\A(?:0|[1-9][0-9]{0,4})(?:\.(?:0|[1-9][0-9]{0,4})){2}\z'' -or ' +
     '$installedVersion -cnotmatch ''\A(?:0|[1-9][0-9]{0,4})(?:\.(?:0|[1-9][0-9]{0,4})){2}\.0\z'' -or $installedVersion -ceq ''2.0.1.0'' -or ' +
     '[version]$installedVersion -lt [version]''2.0.0.0'' -or [version]($targetVersion + ''.0'') -le [version]''2.0.1.0'' -or ' +
     '[version]$installedVersion -ge [version]($targetVersion + ''.0'')) { return $false }; ' +
@@ -231,6 +252,11 @@ begin
   for Index := 1 to Length(InstalledVersion) do
     if Pos(InstalledVersion[Index], '0123456789.') = 0 then Exit;
   MarkerArgs := '';
+#ifdef PinSetupPredecessor
+  VerifiedInstalledAppHash := ReadInstalledAppHash(SelfUpdateDirectory);
+  if Length(VerifiedInstalledAppHash) <> 64 then Exit;
+  MarkerArgs := '$installedHash = ''' + VerifiedInstalledAppHash + '''; ';
+#endif
 #ifdef ApprovedUnsignedUpdateTag
   if not ReadOfficialText('/Illidan0S/UpdateCenter/releases/download/v{#UnsignedReleaseVersion}/UpdateCenter-v{#UnsignedReleaseVersion}-update.json',
     4096, MarkerBody) then Exit;
@@ -239,7 +265,7 @@ begin
   MarkerHex := '';
   for Index := 1 to Length(MarkerBody) do
     MarkerHex := MarkerHex + HexDigits[(Ord(MarkerBody[Index]) div 16) + 1] + HexDigits[(Ord(MarkerBody[Index]) mod 16) + 1];
-  MarkerArgs :=
+  MarkerArgs := MarkerArgs +
     '$markerHash = ''' + LowerCase(MarkerHash) + '''; $markerSize = ' + IntToStr(Length(MarkerBody)) + '; ' +
     '$hex = ''' + MarkerHex + '''; $chars = [char[]]::new($markerSize); ' +
     'for ($i = 0; $i -lt $markerSize; $i++) { $chars[$i] = [char][Convert]::ToByte($hex.Substring($i*2,2),16) }; ' +
