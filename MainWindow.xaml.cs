@@ -503,13 +503,6 @@ public partial class MainWindow : Window
         }
 
         var progressWindow = new UpdateProgressWindow(_viewModel, items) { Owner = this };
-        progressWindow.PresentationChanged += (_, _) => UpdateProgressRecallButton();
-        progressWindow.Closed += (_, _) =>
-        {
-            if (ReferenceEquals(_activeProgressWindow, progressWindow))
-                _activeProgressWindow = null;
-            UpdateProgressRecallButton();
-        };
         var progressShown = false;
 
         var result = await _viewModel.InstallItemsAsync(
@@ -523,11 +516,8 @@ public partial class MainWindow : Window
             },
             () =>
             {
-                _activeProgressWindow = progressWindow;
-                progressWindow.Show();
-                progressWindow.Activate();
+                ShowProgressWindow(progressWindow);
                 progressShown = true;
-                UpdateProgressRecallButton();
             });
         if (!progressShown)
         {
@@ -543,6 +533,19 @@ public partial class MainWindow : Window
 
         progressWindow.ShowCompleted(result);
         UpdateProgressRecallButton();
+    }
+
+    internal void ShowProgressWindow(UpdateProgressWindow progressWindow)
+    {
+        _activeProgressWindow = progressWindow;
+        progressWindow.PresentationChanged += (_, _) => UpdateProgressRecallButton();
+        progressWindow.Closed += (_, _) =>
+        {
+            if (ReferenceEquals(_activeProgressWindow, progressWindow))
+                _activeProgressWindow = null;
+            UpdateProgressRecallButton();
+        };
+        progressWindow.BringToFront();
     }
 
     private void ShowProgress_Click(object sender, RoutedEventArgs e) => _activeProgressWindow?.BringToFront();

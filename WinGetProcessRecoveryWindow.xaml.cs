@@ -40,8 +40,14 @@ public partial class WinGetProcessRecoveryWindow : Window
     }
 }
 
-internal sealed class WpfWinGetProcessRecoveryPrompt(Window owner) : IWinGetProcessRecoveryPrompt
+internal sealed class WpfWinGetProcessRecoveryPrompt(UpdateProgressWindow owner) : IWinGetProcessRecoveryPrompt
 {
+    private Window VisibleOwner()
+    {
+        if (owner.IsHiddenOrMinimized) owner.BringToFront();
+        return owner;
+    }
+
     public bool ConfirmGracefulClose(
         UpdateItem item,
         IReadOnlyList<WinGetProcessCandidate> candidates)
@@ -116,7 +122,7 @@ internal sealed class WpfWinGetProcessRecoveryPrompt(Window owner) : IWinGetProc
 
     public void ShowManualCloseRequired(UpdateItem item, string detail) =>
         MessageBox.Show(
-            owner,
+            VisibleOwner(),
             LocalizationService.Text(
                 detail,
                 detail),
@@ -137,7 +143,7 @@ internal sealed class WpfWinGetProcessRecoveryPrompt(Window owner) : IWinGetProc
                   .Distinct(StringComparer.OrdinalIgnoreCase));
         var dialog = new WinGetProcessRecoveryWindow(title, message, processText, confirmText)
         {
-            Owner = owner
+            Owner = VisibleOwner()
         };
         return dialog.ShowDialog() == true;
     }

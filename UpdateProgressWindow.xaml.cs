@@ -68,7 +68,7 @@ public partial class UpdateProgressWindow : Window
         OperationItemsGrid.ItemsSource = result.Results.Select(item => new OperationRow(item)).ToList();
         OperationItemsPanel.Visibility = result.Results.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
         if (result.Results.Count > 0) OperationItemsGrid.SelectedIndex = 0;
-        SetCompletedCloseLabel();
+        SetCompletedHeader();
         WindowTitleText.Text = "Update Center";
         StateTitleText.Text = summary.ProcessedTerminalCount == 0
             ? LocalizationService.Text("Nessun aggiornamento eseguito", "No updates performed")
@@ -189,7 +189,7 @@ public partial class UpdateProgressWindow : Window
         _canClose = true;
         if (_activeRow is { HasResult: false }) _activeRow.SetUnavailable();
         ActivityTitleText.Text = LocalizationService.Text("Stato del batch", "Batch status");
-        SetCompletedCloseLabel();
+        SetCompletedHeader();
         WindowTitleText.Text = LocalizationService.Text("Aggiornamento non completato", "Update not completed");
         StateTitleText.Text = title;
         StateDetailText.Text = detail;
@@ -223,8 +223,9 @@ public partial class UpdateProgressWindow : Window
         }
     }
 
-    private void SetCompletedCloseLabel()
+    private void SetCompletedHeader()
     {
+        HideProgressButton.Visibility = Visibility.Collapsed;
         HeaderCloseButton.ToolTip = LocalizationService.Translate("Chiudi");
         System.Windows.Automation.AutomationProperties.SetName(HeaderCloseButton, LocalizationService.Translate("Chiudi"));
     }
@@ -349,7 +350,7 @@ public partial class UpdateProgressWindow : Window
             Hide();
     }
 
-    private void Minimize_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+    private void Minimize_Click(object sender, RoutedEventArgs e) => Hide();
 
     private void Pause_Click(object sender, RoutedEventArgs e)
     {
@@ -362,6 +363,7 @@ public partial class UpdateProgressWindow : Window
 
     private void TitleBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (e.ButtonState == MouseButtonState.Pressed) DragMove();
+        e.Handled = true;
+        if (e.ClickCount == 1 && e.LeftButton == MouseButtonState.Pressed) DragMove();
     }
 }

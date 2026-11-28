@@ -41,7 +41,13 @@ internal static class DialogUiFixture
             var disposition=state=="cancelled"?ItemTerminalDisposition.Cancelled:state is "success" or "restart"?ItemTerminalDisposition.Succeeded:dispositions[i%5];
             result.Results.Add(new ItemRunResult { Id=$"QA.Result.{i}",Name=$"QA {i:000} · Software / runtime / driver component",Kind=i%3==0?"Driver":"Software",ExecutionState=ItemExecutionState.Terminal,
                 TerminalDisposition=disposition,Success=disposition==ItemTerminalDisposition.Succeeded,Verified=disposition==ItemTerminalDisposition.Succeeded&&(state!="mixed"||i%5!=4),
-                Outcome=disposition==ItemTerminalDisposition.Succeeded?UpdateOutcomes.Completed:UpdateOutcomes.Failed,
+                Outcome=disposition switch
+                {
+                    ItemTerminalDisposition.Succeeded => UpdateOutcomes.Completed,
+                    ItemTerminalDisposition.Cancelled => UpdateOutcomes.Cancelled,
+                    ItemTerminalDisposition.NotAutomaticallyApplicable => UpdateOutcomes.NotApplicable,
+                    _ => UpdateOutcomes.Failed
+                },
                 Message=LocalizationService.Text("Esito simulato, nessuna modifica al sistema.","Simulated outcome, no system change."),Diagnostics=$"QA operation {i}\nExit code: simulated\n"+new string('x',180) });
         }
         return result;

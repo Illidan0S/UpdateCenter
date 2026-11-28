@@ -15,17 +15,22 @@ using static DialogUiFixture;
 
 internal static class DialogUiTests
 {
-    public static void Run(bool appOnly = false)
+    public static void Run(bool appOnly = false, bool progressOnly = false)
     {
         Exception? failure=null;
-        var thread=new Thread(()=>{try{Verify(appOnly);}catch(Exception ex){failure=ex;}});
-        thread.SetApartmentState(ApartmentState.STA);thread.Start();thread.Join();
+        var thread=new Thread(()=>{try{Verify(appOnly, progressOnly);}catch(Exception ex){failure=ex;}});
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.IsBackground = true;
+        thread.Start();
+        if (!thread.Join(progressOnly ? TimeSpan.FromSeconds(60) : Timeout.InfiniteTimeSpan))
+            throw new TimeoutException("Progress window interaction did not finish");
         if(failure is not null)ExceptionDispatchInfo.Capture(failure).Throw();
+        if (progressOnly) { Console.WriteLine("PASS ProgressWindowPresentation"); return; }
         if (appOnly) { Console.WriteLine("PASS VerifyAppUpdate: localized light/dark updater, compact layout and inert error path."); return; }
         Console.WriteLine("PASS dialogs UI: IT/EN × light/dark, large text and 720x500; local/remote risk decisions, blocked preflight, Escape/Enter policy and focus return; exact operation items, pause/resume, hide/reopen, success/failure/cancelled/restart results, diagnostics, row recycling, app-update failure with rejecting transport; QA actions detached and LAN authorized/error/denied distinguishable. No installer, shutdown, real network request or UAC executed.");
     }
 
-    private static void Verify(bool appOnly)
+    private static void Verify(bool appOnly, bool progressOnly)
     {
         JsonStorage.SaveSettings(new AppSettings{ScanAtStartup=false,AutomaticScanInterval="Off",CheckAppUpdatesAutomatically=false,NotifyWhenUpdatesAreAvailable=false});
         // Do not instantiate App: its queued Startup would create a production MainWindow
@@ -38,6 +43,13 @@ internal static class DialogUiTests
         var resources=new System.Xml.Linq.XElement(presentation+"ResourceDictionary",applicationXaml.Attributes().Where(a=>a.IsNamespaceDeclaration),applicationXaml.Element(presentation+"Application.Resources")!.Nodes());
         app.Resources=(ResourceDictionary)System.Windows.Markup.XamlReader.Parse(resources.ToString());
         SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
+        if (progressOnly)
+        {
+            app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            try { ProgressWindowPresentationTests.Run(); }
+            finally { app.Shutdown(); }
+            return;
+        }
         TypographyService.Apply("Grande");
         var ownerButton=new Button{Content="QA owner"};
         var owner=new Window{Width=720,Height=500,Left=-20000,Top=-20000,WindowStartupLocation=WindowStartupLocation.Manual,ShowInTaskbar=false,Content=ownerButton};

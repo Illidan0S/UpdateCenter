@@ -9,14 +9,16 @@
                 <RowDefinition Height="*" />
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
-            <Grid Margin="18,10,12,10" MouseLeftButtonDown="TitleBar_MouseLeftButtonDown" MinHeight="34">
+            <Grid Margin="18,10,12,10" MinHeight="34">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <TextBlock x:Name="WindowTitleText" Text="Installazione aggiornamenti" FontSize="{DynamicResource FontSize16}" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,14,0" />
+                <Border Background="Transparent" MouseLeftButtonDown="TitleBar_MouseLeftButtonDown">
+                    <TextBlock x:Name="WindowTitleText" Text="Installazione aggiornamenti" FontSize="{DynamicResource FontSize16}" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,14,0" />
+                </Border>
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center" Grid.Column="1">
-                    <Button Content="—" Style="{DynamicResource DialogButton}" ToolTip="{DynamicResource DialogMinimizeText}" Width="36" Height="34" Padding="0" Click="Minimize_Click" AutomationProperties.Name="{DynamicResource DialogMinimizeText}" />
+                    <Button x:Name="HideProgressButton" Content="—" Style="{DynamicResource DialogButton}" ToolTip="{DynamicResource DialogHideText}" Width="36" Height="34" Padding="0" Click="Minimize_Click" AutomationProperties.Name="{DynamicResource DialogHideText}" />
                     <Button x:Name="HeaderCloseButton" Content="×" Style="{DynamicResource DialogButton}" ToolTip="{DynamicResource DialogHideText}" Width="36" Height="34" Padding="0" Margin="8,0,0,0" Click="Close_Click" AutomationProperties.Name="{DynamicResource DialogHideText}" />
                 </StackPanel>
             </Grid>

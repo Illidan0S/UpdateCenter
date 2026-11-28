@@ -420,6 +420,12 @@ if (args is ["--app-updater-ui"])
     return;
 }
 
+if (args is ["--progress-window-ui"])
+{
+    DialogUiTests.Run(progressOnly: true);
+    return;
+}
+
 if (args.Contains("--dialogs-ui", StringComparer.Ordinal))
 {
     DialogUiTests.Run();
