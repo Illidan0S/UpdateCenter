@@ -29,13 +29,14 @@ jobs:
     runs-on: windows-2022
     timeout-minutes: 15
     permissions:
-      contents: read
+      # GitHub requires push access even for GET requests to an unpublished draft.
+      contents: write
       actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 3
       - name: Verify the draft against the approved freeze
         shell: pwsh
         env:
@@ -54,7 +55,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: 3
       - name: Promote the verified release by ID
         shell: pwsh
         env:

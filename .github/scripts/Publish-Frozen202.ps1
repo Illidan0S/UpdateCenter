@@ -31,8 +31,11 @@ function Confirm-Repository {
     }
     $head = git rev-parse HEAD
     if ($LASTEXITCODE -ne 0 -or $head -cne $env:GITHUB_SHA -or $head -ceq $product) { throw 'Unexpected workflow checkout.' }
+    $workflowBase = 'f3a4944d503796193a9ed9a64f878e2ffacd3dce'
     $parents = git show -s --format=%P HEAD
-    if ($LASTEXITCODE -ne 0 -or $parents -cne $product) { throw 'The workflow must have the single approved product parent.' }
+    if ($LASTEXITCODE -ne 0 -or $parents -cne $workflowBase) { throw 'Unexpected workflow revision parent.' }
+    $baseParents = git show -s --format=%P $workflowBase
+    if ($LASTEXITCODE -ne 0 -or $baseParents -cne $product) { throw 'Unexpected product parent of the workflow.' }
     $changed = @(git diff --name-only $product HEAD --)
     $expected = @('.github/scripts/Publish-Frozen202.ps1','.github/workflows/publish-frozen-202.yml')
     if ($LASTEXITCODE -ne 0 -or $changed.Count -ne 2 -or (Compare-Object $expected $changed -CaseSensitive)) {
@@ -121,6 +124,8 @@ if ($Mode -ceq 'verify') {
     return
 }
 
+$event = Get-Content -Raw -LiteralPath $env:GITHUB_EVENT_PATH | ConvertFrom-Json
+if ($event.inputs.mode -cne 'publish') { throw 'A separate explicit publish dispatch is required.' }
 $runs = Read-Api "$api/actions/workflows/publish-frozen-202.yml/runs?event=workflow_dispatch&branch=main&head_sha=$env:GITHUB_SHA&per_page=100"
 $prior = @($runs.workflow_runs | Where-Object {
     $_.display_title -ceq 'Frozen RC2 / verify' -and $_.head_sha -ceq $env:GITHUB_SHA -and
