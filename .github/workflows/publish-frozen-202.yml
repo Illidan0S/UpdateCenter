@@ -1,0 +1,62 @@
+name: Publish frozen UpdateCenter 2.0.2
+run-name: Frozen RC2 / ${{ inputs.mode }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Operation on draft 461874560
+        type: choice
+        required: true
+        default: verify
+        options:
+          - verify
+          - publish
+
+permissions: {}
+concurrency:
+  group: frozen-release-461874560
+  cancel-in-progress: false
+
+env:
+  RELEASE_TAG: v2.0.2
+  RELEASE_VERSION: 2.0.2
+  UNSIGNED_RELEASE: 'true'
+  UNSIGNED_UPDATE_APPROVED_TAG: ${{ vars.UNSIGNED_UPDATE_APPROVED_TAG }}
+
+jobs:
+  verify:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Verify the draft against the approved freeze
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./.github/scripts/Publish-Frozen202.ps1 -Mode verify
+
+  publish:
+    needs: verify
+    if: github.repository == 'Illidan0S/UpdateCenter' && github.ref == 'refs/heads/main' && inputs.mode == 'publish'
+    runs-on: windows-2022
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - name: Promote the verified release by ID
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./.github/scripts/Publish-Frozen202.ps1 -Mode publish
