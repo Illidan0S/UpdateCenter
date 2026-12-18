@@ -24,6 +24,33 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Check Windows file replacement on the runner
+        run: |
+          function Test-Folder($root) {
+            $dir = [IO.Directory]::CreateDirectory((Join-Path $root "UpdateCenter.SmokeTests/$([guid]::NewGuid().ToString('N'))"))
+            $file = Join-Path $dir.FullName 'settings.json'
+            $temp = $file + '.tmp'
+            [IO.File]::WriteAllText($file,'first')
+            $acl = [IO.FileSystemAclExtensions]::GetAccessControl([IO.FileInfo]::new($file), [Security.AccessControl.AccessControlSections]::Access)
+            $s = [IO.FileSystemAclExtensions]::Create([IO.FileInfo]::new($temp), [IO.FileMode]::CreateNew, [Security.AccessControl.FileSystemRights]::Write, [IO.FileShare]::None, 4096, [IO.FileOptions]::WriteThrough, $acl)
+            try { $s.WriteByte(49); $s.Flush($true) } finally { $s.Dispose() }
+            "ROOT $root"
+            "INITIAL $((Get-Acl -LiteralPath $file).Sddl)"
+            "STAGE $((Get-Acl -LiteralPath $temp).Sddl)"
+            [IO.File]::Replace($temp,$file,$file+'.bak',$false)
+            "REPLACED $((Get-Acl -LiteralPath $file).Sddl)"
+            "STAGE LEFT $(Test-Path -LiteralPath $temp) CONTENT $([IO.File]::ReadAllText($file))"
+          }
+          Test-Folder ([IO.Path]::GetTempPath())
+          Test-Folder ([Environment]::GetFolderPath('LocalApplicationData'))
+          Test-Folder $env:RUNNER_TEMP
+          $private = [IO.Directory]::CreateTempSubdirectory('uc-')
+          $acl = Get-Acl -LiteralPath $private.FullName
+          $acl.SetAccessRuleProtection($true,$false)
+          $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new([Security.Principal.WindowsIdentity]::GetCurrent().User,'FullControl','ContainerInherit,ObjectInherit','None','Allow'))
+          Set-Acl -LiteralPath $private.FullName -AclObject $acl
+          Test-Folder $private.FullName
+
       - name: Configure SDK
         uses: actions/setup-dotnet@v6
         with:
