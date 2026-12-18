@@ -1,6 +1,8 @@
-## Novità rispetto alla 2.0.2
+## Italiano
 
-1. **Scansioni più rapide.** Update Center evita richieste duplicate a WinGet e risponde più rapidamente quando annulli una ricerca di Windows Update.
+### Novità rispetto alla 2.0.2
+
+1. **Scansioni più rapide.** Update Center evita richieste duplicate a WinGet e gestisce meglio l’annullamento durante il controllo dei driver di Windows Update.
 2. **Motivi dei blocchi più chiari.** Fai clic sulla colonna **Stato** per leggere e copiare il motivo di un blocco.
 3. **Esiti più precisi.** La cronologia distingue gli aggiornamenti riusciti, falliti, bloccati o annullati da quelli in attesa di verifica o di riavvio.
 4. **Più sicurezza quando hai più copie di un’app.** Update Center ricontrolla la sorgente, il pacchetto e la copia scelta. Se cambiano, la conferma precedente perde validità.
@@ -14,9 +16,24 @@ Se usi la 2.0.2, apri **Impostazioni → Aggiornamenti di Update Center → Cont
 
 Per una nuova installazione scegli **Setup** oppure scarica **Portable** per avviare l’app senza installarla. Entrambi includono .NET 10. Gli eseguibili sono privi di firma digitale Authenticode. I file `.sha256` permettono di verificare i download.
 
-## What's new since 2.0.2
+### Prestazioni WinGet · benchmark offline
 
-1. **Faster scans.** Update Center skips duplicate WinGet requests and responds faster when you cancel a Windows Update search.
+- Comandi WinGet per scansione **78 → 52 (−33,3%)**
+- Richieste di dettagli **47 → 21 (−55,3%)**
+- Tempo con archivio vuoto (standard) **20,32 ms → 13,84 ms (−31,9%)**
+- Tempo senza archivio delle esclusioni **975,43 ms → 15,41 ms (−98,4%)**
+
+Il test confronta il motore prima e dopo le ottimizzazioni M5 (da M4 a M5). Usa 16 manifest reali, un inventario simulato e risposte WinGet simulate e immediate. I tempi sono le mediane di 31 scansioni per scenario, dopo 5 esecuzioni di riscaldamento.
+
+Nel caso standard l’archivio delle esclusioni è presente e vuoto. Quando manca, la 2.1.0 evita di attenderne la creazione. Questo spiega il calo del 98,4% in quel caso specifico. Le misure escludono i tempi di rete e di esecuzione di WinGet. Il guadagno sul tuo PC può variare.
+
+---
+
+## English
+
+### What's new since 2.0.2
+
+1. **Faster scans.** Update Center skips duplicate WinGet requests and handles cancellation more reliably while checking Windows Update drivers.
 2. **Clearer explanations.** Click the **Status** column to read and copy the reason an update is blocked.
 3. **More precise results.** History distinguishes successful, failed, blocked and cancelled updates from those waiting for verification or a restart.
 4. **Safer updates for apps with multiple copies.** If the source, package or selected installation changes, your previous approval no longer applies.
@@ -29,3 +46,14 @@ Per una nuova installazione scegli **Setup** oppure scarica **Portable** per avv
 In 2.0.2, go to **Settings → Update Center updates → Check now**. Both Setup and Portable can update directly to 2.1.0 while keeping your folder, settings, history and network configuration.
 
 For a new installation, choose **Setup** or run **Portable** without installing it. Both include .NET 10. The executables are not Authenticode-signed. Use the accompanying `.sha256` files to verify your downloads.
+
+### WinGet performance · offline benchmark
+
+- WinGet commands per scan **78 → 52 (−33.3%)**
+- Detail requests **47 → 21 (−55.3%)**
+- Standard scan time (empty exclusions file) **20.32 ms → 13.84 ms (−31.9%)**
+- Scan time without the exclusions file **975.43 ms → 15.41 ms (−98.4%)**
+
+The test compares the scan engine before and after the M5 optimizations (M4 to M5). It uses 16 real manifests, a simulated inventory and instant simulated WinGet responses. Times are medians of 31 scans per scenario after 5 warm-up runs.
+
+The standard fixture has an empty exclusions file. If the file is missing, 2.1.0 skips the wait for its creation. This explains the 98.4% reduction in that specific case. The test excludes network latency and WinGet execution time. Actual gains on your PC may vary.
