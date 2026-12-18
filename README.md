@@ -31,11 +31,13 @@ Nel caso standard l’archivio delle esclusioni è presente e vuoto. Quando manc
 
 ## Schermate
 
-Le schermate mostrano Update Center 2.1.0 con dati dimostrativi. Seleziona un’immagine per ingrandirla.
+Il PC dietro Update Center monta un **AMD Ryzen 7 7800X3D**, **32 GB di RAM** e una **NVIDIA GeForce RTX 4070 Ti** collegata al monitor **Odyssey G85SB** (**3440 × 1440 a 175 Hz**).
+
+Le altre informazioni, comprese le temperature e le percentuali di utilizzo, sono dimostrative. Seleziona una schermata per ingrandirla.
 
 | Aggiornamenti · tema chiaro | Informazioni hardware | Gestione LAN |
 |:---:|:---:|:---:|
-| [![Selezione degli aggiornamenti in tema chiaro](docs/images/2.1.0/aggiornamenti-chiaro.png)](docs/images/2.1.0/aggiornamenti-chiaro.png) | [![Utilizzo di CPU, GPU e RAM e stato delle unità](docs/images/2.1.0/hardware.png)](docs/images/2.1.0/hardware.png) | [![PC autorizzati e aggiornamenti nella rete locale](docs/images/2.1.0/rete-locale.png)](docs/images/2.1.0/rete-locale.png) |
+| [![Selezione degli aggiornamenti in tema chiaro](docs/images/2.1.0/aggiornamenti-chiaro.png)](docs/images/2.1.0/aggiornamenti-chiaro.png) | [![Hardware in tema scuro con Ryzen 7 7800X3D, 32 GB di RAM, RTX 4070 Ti e schermo a 175 Hz](docs/images/2.1.0/hardware.png)](docs/images/2.1.0/hardware.png) | [![PC autorizzati e aggiornamenti nella rete locale](docs/images/2.1.0/rete-locale.png)](docs/images/2.1.0/rete-locale.png) |
 
 ## Come aggiornare
 
