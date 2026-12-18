@@ -98,6 +98,10 @@ jobs:
           WINDOWS_SIGNING_CERT_SHA256: ${{ steps.version.outputs.release_tag != '' && steps.version.outputs.unsigned_release != 'true' && vars.WINDOWS_SIGNING_CERT_SHA256 || '' }}
         run: dotnet build .\UpdateCenter.sln --configuration Release --no-restore
 
+      - name: Isolate test profiles on Windows
+        shell: pwsh
+        run: .\.github\Initialize-TestTemp.ps1
+
       - name: Run Network Core tests
         shell: pwsh
         run: dotnet run --project .\Tests\UpdateCenter.NetworkCoreTests --configuration Release --no-build --no-restore
