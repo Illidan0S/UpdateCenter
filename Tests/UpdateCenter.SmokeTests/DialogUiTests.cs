@@ -234,6 +234,47 @@ internal static class DialogUiTests
                 "The saved version must be discoverable on Home with a localized action in the compact window.");
             Check(VisualQaSafety.ApplicationHandlers(action, ButtonBase.ClickEvent).Count == 0,
                 "The preview must not dispatch a real update check.");
+            var vm = (MainViewModel)window.DataContext;
+            Set(vm, "IsBusy", true);
+            Check(!action.IsEnabled, "An unrelated operation must still block the update dialog.");
+            Set(vm, "IsScanRunning", true);
+            Check(action.IsEnabled && !vm.CanCheckAppUpdates,
+                "A scan must allow reading the Home notice without enabling a manual update check.");
+            Set(vm, "IsAppUpdateCheckBusy", true);
+            Check(!action.IsEnabled, "A pending metadata request must prevent a duplicate one.");
+            Set(vm, "IsAppUpdateCheckBusy", false);
+            Check(action.IsEnabled, "Home action did not recover after the check.");
+            var requests = new List<Uri>();
+            typeof(MainViewModel).GetField("_appUpdateService", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(vm, RejectingAppService(request => requests.Add(request.RequestUri!)));
+            typeof(MainViewModel).GetProperty("AppUpdateOffer", BindingFlags.Instance | BindingFlags.NonPublic)!
+                .SetValue(vm, AppUpdate());
+            // Inspect the actual modal dialog under a rejecting transport. Never wait for user input.
+            var inspect = window.Dispatcher.InvokeAsync(() =>
+            {
+                var dialog = window.OwnedWindows.OfType<AppUpdateWindow>().Single();
+                try
+                {
+                    Layout(dialog);
+                    Check(Find<TextBox>(dialog, "AppReleaseNotes").Text.Contains(
+                        LocalizationService.Text("Correzione dimostrativa", "Example fix")), "Missing localized scan notes");
+                    var install = Find<Button>(dialog, "UpdateButton");
+                    var ignore = Find<Button>(dialog, "IgnoreButton");
+                    Check(!install.IsVisible && !ignore.IsVisible, "Scan preview offered an action");
+                    Click(install);
+                    Click(ignore);
+                    Check(!dialog.IgnoreRequested && dialog.IsVisible && requests.Count == 0,
+                        "A routed event changed preferences or contacted the updater in preview");
+                }
+                finally { dialog.Close(); }
+            }, DispatcherPriority.ApplicationIdle);
+            Call(window, "OpenAppUpdate_Click", action, new RoutedEventArgs());
+            Check(inspect.Task.IsCompleted, "A cached notice must open the notes dialog during the scan.");
+            inspect.Task.GetAwaiter().GetResult();
+            Set(vm, "IsScanRunning", false);
+            Check(!action.IsEnabled, "Cancellation is not completion.");
+            Set(vm, "IsBusy", false);
+            Check(action.IsEnabled && vm.CanCheckAppUpdates, "Idle actions did not recover.");
         }
         finally
         {

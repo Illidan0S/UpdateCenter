@@ -15,6 +15,7 @@ Update Center riunisce in un’unica app per Windows gli aggiornamenti di progra
 5. **Verifica dopo l’installazione.** Se la nuova versione appartiene a un’altra copia dell’app, l’aggiornamento resta da verificare.
 6. **Conferma sul PC remoto.** Per gli aggiornamenti in rete locale, chi usa il PC gestito può controllare software e driver in un unico riepilogo. Se il collegamento si interrompe, gli aggiornamenti ancora in attesa di autorizzazione restano fermi.
 7. **Dati più protetti.** Se un salvataggio si interrompe, Update Center recupera l’ultima copia valida disponibile di impostazioni e cronologia.
+8. **Novità durante la scansione.** Dalla 2.1.0 puoi aprire **Vedi novità** senza interrompere la ricerca. Per installare l’aggiornamento, riapri le novità a scansione conclusa.
 
 ## Prestazioni della scansione WinGet
 
@@ -33,7 +34,7 @@ Nel caso standard l’archivio delle esclusioni è presente e vuoto. Quando manc
 
 Il PC dietro Update Center monta un **AMD Ryzen 7 7800X3D**, **32 GB di RAM** e una **NVIDIA GeForce RTX 4070 Ti** collegata al monitor **Odyssey G85SB** (**3440 × 1440 a 175 Hz**).
 
-Le altre informazioni, comprese le temperature e le percentuali di utilizzo, sono dimostrative. Seleziona una schermata per ingrandirla.
+Temperature, utilizzo e altri dati sono dimostrativi. La schermata LAN usa indirizzi IP riservati agli esempi. Seleziona una schermata per ingrandirla.
 
 | Aggiornamenti · tema chiaro | Informazioni hardware | Gestione LAN |
 |:---:|:---:|:---:|
@@ -41,7 +42,7 @@ Le altre informazioni, comprese le temperature e le percentuali di utilizzo, son
 
 ## Come aggiornare
 
-Se usi la 2.0.2, apri **Impostazioni → Aggiornamenti di Update Center → Controlla ora** e conferma l’aggiornamento. Puoi passare direttamente alla 2.1.0 sia con Setup sia con Portable. Mantieni la stessa cartella, le impostazioni, la cronologia e le configurazioni di rete.
+Se usi la 2.0.2, attendi la fine di eventuali scansioni, poi apri **Impostazioni → Aggiornamenti di Update Center → Controlla ora** e conferma l’aggiornamento. Puoi passare direttamente alla 2.1.0 sia con Setup sia con Portable. Mantieni la stessa cartella, le impostazioni, la cronologia e le configurazioni di rete.
 
 ## Prima installazione
 

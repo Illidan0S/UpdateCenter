@@ -78,6 +78,18 @@ internal static class AppUpdateDetectionTests
         Check(await reopened.CheckForAppUpdateAsync(manual: false) is null && handler.RequestCount == requestCount,
             "A recent successful check should reuse the stored notice without reaching GitHub.");
 
+        HardwareNetworkUiFixture.Set(reopened, "IsBusy", true);
+        HardwareNetworkUiFixture.Set(reopened, "IsScanRunning", true);
+        Check(await reopened.CheckForAppUpdateAsync(manual: true) is null && handler.RequestCount == requestCount,
+            "The manual update check must remain blocked during a scan.");
+        var preview = await reopened.GetAppUpdateNotesAsync();
+        Check(preview?.ReleaseNotes.Contains("First change") == true && handler.RequestCount == requestCount + 1 &&
+            ReferenceEquals(preview, await reopened.GetAppUpdateNotesAsync()) && handler.RequestCount == requestCount + 1,
+            "During a scan the saved notice should fetch validated metadata once, then reuse the offer.");
+        HardwareNetworkUiFixture.Set(reopened, "IsScanRunning", false);
+        Check(await reopened.GetAppUpdateNotesAsync() is null, "Non-scan work must still block cached offers.");
+        HardwareNetworkUiFixture.Set(reopened, "IsBusy", false);
+
         handler.Status = HttpStatusCode.ServiceUnavailable;
         var previousSuccess = reopened.Settings.LastAppUpdateCheckUtc;
         Check(await reopened.CheckForAppUpdateAsync(manual: true) is null && reopened.HasAppUpdateNotice &&

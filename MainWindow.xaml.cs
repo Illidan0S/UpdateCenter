@@ -144,10 +144,11 @@ public partial class MainWindow : Window
 
     private async void OpenAppUpdate_Click(object sender, RoutedEventArgs e)
     {
-        if (_appUpdateDialogOpen || !_viewModel.CanCheckAppUpdates) return;
-        var update = _viewModel.AppUpdateOffer ?? await _viewModel.CheckForAppUpdateAsync(manual: true);
+        if (_appUpdateDialogOpen || !_viewModel.CanViewAppUpdateNotes) return;
+        var notesOnly = _viewModel.IsBusy;
+        var update = await _viewModel.GetAppUpdateNotesAsync();
         if (update is not null)
-            ShowAppUpdate(update);
+            ShowAppUpdate(update, notesOnly || _viewModel.IsScanRunning);
         else if (IsVisible)
         {
             ShowPage(SettingsPage, "Impostazioni");
@@ -155,13 +156,14 @@ public partial class MainWindow : Window
         }
     }
 
-    private void ShowAppUpdate(AppUpdateInfo update)
+    private void ShowAppUpdate(AppUpdateInfo update, bool notesOnly = false)
     {
-        if (!IsVisible || _appUpdateDialogOpen || _viewModel.IsBusy) return;
+        if (!IsVisible || _appUpdateDialogOpen) return;
+        if (_viewModel.IsBusy && !(notesOnly && _viewModel.IsScanRunning)) return;
         _appUpdateDialogOpen = true;
         try
         {
-            var window = new AppUpdateWindow(update, _viewModel.AppUpdateService) { Owner = this };
+            var window = new AppUpdateWindow(update, _viewModel.AppUpdateService, notesOnly) { Owner = this };
             window.ShowDialog();
             if (window.IgnoreRequested)
                 _viewModel.IgnoreAppUpdate(update.AvailableVersion);
@@ -999,7 +1001,7 @@ public partial class MainWindow : Window
 
     private async void ScheduledScanTimer_Tick(object? sender, EventArgs e)
     {
-        if (_scheduledScanRunning || _viewModel.IsBusy || !_viewModel.IsScheduledScanDue) return;
+        if (_appUpdateDialogOpen || _scheduledScanRunning || _viewModel.IsBusy || !_viewModel.IsScheduledScanDue) return;
         _scheduledScanRunning = true;
         try
         {

@@ -167,7 +167,7 @@
                                     <TextBlock Grid.Column="1" Text="{Binding AppUpdateNotice}" FontSize="{DynamicResource FontSize14}" FontWeight="SemiBold"
                                                TextWrapping="Wrap" VerticalAlignment="Center" Margin="12,0,12,0" AutomationProperties.LiveSetting="Polite" />
                                     <Button x:Name="HomeAppUpdateButton" Grid.Column="2" Content="Vedi novità" Style="{DynamicResource SettingsButton}"
-                                            IsEnabled="{Binding CanCheckAppUpdates}" Click="OpenAppUpdate_Click" />
+                                            IsEnabled="{Binding CanViewAppUpdateNotes}" Click="OpenAppUpdate_Click" />
                                 </Grid>
                             </Border>
                             <Border Style="{DynamicResource SettingsCard}">

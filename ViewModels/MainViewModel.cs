@@ -140,6 +140,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
             OnPropertyChanged(nameof(CanUpdate));
             OnPropertyChanged(nameof(CanPauseUpdates));
             OnPropertyChanged(nameof(CanCheckAppUpdates));
+            OnPropertyChanged(nameof(CanViewAppUpdateNotes));
         }
     }
 
@@ -199,7 +200,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public bool IsScanRunning
     {
         get => _isScanRunning;
-        private set { _isScanRunning = value; OnPropertyChanged(); }
+        private set { _isScanRunning = value; OnPropertyChanged(); OnPropertyChanged(nameof(CanViewAppUpdateNotes)); }
     }
 
     public double Progress
@@ -311,9 +312,11 @@ public sealed class MainViewModel : INotifyPropertyChanged
             _isAppUpdateCheckBusy = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(CanCheckAppUpdates));
+            OnPropertyChanged(nameof(CanViewAppUpdateNotes));
         }
     }
     public bool CanCheckAppUpdates => !IsAppUpdateCheckBusy && !IsBusy;
+    public bool CanViewAppUpdateNotes => HasAppUpdateNotice && !IsAppUpdateCheckBusy && (!IsBusy || IsScanRunning);
     internal AppUpdateInfo? AppUpdateOffer { get; private set; }
     internal SemanticVersion? PendingAppUpdate =>
         SemanticVersion.TryParse(Settings.PendingAppUpdateVersion, out var pending) &&
@@ -712,9 +715,21 @@ public sealed class MainViewModel : INotifyPropertyChanged
         _scanCancellation?.Cancel();
     }
 
-    public async Task<AppUpdateInfo?> CheckForAppUpdateAsync(bool manual)
+    internal Task<AppUpdateInfo?> GetAppUpdateNotesAsync()
     {
-        if (IsAppUpdateCheckBusy || (manual && IsBusy)) return null;
+        if (!CanViewAppUpdateNotes) return Task.FromResult<AppUpdateInfo?>(null);
+        // Only the version number survives a restart. Reuse the validated release lookup.
+        return AppUpdateOffer is { } offer && offer.AvailableVersion == PendingAppUpdate
+            ? Task.FromResult<AppUpdateInfo?>(offer)
+            : CheckForAppUpdateAsync(manual: true, fromNotice: true);
+    }
+
+    public Task<AppUpdateInfo?> CheckForAppUpdateAsync(bool manual) =>
+        CheckForAppUpdateAsync(manual, fromNotice: false);
+
+    private async Task<AppUpdateInfo?> CheckForAppUpdateAsync(bool manual, bool fromNotice)
+    {
+        if (IsAppUpdateCheckBusy || (manual && IsBusy && !(fromNotice && CanViewAppUpdateNotes))) return null;
         if (!manual && !Settings.CheckAppUpdatesAutomatically) return null;
         var now = DateTime.UtcNow;
         if (!manual && Settings.LastAppUpdateCheckUtc is DateTime previous && previous <= now &&
@@ -796,6 +811,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private void NotifyAppUpdateNoticeChanged()
     {
         OnPropertyChanged(nameof(HasAppUpdateNotice));
+        OnPropertyChanged(nameof(CanViewAppUpdateNotes));
         OnPropertyChanged(nameof(AppUpdateNotice));
     }
 

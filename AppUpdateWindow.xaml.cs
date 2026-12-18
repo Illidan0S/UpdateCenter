@@ -12,8 +12,9 @@ public partial class AppUpdateWindow : Window
     private readonly AppUpdateInfo _update;
     private readonly AppUpdateService _service;
     private bool _isBusy;
+    private readonly bool _notesOnly;
 
-    public AppUpdateWindow(AppUpdateInfo update, AppUpdateService service)
+    public AppUpdateWindow(AppUpdateInfo update, AppUpdateService service, bool notesOnly = false)
     {
         InitializeComponent();
         DialogPresentation.Initialize(this, () => Later_Click(this, new RoutedEventArgs()), () => LaterButton);
@@ -28,6 +29,15 @@ public partial class AppUpdateWindow : Window
         AppVersionDetails.Text = update.DownloadSize > 0
             ? $"{currentVersion} · {package} · {update.DownloadSizeLabel}"
             : $"{currentVersion} · {package}";
+        _notesOnly = notesOnly;
+        if (notesOnly)
+        {
+            AppVersionDetails.Text += Environment.NewLine + LocalizationService.Text(
+                "Per aggiornare, riapri le novità al termine della scansione.",
+                "To update, reopen these notes after the scan finishes.");
+            UpdateButton.Visibility = IgnoreButton.Visibility = Visibility.Collapsed;
+            LaterButton.Content = LocalizationService.Text("Chiudi", "Close");
+        }
         var notes = AppUpdateReleaseNotes.ToPlainText(update.ReleaseNotes, LocalizationService.CurrentLanguage);
         AppReleaseNotes.Text = notes.Length > 0 ? notes : LocalizationService.Text(
             "Le note di questa versione non sono disponibili.", "Release notes are unavailable for this version.");
@@ -43,7 +53,7 @@ public partial class AppUpdateWindow : Window
 
     private async void Update_Click(object sender, RoutedEventArgs e)
     {
-        if (_isBusy) return;
+        if (_notesOnly || _isBusy) return;
         SetBusy(true);
         ProgressPanel.Visibility = Visibility.Visible;
         DownloadProgress.Visibility = Visibility.Visible;
@@ -85,7 +95,7 @@ public partial class AppUpdateWindow : Window
 
     private void Ignore_Click(object sender, RoutedEventArgs e)
     {
-        if (_isBusy) return;
+        if (_notesOnly || _isBusy) return;
         IgnoreRequested = true;
         Close();
     }
