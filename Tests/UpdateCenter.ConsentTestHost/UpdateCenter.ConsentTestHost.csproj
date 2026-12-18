@@ -23,11 +23,15 @@
     <Compile Include="../../Services/ElevatedUpdateRunner.cs" Link="Production/ElevatedUpdateRunner.cs" />
     <Compile Include="../../Services/AppPaths.cs" Link="Production/AppPaths.cs" />
     <Compile Include="../../Services/JsonStorage.cs" Link="Production/JsonStorage.cs" />
+    <Compile Include="../../Services/JsonStorage.Transactions.cs" Link="Production/JsonStorage.Transactions.cs" />
+    <Compile Include="../../Services/JsonStorage.Recovery.cs" Link="Production/JsonStorage.Recovery.cs" />
     <Compile Include="../../Services/LogService.cs" Link="Production/LogService.cs" />
     <Compile Include="../../Services/LocalizationService.cs" Link="Production/LocalizationService.cs" />
     <Compile Include="../../Models/UpdateItem.cs" Link="Production/UpdateItem.cs" />
     <Compile Include="../../Models/UpdatePlan.cs" Link="Production/UpdatePlan.cs" />
     <Compile Include="../../Models/WinGetScopeBinding.cs" Link="Production/WinGetScopeBinding.cs" />
+    <Compile Include="../../Models/MsiMajorUpgradeBinding.cs" Link="Production/MsiMajorUpgradeBinding.cs" />
+    <Compile Include="../../Models/SoftwareVersionEvidence.cs" Link="Production/SoftwareVersionEvidence.cs" />
     <Compile Include="../../Models/AppSettings.cs" Link="Production/AppSettings.cs" />
     <Compile Include="../../Models/HistoryEntry.cs" Link="Production/HistoryEntry.cs" />
   </ItemGroup>

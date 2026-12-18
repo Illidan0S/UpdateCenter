@@ -709,6 +709,8 @@ public partial class MainWindow : Window
         LocalizationService.ApplyTo(DriversContent);
         RefreshHistoryDetailText();
         UpdatesPage.Resources["OperationsStatusDetailsText"] = LocalizationService.Text("Dettagli dello stato", "Status details");
+        UpdatesPage.Resources["OperationsOpenStatusText"] = LocalizationService.Text("Apri dettagli dello stato", "Open status details");
+        UpdatesPage.Resources["OperationsNoReasonText"] = LocalizationService.Text("Nessuna motivazione disponibile.", "No reason available.");
     }
 
     private void UpdateManagementLabels()
@@ -1156,6 +1158,14 @@ public partial class MainWindow : Window
                 LocalizationService.Text("Cancella cronologia", "Clear history"),
                 MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
             return;
-        _viewModel.ClearHistory();
+        try { _viewModel.ClearHistory(); }
+        catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            LogService.Write("Cancellazione della cronologia non riuscita.", ex);
+            MessageBox.Show(this, LocalizationService.Text(
+                    "Impossibile salvare la modifica. La cronologia visibile è stata conservata.",
+                    "Could not save this change. The visible history was kept."),
+                LocalizationService.Text("Cronologia", "History"), MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
     }
 }

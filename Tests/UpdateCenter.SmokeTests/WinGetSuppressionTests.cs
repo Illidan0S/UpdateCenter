@@ -20,6 +20,9 @@ internal static class WinGetSuppressionTests
         if (AppPaths.DataDirectory == AppPaths.ResolveDefaultRoot())
             throw new InvalidOperationException("Production data root selected");
         AppPaths.EnsureCreated();
+        var path = AppPaths.WinGetApplicabilityFile;
+        Check(!File.Exists(path) && WinGetApplicabilityStore.ReadForScan().Count == 0 && !File.Exists(path),
+            "An absent refusal file must not be created by a scan");
         var evidence = AudacityVerification();
         var binding = new WinGetScopeBinding(evidence.Scope, evidence.OldLocalId, evidence.AccountSid,
             "v1.29.380", evidence.ManifestSha256, "inno", evidence.Architecture, "Safe");
@@ -32,6 +35,12 @@ internal static class WinGetSuppressionTests
         Check(WinGetApplicabilityStore.ExcludeSuppressed([latest, sibling, alternative]).Count == 3,
             "A legacy exclusion hid newly evaluated evidence");
         Check(File.ReadAllText(AppPaths.WinGetApplicabilityFile) == legacy, "Scan rewrote a legacy exclusion");
+        // A missing destination can still have a recoverable, committed M2 snapshot.
+        var stage = JsonStorage.StagePath(path, File.ReadAllBytes(path));
+        File.WriteAllText(stage, "[]");
+        File.Move(path, Path.ChangeExtension(stage, "bak"));
+        Check(WinGetApplicabilityStore.ReadForScan().Single().PackageId == latest.Id &&
+              File.ReadAllText(path) == legacy, "A missing destination bypassed recovery or promoted staging");
         WinGetApplicabilityStore.RecordNotApplicable(ElevatedUpdateRunner.ToPlanItem(latest));
         var changedManifest = Proposal(Latest, binding with { ManifestSha256 = new string('C', 64) });
         var changedClient = Proposal(Latest, binding with { ClientVersion = "v1.30.310" });

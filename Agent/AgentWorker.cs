@@ -22,6 +22,7 @@ public sealed class AgentWorker(
     private readonly DateTime _startedUtc = DateTime.UtcNow;
     private readonly SemaphoreSlim _clientLimit = new(MaximumConcurrentLocalClients, MaximumConcurrentLocalClients);
     private readonly ConcurrentDictionary<Guid, CancellationTokenSource> _operationCancellation = new();
+    private readonly ScanEvidenceStore _scanEvidence = new();
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -311,7 +312,7 @@ public sealed class AgentWorker(
             lease.Dispose();
             return AgentResponse.Error(request.RequestId, "InternalError", "Impossibile registrare l'aggiornamento.");
         }
-        _ = RunUpdateAsync(operation.Id, selected, lease, cancellation);
+        _ = RunUpdateAsync(operation.Id, request.Update!.ScanOperationId, selected, lease, cancellation);
         return new AgentResponse
         {
             RequestId = request.RequestId,
@@ -388,6 +389,7 @@ public sealed class AgentWorker(
 
     private async Task RunUpdateAsync(
         Guid operationId,
+        Guid scanId,
         IReadOnlyList<RemoteUpdateItem> updates,
         IDisposable lease,
         CancellationTokenSource cancellation)
@@ -399,7 +401,7 @@ public sealed class AgentWorker(
                 AgentOperationStates.Running,
                 "Preparazione aggiornamenti remoti; per i driver Windows può mostrare una conferma UAC sul PC gestito.",
                 total: updates.Count).ConfigureAwait(false);
-            var result = await RunUpdateHelperAsync(operationId, updates, cancellation.Token).ConfigureAwait(false);
+            var result = await RunUpdateHelperAsync(operationId, scanId, updates, cancellation.Token).ConfigureAwait(false);
             var state = result.Results.All(x => x.Success)
                 ? AgentOperationStates.Completed
                 : AgentOperationStates.CompletedWithWarnings;
@@ -465,12 +467,12 @@ public sealed class AgentWorker(
         }
     }
 
-    private static async Task<ScanResult> RunSessionHelperAsync(
+    private async Task<ScanResult> RunSessionHelperAsync(
         Guid operationId,
         ScanRequest request,
         CancellationToken cancellationToken)
     {
-        var pipeName = $"UpdateCenter.Agent.Helper.v1.{operationId:N}";
+        var pipeName = $"UpdateCenter.Agent.Helper.v1.{Guid.NewGuid():N}";
         var helperExecutable = Path.Combine(AppContext.BaseDirectory, "UpdateCenter.SessionHelper.exe");
         if (!File.Exists(helperExecutable))
             throw new FileNotFoundException("Session Helper non trovato accanto all'Agent.", helperExecutable);
@@ -490,27 +492,17 @@ public sealed class AgentWorker(
             catch { }
         });
 
-        await pipe.WaitForConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await PipeJsonProtocol.WriteAsync(pipe, new SessionHelperRequest
-        {
-            Command = SessionHelperCommands.Scan,
-            Scan = request
-        }, cancellationToken).ConfigureAwait(false);
-        var response = await PipeJsonProtocol.ReadAsync<SessionHelperResponse>(pipe, cancellationToken).ConfigureAwait(false);
-        await helper.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
-        if (!response.Success || response.ScanResult is null)
-            throw new InvalidDataException(string.IsNullOrWhiteSpace(response.Error)
-                ? "Il Session Helper non ha restituito la scansione."
-                : response.Error);
-        return response.ScanResult;
+        return await SessionHelperChannel.ScanAsync(pipe, helper, _scanEvidence, operationId,
+            new(launchTicket.UserSid, launchTicket.SessionId), request, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<RemoteUpdateResult> RunUpdateHelperAsync(
         Guid operationId,
+        Guid scanId,
         IReadOnlyList<RemoteUpdateItem> updates,
         CancellationToken cancellationToken)
     {
-        var pipeName = $"UpdateCenter.Agent.Helper.v1.{operationId:N}";
+        var pipeName = $"UpdateCenter.Agent.Helper.v1.{Guid.NewGuid():N}";
         var helperExecutable = Path.Combine(AppContext.BaseDirectory, "UpdateCenter.SessionHelper.exe");
         if (!File.Exists(helperExecutable))
             throw new FileNotFoundException("Session Helper non trovato accanto all'Agent.", helperExecutable);
@@ -521,27 +513,22 @@ public sealed class AgentWorker(
         {
             try { if (!helper.HasExited) helper.Kill(entireProcessTree: true); } catch { }
         });
-        await pipe.WaitForConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await PipeJsonProtocol.WriteAsync(pipe, new SessionHelperRequest
-        {
-            Command = SessionHelperCommands.Install,
-            Updates = updates
-        }, cancellationToken).ConfigureAwait(false);
+        await SessionHelperChannel.SendUpdatesAsync(pipe, helper, _scanEvidence, scanId,
+            new(launchTicket.UserSid, launchTicket.SessionId), updates, cancellationToken).ConfigureAwait(false);
 
         while (true)
         {
             var response = await PipeJsonProtocol.ReadAsync<SessionHelperResponse>(pipe, cancellationToken)
                 .ConfigureAwait(false);
+            if (response.IsFinal)
+            {
+                await helper.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
+                return SessionHelperChannel.ResolveFinal(response, helper.ExitCode, updates);
+            }
             if (!response.Success)
                 throw new InvalidDataException(string.IsNullOrWhiteSpace(response.Error)
                     ? "Aggiornamento remoto non riuscito."
                     : response.Error);
-            if (response.IsFinal)
-            {
-                await helper.WaitForExitAsync(cancellationToken).ConfigureAwait(false);
-                return response.UpdateResult
-                       ?? throw new InvalidDataException("Risultato aggiornamento remoto mancante.");
-            }
             await UpdateAndPersistAsync(
                 operationId,
                 AgentOperationStates.Running,

@@ -17,19 +17,20 @@ permissions:
 
 jobs:
   verify-candidate:
-    if: (github.event_name == 'pull_request' && github.head_ref == 'qa/rc-202-self-update') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/qa/rc-202-self-update' && inputs.release_tag == '')
+    if: (github.event_name == 'pull_request' && (github.head_ref == 'qa/rc-202-self-update' || github.head_ref == 'qa/rc-210-self-update')) || (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/qa/rc-202-self-update' || github.ref == 'refs/heads/qa/rc-210-self-update') && inputs.release_tag == '')
     uses: ./.github/workflows/rc-verify.yml
     permissions:
       contents: read
 
   build:
-    if: ${{ !((github.event_name == 'pull_request' && github.head_ref == 'qa/rc-202-self-update') || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/qa/rc-202-self-update' && inputs.release_tag == '')) }}
+    if: ${{ !((github.event_name == 'pull_request' && (github.head_ref == 'qa/rc-202-self-update' || github.head_ref == 'qa/rc-210-self-update')) || (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/qa/rc-202-self-update' || github.ref == 'refs/heads/qa/rc-210-self-update') && inputs.release_tag == '')) }}
     runs-on: windows-2022
     timeout-minutes: 30
     outputs:
       version: ${{ steps.version.outputs.value }}
       release_tag: ${{ steps.version.outputs.release_tag }}
       unsigned_release: ${{ steps.version.outputs.unsigned_release }}
+      migration_hashes: ${{ steps.migration.outputs.hashes }}
 
     steps:
       - name: Checkout source
@@ -262,12 +263,13 @@ jobs:
           }
           "directory=$artifacts" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
 
-      - name: Verify published clients against the final 2.0.2 files
-        if: steps.version.outputs.value == '2.0.2' && steps.version.outputs.unsigned_release == 'true'
+      - name: Verify published clients against the final release files
+        id: migration
+        if: (steps.version.outputs.value == '2.0.2' || steps.version.outputs.value == '2.1.0') && steps.version.outputs.unsigned_release == 'true'
         shell: pwsh
         env:
           CANDIDATE_DIRECTORY: ${{ steps.package.outputs.directory }}
-        run: .\Tests\Verify-ReleaseMigration.ps1 -CandidateDirectory $env:CANDIDATE_DIRECTORY
+        run: .\Tests\Verify-ReleaseMigration.ps1 -CandidateDirectory $env:CANDIDATE_DIRECTORY -ExportVerifiedHashes
 
       - name: Upload verified artifacts
         uses: actions/upload-artifact@v7
@@ -304,6 +306,7 @@ jobs:
           RELEASE_VERSION: ${{ needs.build.outputs.version }}
           RELEASE_TAG: ${{ needs.build.outputs.release_tag }}
           ASSET_DIRECTORY: artifacts
+          MIGRATED_HASHES: ${{ needs.build.outputs.migration_hashes }}
           WINDOWS_SIGNING_CERT_SHA256: ${{ vars.WINDOWS_SIGNING_CERT_SHA256 }}
           UNSIGNED_RELEASE: ${{ needs.build.outputs.unsigned_release }}
           UNSIGNED_UPDATE_APPROVED_TAG: ${{ vars.UNSIGNED_UPDATE_APPROVED_TAG }}
@@ -311,6 +314,14 @@ jobs:
           . .\scripts\ReleaseArtifactPolicy.ps1
           $mode = Get-VerifiedArtifactMode ([xml](Get-Content -LiteralPath '.\UpdateCenter.csproj' -Raw))
           Confirm-ReleaseAssets $env:ASSET_DIRECTORY $env:RELEASE_VERSION $mode
+          if ($env:RELEASE_VERSION -ceq '2.1.0') {
+            # The migration receipt also covers the sidecars and marker, not just the two executables.
+            $paths = @(Get-ChildItem -LiteralPath $env:ASSET_DIRECTORY -File -Force | Sort-Object Name).FullName
+            $actual = (Get-FileHash -LiteralPath $paths -Algorithm SHA256).Hash -join ','
+            if ($mode -cne 'approved' -or $actual -cne $env:MIGRATED_HASHES) {
+              throw 'The downloaded 2.1.0 release does not match the five migration-tested assets.'
+            }
+          }
           $assets = @(Get-ChildItem -LiteralPath $env:ASSET_DIRECTORY -File | ForEach-Object { $_.FullName })
           foreach ($path in ($assets | Where-Object { $_ -like '*.exe' })) {
             if ($mode -ne 'signed') {

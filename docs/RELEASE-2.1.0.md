@@ -1,0 +1,31 @@
+## Novità rispetto alla 2.0.2
+
+1. **Scansioni più rapide.** Update Center evita richieste duplicate a WinGet e risponde più rapidamente quando annulli una ricerca di Windows Update.
+2. **Motivi dei blocchi più chiari.** Fai clic sulla colonna **Stato** per leggere e copiare il motivo di un blocco.
+3. **Esiti più precisi.** La cronologia distingue gli aggiornamenti riusciti, falliti, bloccati o annullati da quelli in attesa di verifica o di riavvio.
+4. **Più sicurezza quando hai più copie di un’app.** Update Center ricontrolla la sorgente, il pacchetto e la copia scelta. Se cambiano, la conferma precedente perde validità.
+5. **Verifica dopo l’installazione.** Se la nuova versione appartiene a un’altra copia dell’app, l’aggiornamento resta da verificare.
+6. **Conferma sul PC remoto.** Per gli aggiornamenti in rete locale, chi usa il PC gestito può controllare software e driver in un unico riepilogo. Se il collegamento si interrompe, gli aggiornamenti ancora in attesa di autorizzazione restano fermi.
+7. **Dati più protetti.** Se un salvataggio si interrompe, Update Center recupera l’ultima copia valida disponibile di impostazioni e cronologia.
+
+### Come aggiornare
+
+Se usi la 2.0.2, apri **Impostazioni → Aggiornamenti di Update Center → Controlla ora** e conferma l’aggiornamento. Puoi passare direttamente alla 2.1.0 sia con Setup sia con Portable. Mantieni la stessa cartella, le impostazioni, la cronologia e le configurazioni di rete.
+
+Per una nuova installazione scegli **Setup** oppure scarica **Portable** per avviare l’app senza installarla. Entrambi includono .NET 10. Gli eseguibili sono privi di firma digitale Authenticode. I file `.sha256` permettono di verificare i download.
+
+## What's new since 2.0.2
+
+1. **Faster scans.** Update Center skips duplicate WinGet requests and responds faster when you cancel a Windows Update search.
+2. **Clearer explanations.** Click the **Status** column to read and copy the reason an update is blocked.
+3. **More precise results.** History distinguishes successful, failed, blocked and cancelled updates from those waiting for verification or a restart.
+4. **Safer updates for apps with multiple copies.** If the source, package or selected installation changes, your previous approval no longer applies.
+5. **Better checks after installation.** A newer version found on another copy of the app no longer counts as a successful update of the selected copy.
+6. **Local confirmation on managed PCs.** Users can review software and drivers in one summary. If the connection drops, pending approvals are revoked.
+7. **Safer storage.** After an interrupted save, Update Center can recover the last valid copy of your settings and history when available.
+
+### How to update
+
+In 2.0.2, go to **Settings → Update Center updates → Check now**. Both Setup and Portable can update directly to 2.1.0 while keeping your folder, settings, history and network configuration.
+
+For a new installation, choose **Setup** or run **Portable** without installing it. Both include .NET 10. The executables are not Authenticode-signed. Use the accompanying `.sha256` files to verify your downloads.

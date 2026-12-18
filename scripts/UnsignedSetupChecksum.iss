@@ -190,8 +190,8 @@ begin
 end;
 
 // Pure PowerShell predicate, exercised without HTTP by the Setup release fixtures.
-// The published portable assets pinned for 2.0.2 are also the UpdateCenter.exe
-// payloads in those three official Setup packages. The original 2.0.0 differs.
+// Pin the installed UpdateCenter.exe (published Portable bytes), never the
+// Setup wrapper. Only the corrected 2.0.0 payload matches its public pin.
 function ReleaseMetadataPolicy: String;
 begin
   Result :=
@@ -207,10 +207,12 @@ begin
     'if ($targetVersion -ceq ''2.0.0'') { ' +
     'if ($installedVersion -cnotin @(''1.1.4.0'', ''1.1.5.0'')) { return $false } ' +
     '} else { ' +
+    'if ($targetVersion -cin @(''2.0.2'', ''2.1.0'')) { ' +
+    '$pins = @{''2.0.0.0''=''94C1265B2D53887BC537EAB66B5C04196D87A1EDF013826661A29FDA8201298C''}; ' +
     'if ($targetVersion -ceq ''2.0.2'') { ' +
-    '$pins = @{''1.1.4.0''=''77F8A59A663471BE09EB69DD38F1B126A4E7AF79FA09E573A544C04948B5369E''; ' +
-    '''1.1.5.0''=''00912E56944F84B243ECF0F126CA2E67055F9BD3D1EAC98567E42636A198F826''; ' +
-    '''2.0.0.0''=''94C1265B2D53887BC537EAB66B5C04196D87A1EDF013826661A29FDA8201298C''}; ' +
+    '$pins[''1.1.4.0'']=''77F8A59A663471BE09EB69DD38F1B126A4E7AF79FA09E573A544C04948B5369E''; ' +
+    '$pins[''1.1.5.0'']=''00912E56944F84B243ECF0F126CA2E67055F9BD3D1EAC98567E42636A198F826''; ' +
+    '} else { $pins[''2.0.2.0'']=''3A7484BF9E8ACDE5F89230B5BCBFB195EE81FE12A45FBD63DF02B7D532488191'' }; ' +
     'if (-not $pins.ContainsKey($installedVersion) -or $pins[$installedVersion] -cne $installedHash) { return $false } ' +
     '} elseif ($targetVersion -cnotmatch ''\A(?:0|[1-9][0-9]{0,4})(?:\.(?:0|[1-9][0-9]{0,4})){2}\z'' -or ' +
     '$installedVersion -cnotmatch ''\A(?:0|[1-9][0-9]{0,4})(?:\.(?:0|[1-9][0-9]{0,4})){2}\.0\z'' -or $installedVersion -ceq ''2.0.1.0'' -or ' +

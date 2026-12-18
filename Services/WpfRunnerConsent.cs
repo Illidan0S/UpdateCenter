@@ -4,6 +4,7 @@ using System.Text;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
+using System.Windows.Threading;
 using UpdateCenter.Models;
 
 namespace UpdateCenter.Services;
@@ -26,6 +27,44 @@ internal sealed class WpfRunnerConsent : IRunnerConsent
             return window.ShowDialog() == true && !cancellationToken.IsCancellationRequested && HasInteractiveSession();
         }
         return dispatcher.CheckAccess() ? Show() : dispatcher.Invoke(Show);
+    }
+
+    // The SessionHelper owns the summary, never the child waiting on the consent pipe.
+    // ShowDialog pumps this STA's dispatcher without starting the main application.
+    internal static bool ConfirmSession(IReadOnlyList<RunnerPlanSnapshot> plans, CancellationToken token)
+    {
+        if (plans.Count is < 1 or > 2 || plans.Any(plan => plan.Interactive || plan.Recovery) ||
+            token.IsCancellationRequested || !HasInteractiveSession()) return false;
+        var frozen = plans.ToArray();
+        var accepted = false;
+        Exception? error = null;
+        var thread = new Thread(() =>
+        {
+            try
+            {
+                if (token.IsCancellationRequested || !HasInteractiveSession()) return;
+                var dialog = new RunnerConfirmationWindow(frozen);
+                var dispatcher = dialog.Dispatcher;
+                using var registration = token.Register(() =>
+                    dispatcher.BeginInvoke(DispatcherPriority.Send, new Action(dialog.Close)));
+                var monitor = new DispatcherTimer(DispatcherPriority.Normal) { Interval = TimeSpan.FromSeconds(1) };
+                monitor.Tick += (_, _) => { if (!HasInteractiveSession()) dialog.Close(); };
+                monitor.Start();
+                try
+                {
+                    accepted = !token.IsCancellationRequested && dialog.ShowDialog() == true;
+                }
+                finally { monitor.Stop(); }
+            }
+            catch (Exception ex) { error = ex; }
+            finally { Dispatcher.CurrentDispatcher.InvokeShutdown(); }
+        }) { IsBackground = true, Name = "SessionHelper consent" };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        thread.Join();
+        if (error is not null) throw new InvalidOperationException(LocalizationService.Text(
+            "Conferma locale non disponibile.", "Local confirmation unavailable."), error);
+        return accepted && !token.IsCancellationRequested && HasInteractiveSession();
     }
 
     internal static bool HasInteractiveSession()
@@ -175,7 +214,9 @@ internal static class RunnerConsentPresentation
 // System controls and colours keep this security prompt independent of main-window initialization.
 internal sealed class RunnerConfirmationWindow : Window
 {
-    internal RunnerConfirmationWindow(RunnerPlanSnapshot plan)
+    internal RunnerConfirmationWindow(RunnerPlanSnapshot plan) : this(new[] { plan }) { }
+
+    internal RunnerConfirmationWindow(IReadOnlyList<RunnerPlanSnapshot> plans)
     {
         Title = LocalizationService.Text("Update Center — autorizza il piano effettivo", "Update Center — authorize the effective plan");
         var area = SystemParameters.WorkArea;
@@ -197,14 +238,17 @@ internal sealed class RunnerConfirmationWindow : Window
         };
         var actions = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
         var cancel = new Button { Content = LocalizationService.Text("Annulla", "Cancel"), IsCancel = true, Padding = new Thickness(16, 8, 16, 8), Margin = new Thickness(8, 0, 0, 0) };
-        var confirm = new Button { Content = LocalizationService.Text("Autorizza questo batch", "Authorize this batch"), IsEnabled = false, Padding = new Thickness(16, 8, 16, 8) };
+        var confirm = new Button { Content = plans.Count == 1
+            ? LocalizationService.Text("Autorizza questo batch", "Authorize this batch")
+            : LocalizationService.Text("Autorizza entrambi i gruppi", "Authorize both batches"),
+            IsEnabled = false, Padding = new Thickness(16, 8, 16, 8) };
         acknowledgement.Checked += (_, _) => confirm.IsEnabled = true;
         acknowledgement.Unchecked += (_, _) => confirm.IsEnabled = false;
         confirm.Click += (_, _) => { if (acknowledgement.IsChecked == true) DialogResult = true; };
         cancel.Click += (_, _) => DialogResult = false;
         actions.Children.Add(confirm); actions.Children.Add(cancel);
         footer.Children.Add(acknowledgement); footer.Children.Add(actions); layout.Children.Add(footer);
-        var details = new TextBox { Text = RunnerConsentPresentation.Describe(plan), IsReadOnly = true,
+        var details = new TextBox { Text = string.Join(Environment.NewLine, plans.Select(RunnerConsentPresentation.Describe)), IsReadOnly = true,
             TextWrapping = TextWrapping.Wrap, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
             Background = SystemColors.WindowBrush, Foreground = SystemColors.WindowTextBrush };
         AutomationProperties.SetName(details, LocalizationService.Text("Piano effettivo e rischi", "Effective plan and risks"));

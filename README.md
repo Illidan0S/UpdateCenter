@@ -1,76 +1,52 @@
-# Update Center
+# Update Center 2.1.0
 
-**Update Center 2.0.2 · Release Candidate.** Questa build amplia gli aggiornamenti gestibili tramite WinGet e verifica quale copia riceverà l’aggiornamento. [Note in italiano e inglese](docs/RELEASE-2.0.2.md)
+Update Center riunisce in un’unica app per Windows gli aggiornamenti di programmi, driver e runtime. Scegli tu cosa installare e confermi il riepilogo prima di iniziare.
 
-[Compatibilità degli aggiornamenti interni dalle release pubbliche](docs/COMPATIBILITA-UPDATER-2.0.2.md)
+[Scarica Setup](https://github.com/Illidan0S/UpdateCenter/releases/download/v2.1.0/UpdateCenter-Setup-v2.1.0.exe) · [Scarica Portable](https://github.com/Illidan0S/UpdateCenter/releases/download/v2.1.0/UpdateCenter-v2.1.0-Portable.exe) · [Note di rilascio e checksum](https://github.com/Illidan0S/UpdateCenter/releases/tag/v2.1.0)
 
-Update Center è un’app desktop per Windows che riunisce aggiornamenti software, driver, runtime e informazioni hardware in un’unica interfaccia chiara. L’utente decide sempre cosa installare: nessun aggiornamento parte automaticamente.
+## Novità rispetto alla 2.0.2
 
-## Funzioni principali
+1. **Scansioni più rapide.** Update Center evita richieste duplicate a WinGet e risponde più rapidamente quando annulli una ricerca di Windows Update.
+2. **Motivi dei blocchi più chiari.** Fai clic sulla colonna **Stato** per leggere e copiare il motivo di un blocco.
+3. **Esiti più precisi.** La cronologia distingue gli aggiornamenti riusciti, falliti, bloccati o annullati da quelli in attesa di verifica o di riavvio.
+4. **Più sicurezza quando hai più copie di un’app.** Update Center ricontrolla la sorgente, il pacchetto e la copia scelta. Se cambiano, la conferma precedente perde validità.
+5. **Verifica dopo l’installazione.** Se la nuova versione appartiene a un’altra copia dell’app, l’aggiornamento resta da verificare.
+6. **Conferma sul PC remoto.** Per gli aggiornamenti in rete locale, chi usa il PC gestito può controllare software e driver in un unico riepilogo. Se il collegamento si interrompe, gli aggiornamenti ancora in attesa di autorizzazione restano fermi.
+7. **Dati più protetti.** Se un salvataggio si interrompe, Update Center recupera l’ultima copia valida disponibile di impostazioni e cronologia.
 
-- Aggiornamento controllato dei software tramite WinGet, con verifica più affidabile dell’installazione completata.
-- **Scegli copia** mostra le installazioni associate allo stesso ID WinGet. Indica versione, ambito e identificatore locale di ciascuna. Dopo la scelta e la verifica, spunta la riga per includerla nell’aggiornamento.
-- Per gli aggiornamenti MSI che cambiano codice prodotto, l’app può scaricare il pacchetto indicato da WinGet, verificarne lo SHA-256 e leggerne le regole di sostituzione durante la scansione. La rimozione della vecchia copia richiede una conferma esplicita.
-- Gestione sicura delle applicazioni aperte che bloccano un aggiornamento, con possibilità di chiuderle e riprovare.
-- Possibilità di continuare con l’installer normale quando serve un intervento dell’utente.
-- Ricerca di driver compatibili da fonti ufficiali e verificate.
-- Gestione più affidabile degli aggiornamenti di driver e chipset.
-- Diagnosi dei driver problematici segnalati da Gestione dispositivi.
-- Controllo e installazione dei runtime condivisi: DirectX, Visual C++, .NET, Vulkan, PhysX, WebView2 e altri.
-- Filtri per software, driver, runtime ed errori.
-- Riepilogo prima dell’installazione con spazio richiesto, alimentazione, riavvio e avvisi di sicurezza.
-- Classificazione precisa degli aggiornamenti WinGet: la conferma aggiuntiva viene richiesta solo quando l’installer compatibile dichiara la rimozione della versione precedente; errori temporanei e metadati non verificabili restano stati separati.
-- Pausa e ripresa di un gruppo di aggiornamenti, senza interrompere l’elemento già in installazione.
-- Inventario hardware con CPU, GPU, VRAM, RAM, Windows, driver principali e copia rapida delle informazioni.
-- Salute dello storage con unità fisiche, volumi associati, capacità, stato e temperatura quando disponibile.
-- Collegamento diretto a NVIDIA App o alla pagina ufficiale per i driver GPU NVIDIA.
-- Cronologia degli aggiornamenti, log locali e nessuna telemetria.
-- Messaggi più chiari e diagnostica più utile in caso di problemi.
-- Controllo automatico delle nuove versioni di Update Center con verifica SHA-256 e autosostituzione sicura anche della portable.
-- Gestione dei computer nella rete locale tramite modalità Controller e Agent, con autorizzazione dei dispositivi e revoca immediata dell’accesso.
-- Scansione e gestione remota degli aggiornamenti, con avanzamento e riepilogo separati per ciascun computer collegato.
+## Come aggiornare
 
-## Download
+Se usi la 2.0.2, apri **Impostazioni → Aggiornamenti di Update Center → Controlla ora** e conferma l’aggiornamento. Puoi passare direttamente alla 2.1.0 sia con Setup sia con Portable. Mantieni la stessa cartella, le impostazioni, la cronologia e le configurazioni di rete.
 
-Il candidato comprende `UpdateCenter-Setup-v2.0.2.exe`, `UpdateCenter-v2.0.2-Portable.exe`, i due checksum SHA-256 e il manifesto `UpdateCenter-v2.0.2-update.json`. I pacchetti usano la policy di distribuzione senza Authenticode del progetto. [Release pubbliche](https://github.com/Illidan0S/UpdateCenter/releases)
+## Prima installazione
 
-### Migrazione
+- **Setup** installa Update Center nel tuo profilo Windows e aggiunge il collegamento al menu Start.
+- **Portable** si avvia senza installazione. Salva il file in una cartella in cui puoi scrivere e tienilo lì per gli aggiornamenti successivi.
 
-Il client 2.0.0 corretto verifica che il manifesto e i digest appartengano alla release stabile ufficiale e alla copia installata. La 2.0.1 ritirata resta esclusa. Per provare il candidato prima della pubblicazione, verifica il checksum locale e avvia il Portable nello stesso profilo Windows. [Policy di aggiornamento](docs/CODE-SIGNING.md) · [Prove fisiche](docs/RC-2.0.2-PROVE-FISICHE.md)
+Entrambe le versioni includono .NET 10 e salvano i dati in `%LOCALAPPDATA%\UpdateCenter`. I file della 2.1.0 sono privi di firma digitale Authenticode. Scaricali dalla [pagina ufficiale su GitHub](https://github.com/Illidan0S/UpdateCenter/releases/tag/v2.1.0), dove trovi anche i checksum SHA-256.
 
-Impostazioni e cronologia rimangono in `%LOCALAPPDATA%\UpdateCenter` per lo stesso profilo Windows.
+## Come usare Update Center
 
-## Utilizzo
+1. Premi **Avvia scansione**.
+2. Apri **Aggiornamenti** e controlla le versioni proposte. Se hai più installazioni dello stesso programma, usa **Scegli copia** quando disponibile.
+3. Seleziona gli elementi che vuoi aggiornare e premi **Aggiorna selezionati**.
+4. Controlla il riepilogo e conferma. Puoi mettere in pausa la coda dopo l’elemento in corso.
+5. Apri **Cronologia** per controllare i risultati e gli eventuali passaggi ancora necessari.
 
-1. Avvia l’eseguibile standard o portable.
-2. Premi **Avvia scansione**.
-3. Apri **Aggiornamenti** e controlla gli elementi trovati.
-4. Seleziona solo quelli desiderati.
-5. Premi **Aggiorna selezionati** e conferma il riepilogo.
+## Altre funzioni
 
-L’app non riavvia il computer senza chiedere conferma.
+- Aggiornamenti software tramite WinGet e gestione dei programmi aperti che impediscono l’installazione.
+- Ricerca di driver compatibili e diagnosi dei problemi segnalati da Gestione dispositivi. BIOS, UEFI e firmware sono esclusi dall’installazione automatica.
+- Gestione dei runtime condivisi, tra cui Visual C++, .NET, DirectX e WebView2.
+- Riepilogo di processore, scheda video, memoria e stato delle unità di archiviazione.
+- Gestione dei PC in rete locale tramite Controller e Agent, con autorizzazione e revoca dei dispositivi.
 
-## Sicurezza e privacy
+## Requisiti e privacy
 
-- I software vengono aggiornati tramite WinGet.
-- I driver vengono proposti solo quando la fonte e la compatibilità sono verificabili.
-- BIOS, UEFI e firmware non vengono installati automaticamente.
-- I pacchetti driver esterni devono superare controlli di compatibilità, hash e firma.
-- I runtime installabili usano la normale selezione, conferma e cronologia degli aggiornamenti.
-- Nessuna telemetria e nessun dato personale vengono trasmessi dall’app.
-- Log e cronologia restano sul PC in `%LOCALAPPDATA%\UpdateCenter`.
+- Windows 10 o 11 a 64 bit, su edizioni e build compatibili, e connessione Internet.
+- [WinGet](https://learn.microsoft.com/it-it/windows/package-manager/winget/) per gli aggiornamenti dei programmi.
+- Privilegi di amministratore solo per le operazioni che li richiedono.
 
-## Requisiti
+Update Center conserva cronologia e log sul PC, non raccoglie telemetria e chiede conferma prima di riavviare Windows.
 
-- Per la linea 2.0 il target tecnico è Windows x64 dalla build 17763. Il Portable e l'eseguibile incluso nel Setup contengono il runtime .NET 10 Desktop. [Edizioni e build ammesse](https://github.com/Illidan0S/UpdateCenter/releases/tag/v2.0.0)
-- L’app ammette WinGet `v1.29.290`, `v1.30.300` e `v1.30.310`. Per le patch stabili successive a `1.29.290` del ramo 1.29 e a `1.30.310` del ramo 1.30 controlla sul PC le opzioni esposte dal client Microsoft. Un cambio di versione dopo il consenso richiede una nuova scansione e conferma. [Requisiti WinGet](https://learn.microsoft.com/en-us/windows/package-manager/winget/)
-- Connessione Internet.
-- Privilegi di amministratore solo per gli elementi che li richiedono.
-
-Avvio e scansione sono stati osservati su Windows 11 Pro Insider x64, build 26320. Le release stabili di Windows 11 in servizio e le edizioni Windows 10 LTSC elencate da Microsoft per .NET 10 sono piattaforme da validare sul candidato. Restano aperte anche le prove di UAC con runner elevato, installazione driver WUA e ciclo Setup/Portable. [Matrice di compatibilità](docs/M8-RELEASE-READINESS.md#compatibilità-attuale) · [Sistemi supportati da .NET 10](https://github.com/dotnet/core/blob/main/release-notes/10.0/supported-os.md)
-
-## Licenza e sviluppo
-
-Il progetto è distribuito con licenza [MIT](LICENSE).
-
-Per compilare i sorgenti serve .NET SDK 10 stabile. Le istruzioni per compilazione, test, creazione del Setup e pubblicazione sono disponibili nella [guida di sviluppo](docs/SVILUPPO.md).
+[Licenza MIT](LICENSE) · [Guida per gli sviluppatori](docs/SVILUPPO.md)

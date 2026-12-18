@@ -36,6 +36,28 @@ internal static class CoverageInventory
         return done.Task;
     }
 
+    // ScanAsync can complete even when its software provider failed.
+    internal static async Task<MainViewModel> ScanCheckedAsync(ScanServices providers)
+    {
+        bool softwareCompleted = false;
+        var vm = new MainViewModel(providers with
+        {
+            Software = async (first, second, token) =>
+            {
+                var result = await providers.Software(first, second, token);
+                softwareCompleted = true;
+                return result;
+            }
+        });
+        LocalizationService.Initialize(vm.Settings.LanguageMode);
+        var started = DateTime.UtcNow;
+        await vm.ScanAsync();
+        if (!softwareCompleted) throw new InvalidDataException("Software inventory unavailable.");
+        if (vm.Progress != 100 || vm.Settings.LastScanUtc is null || vm.Settings.LastScanUtc < started)
+            throw new InvalidOperationException("The scan did not complete.");
+        return vm;
+    }
+
     private static async Task CaptureAsync(string? offersPath, string? catalogRoot)
     {
         var production = Path.GetFullPath(AppPaths.ResolveDefaultRoot());
@@ -80,98 +102,115 @@ internal static class CoverageInventory
             createGuard: read => WinGetScopeGuard.Native(read, ReadManifest));
         var software = new WinGetService(ScanRead, safety);
         var providers = ScanServices.Create() with { Software = software.ScanAsync };
-        var vm = new MainViewModel(providers);
-        LocalizationService.Initialize(vm.Settings.LanguageMode);
         var started = DateTime.UtcNow;
-        await vm.ScanAsync();
-        if (vm.Progress != 100 || vm.Settings.LastScanUtc is null || vm.Settings.LastScanUtc < started)
-            throw new InvalidOperationException("The scan did not complete.");
+        var vm = await ScanCheckedAsync(providers);
         var items = vm.Updates.ToArray();
         if (frozenIds is not null && (items.Length != frozenIds.Count || !frozenIds.SetEquals(items.Select(x => x.Id))))
             throw new InvalidDataException("The resolved candidates differ from the frozen inventory.");
         var checks = new List<object>();
         var simulated = 0;
+        var simulatedPortable = 0;
         var admitted = 0;
         var admittedAfterChoice = 0;
         var guard = WinGetScopeGuard.Native(ReadOnlyCommand, ReadManifest);
         foreach (var item in items)
         {
-            bool? passed = null;
-            bool? simulatedDispatch = null;
-            string? refusal = null;
-            if (item.CanInstall && item.Source == "winget" && item.Kind != UpdateKind.Driver)
+            var observation = await MeasureAsync(item, vm.Settings.SilentSoftwareInstall, guard, ReadOnlyCommand);
+            if (observation.PreflightAdmitted == true) admitted++;
+            if (observation.SimulatedDispatch == true)
             {
-                var plan = ElevatedUpdateRunner.ToPlanItem(item);
-                var failure = await guard.ValidateAsync(plan, default, WinGetService.BuildOperationArguments(plan, vm.Settings.SilentSoftwareInstall));
-                passed = failure is null;
-                refusal = failure?.StandardError;
-                if (passed == true && plan.PackageOperation == PackageOperations.Upgrade && plan.WinGetBinding?.CopySelection is null &&
-                    !await WinGetService.HasSingleInventoryRowAsync(plan, ReadOnlyCommand, CancellationToken.None))
-                {
-                    passed = false;
-                    refusal = "WinGet no longer reports exactly one inventory row for this package.";
-                }
-                if (passed == true && plan.WinGetBinding?.IsAlternative == true &&
-                    !await guard.AlternativeDispatchStillCurrentAsync(plan, CancellationToken.None))
-                {
-                    passed = false;
-                    refusal = "The alternative no longer applies to the same installed copy.";
-                }
-                if (passed == true && plan.WinGetBinding?.Portable is not null)
-                {
-                    var argv = WinGetService.BuildOperationArguments(plan, vm.Settings.SilentSoftwareInstall);
-                    // Only the exact approved argv is intercepted. Every other call goes through the read-only allowlist.
-                    Task<ProcessResult> Simulate(IReadOnlyList<string> args, CancellationToken ct, TimeSpan timeout)
-                    {
-                        if (!args.SequenceEqual(argv)) return ReadOnlyCommand(args, ct, timeout);
-                        simulatedDispatch = true;
-                        return Task.FromResult(new ProcessResult(0, "Simulated native dispatch", ""));
-                    }
-                    var result = await WinGetService.ExecutePinnedAsync(plan, argv, CancellationToken.None,
-                        TimeSpan.FromSeconds(90), Simulate, guard);
-                    passed = result.Success && simulatedDispatch == true;
-                    if (passed == true) simulated++;
-                    else refusal = result.StandardError;
-                }
-                if (passed == true) admitted++;
+                simulated++;
+                if (item.WinGetBinding?.Portable is not null) simulatedPortable++;
             }
             var choices = new List<object>();
             var anyChoicePassed = false;
             foreach (var choice in item.CopyChoices)
             {
-                var choicePassed = false;
+                Observation choiceResult = new();
                 var reason = choice.BlockReason;
                 if (choice.Eligible)
                 {
                     var chosen = await software.SelectCopyAsync(item, choice, CancellationToken.None, vm.Settings.SilentSoftwareInstall);
                     if (chosen?.CanInstall == true && chosen.WinGetBinding?.CopySelection is not null)
                     {
-                        var plan = ElevatedUpdateRunner.ToPlanItem(chosen);
-                        var failure = await guard.ValidateAsync(plan, default, WinGetService.BuildOperationArguments(plan, vm.Settings.SilentSoftwareInstall));
-                        choicePassed = failure is null && await guard.SelectedDispatchStillCurrentAsync(plan, CancellationToken.None);
-                        reason = failure?.StandardError ?? "";
-                        if (!choicePassed && reason.Length == 0) reason = "The selected installation changed before dispatch.";
+                        choiceResult = await MeasureAsync(chosen, vm.Settings.SilentSoftwareInstall, guard, ReadOnlyCommand);
+                        reason = choiceResult.PreflightReason ?? choiceResult.DispatchReason ?? "";
                     }
                     else reason = "Selection could not be bound to a current registration.";
                 }
-                anyChoicePassed |= choicePassed;
+                anyChoicePassed |= choiceResult.PreflightAdmitted == true;
                 choices.Add(new { choice.Name, choice.Scope, choice.Architecture, choice.InstalledVersion, choice.AvailableVersion,
-                    choice.LocalId, choice.Eligible, PreflightAdmitted = choicePassed, Reason = reason });
+                    choice.LocalId, choice.Eligible, choiceResult.PreflightAdmitted, choiceResult.DispatchChecksPassed,
+                    choiceResult.SourceVerified, choiceResult.SimulatedDispatch, Reason = reason });
             }
-            if (passed != true && anyChoicePassed) admittedAfterChoice++;
+            if (observation.PreflightAdmitted != true && anyChoicePassed) admittedAfterChoice++;
             checks.Add(new { item.Id, item.InstalledVersion, item.AvailableVersion, item.Status, item.CanInstall, item.IsSelected,
-                item.RequiresRiskConfirmation, item.WinGetClientVersion, item.WinGetClientIssue, item.ResultDetails, PreflightAdmitted = passed,
-                PreflightReason = refusal, SimulatedDispatch = simulatedDispatch, InspectedMsi = item.WinGetBinding?.MsiMajorUpgrade, CopyChoices = choices });
+                item.RequiresRiskConfirmation, ConsentGranted = (bool?)null, item.WinGetClientVersion, item.WinGetClientIssue,
+                item.ResultDetails, observation.PreflightAdmitted, observation.PreflightReason, observation.DispatchChecksPassed,
+                observation.DispatchReason, observation.SourceVerified, observation.SimulatedDispatch, FinalVerification = (bool?)null,
+                InspectedMsi = item.WinGetBinding?.MsiMajorUpgrade, CopyChoices = choices });
         }
         var report = new { StartedUtc = started, ManifestSnapshot = catalogRoot is null ? null : Path.GetFullPath(catalogRoot), FrozenOffersSha256 = offersPath is null ? null :
             Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(offersPath))), Detected = items.Length, Selectable = items.Count(x => x.CanInstall),
             Preselected = vm.SelectedCount, WinGetPreflightPassed = admitted, AdditionalPackagesAfterChoice = admittedAfterChoice,
-            TotalAfterChoice = admitted + admittedAfterChoice, SimulatedPortableDispatches = simulated, Installations = 0, vm.StatusText, vm.CurrentItemText, Items = checks };
+            TotalAfterChoice = admitted + admittedAfterChoice, SimulatedDispatches = simulated,
+            SimulatedPortableDispatches = simulatedPortable, Installations = 0, vm.StatusText, vm.CurrentItemText, Items = checks };
         var directory = Path.GetFullPath("_output/coverage");
         Directory.CreateDirectory(directory);
         var output = Path.Combine(directory, $"inventory-{started:yyyyMMdd-HHmmssfff}.json");
         File.WriteAllText(output, JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }));
         Console.WriteLine($"Detected {report.Detected}; selectable {report.Selectable}; WinGet preflight admitted {admitted}; additional after choice {admittedAfterChoice}. {output}");
+    }
+
+    internal sealed record Observation(bool? PreflightAdmitted = null, string? PreflightReason = null,
+        bool? DispatchChecksPassed = null, string? DispatchReason = null, bool? SimulatedDispatch = null,
+        bool? SourceVerified = null);
+
+    // All reads are injected. A simulation may record exactly one pinned command, never run it.
+    internal static async Task<Observation> MeasureAsync(UpdateItem item, bool silent, WinGetScopeGuard guard,
+        WinGetCommand read)
+    {
+        if (!item.CanInstall || item.Source != "winget" || item.Kind == UpdateKind.Driver) return new();
+        var plan = ElevatedUpdateRunner.ToPlanItem(item);
+        var argv = WinGetService.BuildOperationArguments(plan, silent);
+        var failure = await guard.ValidateAsync(plan, default, argv);
+        if (failure is not null) return new(false, failure.StandardError);
+
+        if (plan.PackageOperation != PackageOperations.Upgrade) return new(true);
+        if (plan.WinGetBinding?.CopySelection is not null)
+        {
+            if (!await guard.SelectedDispatchStillCurrentAsync(plan, default))
+                return new(true, DispatchChecksPassed: false, DispatchReason: "The selected installation changed before dispatch.");
+        }
+        else if (!await WinGetService.HasSingleInventoryRowAsync(plan, read, default))
+            return new(true, DispatchChecksPassed: false, DispatchReason: "Expected exactly one installed copy.");
+
+        bool intercepted = false, sourceChecked = false;
+        Task<ProcessResult> ReadCheck(IReadOnlyList<string> args, CancellationToken ct, TimeSpan timeout)
+        {
+            if (args[0] is "upgrade" or "install" && args is not [_, "--help"])
+                throw new InvalidOperationException("Unexpected operation in dispatch checks.");
+            return read(args, ct, timeout);
+        }
+        Task<ProcessResult> Intercept(IReadOnlyList<string> args, CancellationToken ct, TimeSpan timeout)
+        {
+            if (!args.SequenceEqual(argv)) return ReadCheck(args, ct, timeout);
+            if (intercepted) throw new InvalidOperationException("Duplicate simulated dispatch.");
+            intercepted = true;
+            return Task.FromResult(new ProcessResult(0, "Simulated dispatch", ""));
+        }
+        Task<ProcessResult> CheckedRead(IReadOnlyList<string> args, CancellationToken ct, TimeSpan timeout)
+        {
+            if (!args.SequenceEqual(argv)) return ReadCheck(args, ct, timeout);
+            sourceChecked = true;
+            return WinGetCommunitySource.DispatchAsync(Intercept, args, ct, timeout);
+        }
+
+        var result = await WinGetService.ExecutePinnedAsync(plan, argv, default,
+            TimeSpan.FromSeconds(90), CheckedRead, guard);
+        var dispatched = result.Success && intercepted;
+        return new(true, DispatchChecksPassed: dispatched, DispatchReason: dispatched ? null : result.StandardError,
+            SimulatedDispatch: dispatched, SourceVerified: sourceChecked ? intercepted : null);
     }
 
     private static Task<ProcessResult> ReadOnlyCommand(IReadOnlyList<string> args, CancellationToken token, TimeSpan timeout)

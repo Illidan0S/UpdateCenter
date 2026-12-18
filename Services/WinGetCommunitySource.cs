@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Security.Cryptography;
 using System.Text.Json;
 
 namespace UpdateCenter.Services;
@@ -48,18 +49,40 @@ internal static class WinGetCommunitySource
         return await run(argv, token, timeout).ConfigureAwait(false);
     }
 
-    private static async Task<bool> VerifyAsync(WinGetCommand read, CancellationToken token)
+    // A custom alias can be rebound. Retain only a digest of its configuration,
+    // never the endpoint, source data or credentials in the plan or diagnostics.
+    internal static async Task<string?> FingerprintAsync(string source, WinGetCommand read, CancellationToken token)
     {
-        try
+        token.ThrowIfCancellationRequested();
+        if (string.IsNullOrWhiteSpace(source) || WinGetScopeGuard.IsOfficialSource(source)) return null;
+        return await ReadExportAsync<string?>(source, read, token, null, root =>
         {
-            var result = await read(["source", "export", "--name", "winget", "--disable-interactivity", "--nowarn"],
-                token, TimeSpan.FromSeconds(15)).ConfigureAwait(false);
-            if (!result.Success || result.StandardOutput.Length > 16 * 1024) return false;
-            using var document = JsonDocument.Parse(result.StandardOutput);
-            var root = document.RootElement;
-            if (root.ValueKind != JsonValueKind.Object ||
-                root.EnumerateObject().Select(p => p.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != root.EnumerateObject().Count())
-                return false;
+            string? Field(string key) => root.TryGetProperty(key, out var field) && field.ValueKind == JsonValueKind.String
+                ? field.GetString() : null;
+            static bool Missing(string? text) => string.IsNullOrWhiteSpace(text) || text.Any(char.IsControl);
+            var type = Field("Type");
+            var arg = Field("Arg");
+            var identifier = Field("Identifier");
+            var data = Field("Data");
+            if (!source.Equals(Field("Name"), StringComparison.OrdinalIgnoreCase) ||
+                Missing(type) || Missing(arg) || Missing(identifier) ||
+                root.TryGetProperty("Data", out _) && (data is null || data.Any(char.IsControl)) ||
+                !root.TryGetProperty("TrustLevel", out var trust) || trust.ValueKind != JsonValueKind.Array)
+                return null;
+            var levels = new SortedSet<string>(StringComparer.Ordinal);
+            foreach (var level in trust.EnumerateArray())
+            {
+                if (level.ValueKind != JsonValueKind.String || level.GetString() is not { } value ||
+                    Missing(value) || !levels.Add(value)) return null;
+            }
+            var bytes = JsonSerializer.SerializeToUtf8Bytes(new { name = source.ToUpperInvariant(), type, arg, identifier, data, levels });
+            return Convert.ToHexString(SHA256.HashData(bytes));
+        }).ConfigureAwait(false);
+    }
+
+    internal static Task<bool> VerifyAsync(WinGetCommand read, CancellationToken token) =>
+        ReadExportAsync("winget", read, token, false, static root =>
+        {
             bool Has(string key, string value) => root.TryGetProperty(key, out var field) &&
                 field.ValueKind == JsonValueKind.String && field.GetString() == value;
             return Has("Name", "winget") && Has("Type", "Microsoft.PreIndexed.Package") &&
@@ -67,11 +90,28 @@ internal static class WinGetCommunitySource
                 root.TryGetProperty("TrustLevel", out var trust) && trust.ValueKind == JsonValueKind.Array &&
                 trust.EnumerateArray().Any(x => x.ValueEquals("StoreOrigin")) &&
                 trust.EnumerateArray().Any(x => x.ValueEquals("Trusted"));
+        });
+
+    private static async Task<T> ReadExportAsync<T>(string source, WinGetCommand read, CancellationToken token,
+        T invalid, Func<JsonElement, T> inspect)
+    {
+        try
+        {
+            var result = await read(["source", "export", "--name", source, "--disable-interactivity", "--nowarn"],
+                token, TimeSpan.FromSeconds(15)).ConfigureAwait(false);
+            token.ThrowIfCancellationRequested();
+            if (!result.Success || result.StandardOutput.Length > 16 * 1024) return invalid;
+            using var document = JsonDocument.Parse(result.StandardOutput);
+            var root = document.RootElement;
+            if (root.ValueKind != JsonValueKind.Object ||
+                root.EnumerateObject().Select(p => p.Name).Distinct(StringComparer.OrdinalIgnoreCase).Count() != root.EnumerateObject().Count())
+                return invalid;
+            return inspect(root);
         }
         catch (Exception ex) when (ex is JsonException or TimeoutException or InvalidOperationException or Win32Exception or IOException)
         {
             token.ThrowIfCancellationRequested();
-            return false;
+            return invalid;
         }
     }
 }

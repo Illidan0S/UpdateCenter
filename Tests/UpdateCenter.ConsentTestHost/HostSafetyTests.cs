@@ -17,11 +17,22 @@ internal static class HostSafetyTests
             "COM activation must be rejected");
         SafetyGuard.Verify();
         Console.WriteLine("PASS compiled host has no native provider or forbidden direct API calls");
+        WinGetCommand neverRun = (_, _, _) => throw new InvalidOperationException("Command override was executed");
+        var target = ScenarioSession.Software();
+        var guard = new WinGetScopeGuard();
+        var binding = new WinGetScopeBinding("user", "fixture", "fixture", "1", "fixture", "msi", "x64", "fixture");
         foreach (var action in new Action[] {
             () => ElevatedUpdateRunner.RunWithConsentChannel("never-open", false, "never-connect", 0, 0),
             () => ReadOnlyProcess.Start(new System.Diagnostics.ProcessStartInfo("never-execute")),
             () => ProcessRunner.RunAsync("never-execute", []).GetAwaiter().GetResult(),
             () => WinGetService.Upgrade(new PlanItem(), true),
+            () => WinGetService.Upgrade(target, true, neverRun, guard),
+            () => WinGetService.Install(target, true, neverRun),
+            () => WinGetService.RunInteractive(target, neverRun, guard),
+            () => guard.VerifyAsync(target).GetAwaiter().GetResult(),
+            () => WinGetApplicabilityStore.RecordNotApplicable(target),
+            () => WinGetScopeGuard.RequiresMachineMsiProperty(binding),
+            () => WinGetDependencyPolicy.Read("fixture"),
             () => WindowsUpdateService.InstallDriver(new PlanItem(), (_, _) => {}),
             () => OfficialDriverPackageService.Install(new PlanItem(), (_, _) => {}) })
         {
@@ -29,6 +40,17 @@ internal static class HostSafetyTests
             catch (NativeOperationBlockedException) { }
         }
         Console.WriteLine("PASS native entry points fail closed (no process, provider or download)");
+        var bound = ScenarioSession.Software();
+        bound.WinGetBinding = binding;
+        var verification = ScenarioSession.Software();
+        verification.WinGetVerification = new("old", "new", "user", "x64", "fixture", "fixture", "1.0", "2.0");
+        foreach (var unsupported in new[] { bound, verification })
+        {
+            try { RunnerPlanSnapshot.Create(new UpdatePlan { Items = [unsupported] }, false); }
+            catch (InvalidOperationException ex) when (ex is not NativeOperationBlockedException) { continue; }
+            throw new InvalidOperationException("Unsupported WinGet binding accepted");
+        }
+        Console.WriteLine("PASS scope and verification bindings rejected before presentation");
         Check(AppPaths.DataDirectory != AppPaths.ResolveDefaultRoot() &&
             Guid.TryParseExact(Path.GetFileName(AppPaths.DataDirectory), "N", out _), "Data root is not isolated");
         Console.WriteLine("PASS mandatory GUID data isolation");

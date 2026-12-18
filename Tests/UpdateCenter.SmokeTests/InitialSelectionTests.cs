@@ -5,7 +5,9 @@ using UpdateCenter.ViewModels;
 
 internal static class InitialSelectionTests
 {
-    internal static Task RunAsync()
+    internal static Task RunAsync() => OnDispatcherAsync(Exercise);
+
+    internal static Task OnDispatcherAsync(Func<Task> exercise)
     {
         var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var thread = new Thread(() =>
@@ -13,7 +15,7 @@ internal static class InitialSelectionTests
             var dispatcher = Dispatcher.CurrentDispatcher;
             dispatcher.InvokeAsync(async () =>
             {
-                try { await Exercise(); done.SetResult(); }
+                try { await exercise(); done.SetResult(); }
                 catch (Exception ex) { done.SetException(ex); }
                 finally { dispatcher.BeginInvokeShutdown(DispatcherPriority.Background); }
             });
@@ -28,7 +30,7 @@ internal static class InitialSelectionTests
         IsSelected = false, RequiresRiskConfirmation = risk, CanInstall = !blocked
     };
 
-    private static ScanServices Sources(IReadOnlyList<UpdateItem> items) => new(
+    internal static ScanServices Sources(IReadOnlyList<UpdateItem> items) => new(
         (_, _, _) => Task.FromResult(items),
         _ => Task.FromResult(new QuickHardwareSnapshot(new HardwareScanResult(), new StorageHealthScanResult())),
         _ => Task.FromResult(new HardwareScanResult()),

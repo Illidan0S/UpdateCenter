@@ -115,9 +115,11 @@ internal static class WinGetClientCompatibilityTests
             }
             throw new InvalidOperationException("Unexpected capability query for an installation: " + string.Join(' ', args));
         }
-        var guard = new WinGetScopeGuard(Read, (_, _, _) => throw new InvalidOperationException("Fresh install manifest"),
+        const string manifest = "PackageIdentifier: Fixture.Runtime\nPackageVersion: 2.0\nInstallerType: exe\nInstallers:\n- Architecture: x64\n";
+        var guard = new WinGetScopeGuard(Read, (_, _, _) => Task.FromResult<string?>(manifest),
             () => "", (_, _) => "", "x64");
         var plan = new PlanItem { Id = "Fixture.Runtime", Name = "Runtime", Source = "winget", AvailableVersion = "2.0",
+            UnboundManifestSha256 = WinGetScopeGuard.Digest(manifest),
             PackageOperation = PackageOperations.Install, WinGetClientVersion = version, Kind = nameof(UpdateKind.Software) };
         Check(await guard.ValidateAsync(plan) is null && probes.SequenceEqual(new[] { "install" }),
             "A fresh runtime installation preflight depended on list or upgrade capabilities.");
@@ -240,6 +242,9 @@ internal static class WinGetClientCompatibilityTests
             if (args.Contains("Fixture.Bound") && args.Contains("--details")) return Task.FromResult(new ProcessResult(0,
                 "Bound [Fixture.Bound]\nVersion: 1.0\nLocal Identifier: ARP\\User\\X64\\Fixture Bound\n" +
                 "Installed Scope: user\nInstalled Architecture: x64\nInstaller Category: exe\n", ""));
+            if (args.Contains("Fixture.Runtime") && args.Contains("--details")) return Task.FromResult(new ProcessResult(0,
+                "Runtime [Fixture.Runtime]\nVersion: 1.0\nLocal Identifier: ARP\\User\\X64\\Runtime\n" +
+                "Installed Scope: user\nInstalled Architecture: x64\nInstaller Category: exe\n", ""));
             if (args.Contains("--id")) return Task.FromResult(new ProcessResult(0, "", ""));
             if (args[0] == "upgrade")
             {
@@ -251,7 +256,9 @@ internal static class WinGetClientCompatibilityTests
             return Task.FromResult(new ProcessResult(0, rows, ""));
         }
         static string Manifest(string id, string target) => $"PackageIdentifier: {id}\nPackageVersion: {target}\n" +
-            $"InstallerType: {(id == "Fixture.Bound" ? "nullsoft" : "exe")}\nScope: user\nUpgradeBehavior: install\n" +
+            // Runtime has a known registration but no scope-specific installer.
+            $"InstallerType: {(id == "Fixture.Bound" ? "nullsoft" : "exe")}\n" +
+            (id == "Fixture.Runtime" ? "" : "Scope: user\n") + "UpgradeBehavior: install\n" +
             "ElevationRequirement: elevationProhibited\nInstallers:\n- Architecture: x64\n" +
             "  InstallerUrl: https://example.invalid/installer.exe\n  InstallerSha256: " + new string('A', 64) + "\n";
         var safety = new WinGetManifestSafetyService((id, target, _) => Task.FromResult(
@@ -268,7 +275,8 @@ internal static class WinGetClientCompatibilityTests
         available = true;
         commands.Clear();
         var recovered = await scanner.ScanAsync(false, default);
-        Check(recovered.Single(x => x.Id == "Fixture.Runtime").CanInstall &&
+        Check(recovered.Single(x => x.Id == "Fixture.Runtime") is
+                { CanInstall: true, WinGetBinding: null, UnboundIdentitySha256: not null } &&
             recovered.Single(x => x.Id == "Fixture.Bound") is { CanInstall: true, WinGetBinding: not null } &&
             !recovered.Single(x => x.Id == "Fixture.Duplicate").CanInstall &&
             recovered.All(x => x.WinGetClientIssue.Length == 0) && commands.Order().SequenceEqual(new[] { "list", "upgrade" }),
@@ -494,6 +502,8 @@ internal static class WinGetClientCompatibilityTests
         var f = new Fixture(ServicedClient) { AdvertiseContract = true };
         var row = f.Proposal();
         row.UnboundManifestSha256 = WinGetScopeGuard.Digest(f.CurrentManifest);
+        Check(await f.Validate(ElevatedUpdateRunner.ToPlanItem(row)) is not null, "A manifest alone authorized a different copy.");
+        row.UnboundIdentitySha256 = f.LocalDigest();
         var plan = new RunnerPlanItem(ElevatedUpdateRunner.ToPlanItem(row)).ToPlanItem();
         Check(await f.Validate(plan) is null, "Unchanged unbound recipe failed preflight.");
         f.CurrentManifest = f.CurrentManifest.Replace("installer.exe", "other.exe");
@@ -519,6 +529,7 @@ internal static class WinGetClientCompatibilityTests
             """;
 
         public string CurrentManifest { get; set; } = Manifest;
+        public string LocalDigest() => Guard().UnboundIdentityDigest(new(Name, LocalVersion, LocalId, "user", "x64", Category));
         public Task<ProcessResult?> Validate(PlanItem plan) => Guard().ValidateAsync(plan);
         public string Client { get; set; } = client;
         public string Category { get; set; } = "exe";

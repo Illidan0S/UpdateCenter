@@ -2,19 +2,14 @@ using System.IO.Pipes;
 using System.Security.Principal;
 using UpdateCenter.Contracts;
 using UpdateCenter.Core;
-using UpdateCenter.Models;
 using UpdateCenter.Services;
 
-if (args.Length == 2 &&
-    (args[0].Equals("--update-runner-admin", StringComparison.OrdinalIgnoreCase) ||
-     args[0].Equals("--update-runner-user", StringComparison.OrdinalIgnoreCase)))
-{
-    var requireAdministrator = args[0].Equals("--update-runner-admin", StringComparison.OrdinalIgnoreCase);
-    return ElevatedUpdateRunner.Run(args[1], requireAdministrator);
-}
+if (args is ["--update-runner-admin" or "--update-runner-user", ..])
+    return SessionConsent.RunRunner(args);
 
-var pipeIndex = Array.FindIndex(args, x => x.Equals("--pipe", StringComparison.OrdinalIgnoreCase));
-if (pipeIndex < 0 || pipeIndex + 1 >= args.Length || string.IsNullOrWhiteSpace(args[pipeIndex + 1]))
+const string prefix = "UpdateCenter.Agent.Helper.v1.";
+if (args is not ["--pipe", var pipeName] || !pipeName.StartsWith(prefix, StringComparison.Ordinal) ||
+    !Guid.TryParseExact(pipeName[prefix.Length..], "N", out _))
 {
     Console.Error.WriteLine("Uso: UpdateCenter.SessionHelper --pipe NOME_PIPE");
     return 2;
@@ -26,33 +21,15 @@ try
     LocalizationService.Initialize(settings.LanguageMode);
     await using var pipe = new NamedPipeClientStream(
         ".",
-        args[pipeIndex + 1],
+        pipeName,
         PipeAccessRights.ReadWrite,
         PipeOptions.Asynchronous,
         TokenImpersonationLevel.Identification,
         HandleInheritability.None);
     using var timeout = new CancellationTokenSource(TimeSpan.FromHours(2));
     await pipe.ConnectAsync(timeout.Token);
-    var request = await PipeJsonProtocol.ReadAsync<SessionHelperRequest>(pipe, timeout.Token);
-
-    if (request.Command.Equals(SessionHelperCommands.Scan, StringComparison.Ordinal))
-    {
-        var result = await new HeadlessScanService().ScanAsync(request.Scan ?? new ScanRequest(), timeout.Token);
-        await PipeJsonProtocol.WriteAsync(pipe, new SessionHelperResponse
-        {
-            IsFinal = true,
-            Success = true,
-            ScanResult = result,
-            Message = "Scansione locale completata."
-        }, timeout.Token);
-        return 0;
-    }
-
-    if (!request.Command.Equals(SessionHelperCommands.Install, StringComparison.Ordinal))
-        throw new InvalidDataException("Comando Session Helper non riconosciuto.");
-
-    var updates = request.Updates.Select(MapUpdate).ToList();
-    if (updates.Count == 0) throw new InvalidDataException("Nessun aggiornamento valido ricevuto.");
+    var updates = await SessionUpdateBridge.ReceiveAsync(pipe, timeout.Token);
+    if (updates is null) return 0;
     var startedUtc = DateTime.UtcNow;
     var writeGate = new object();
     void Send(SessionHelperResponse response)
@@ -61,10 +38,10 @@ try
             PipeJsonProtocol.WriteAsync(pipe, response, timeout.Token).GetAwaiter().GetResult();
     }
 
-    var resultStatus = await new UpdateCoordinator().RunAsync(
+    var resultStatus = await SessionConsent.RunAsync(
+        pipe,
         updates,
         settings,
-        new UpdatePauseController(),
         progress => Send(new SessionHelperResponse
         {
             IsFinal = false,
@@ -78,6 +55,12 @@ try
             RestartRequired = progress.RestartRequired
         }),
         timeout.Token);
+
+    if (resultStatus is null)
+    {
+        Send(new SessionHelperResponse { IsFinal = true, Success = false, Phase = "consent-cancelled" });
+        return 3;
+    }
 
     var remoteResult = new RemoteUpdateResult
     {
@@ -118,37 +101,4 @@ catch (Exception ex)
     LogService.Write("Session Helper interrotto.", ex);
     Console.Error.WriteLine(ex.Message);
     return 1;
-}
-
-static UpdateItem MapUpdate(RemoteUpdateItem item)
-{
-    if (!Enum.TryParse<UpdateKind>(item.Kind, ignoreCase: true, out var kind))
-        throw new InvalidDataException($"Tipo aggiornamento non valido: {item.Kind}.");
-    return new UpdateItem
-    {
-        Id = item.Id,
-        Name = item.Name,
-        Kind = kind,
-        Publisher = item.Publisher,
-        InstalledVersion = item.InstalledVersion,
-        AvailableVersion = item.AvailableVersion,
-        Source = item.Source,
-        PackageOperation = item.PackageOperation,
-        WinGetClientVersion = item.WinGetClientVersion,
-        CanInstall = item.CanInstall,
-        RequiresRestart = item.RequiresRestart,
-        RequiresRiskConfirmation = item.RequiresRiskConfirmation,
-        HasUnverifiedInstallerMetadata = item.HasUnverifiedInstallerMetadata,
-        WindowsUpdateId = item.WindowsUpdateId,
-        WindowsUpdateRevision = item.WindowsUpdateRevision,
-        WindowsUpdateServerSelection = item.WindowsUpdateServerSelection,
-        WindowsUpdateServiceId = item.WindowsUpdateServiceId,
-        DriverInstallMode = item.DriverInstallMode,
-        OfficialReleasePageUrl = item.OfficialReleasePageUrl,
-        OfficialDownloadUrl = item.OfficialDownloadUrl,
-        ExpectedSha256 = item.ExpectedSha256,
-        ExpectedSignerSubjects = item.ExpectedSignerSubjects.ToList(),
-        DriverPackageType = item.DriverPackageType,
-        CompatibleHardwareIds = item.CompatibleHardwareIds.ToList()
-    };
 }

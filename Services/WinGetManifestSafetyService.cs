@@ -61,6 +61,7 @@ internal sealed partial class WinGetManifestSafetyService
                     item.WinGetBinding = null;
                     item.WinGetVerification = null;
                     item.UnboundManifestSha256 = null;
+                    item.UnboundIdentitySha256 = null;
                     if (item.CanInstall && item.PackageOperation == PackageOperations.Upgrade &&
                         WinGetService.ValidateTarget(ElevatedUpdateRunner.ToPlanItem(item)) is { } invalid)
                     {
@@ -94,17 +95,42 @@ internal sealed partial class WinGetManifestSafetyService
                     }
 
                     string? unboundTechnologyReason = null;
+                    string? observedIdentity = null;
                     if (item.CanInstall && inspection.Manifest is { } manifest)
                     {
                         var guard = GuardFor(execute);
                         try
                         {
                             WinGetScopeGuard.InstalledIdentity? observed = null;
-                            var binding = await guard.PrepareAsync(item, manifest, cancellationToken, identity => observed = identity);
+                            var conflict = false;
+                            var binding = await guard.PrepareAsync(item, manifest, cancellationToken,
+                                identity => observed = identity, () => conflict = true);
+                            // Contradictory details are not merely missing scope data.
+                            // Do not turn them into an unbound or alternative offer.
+                            if (conflict)
+                            {
+                                item.CanInstall = false;
+                                item.IsSelected = false;
+                                item.Status = LocalizationService.Text("Aggiornamento manuale", "Manual update");
+                                item.ResultDetails = LocalizationService.Text(
+                                    "I dettagli WinGet non confermano un solo pacchetto della sorgente richiesta. Ripeti la scansione.",
+                                    "WinGet details do not confirm a unique package from the requested source. Scan again.");
+                                return;
+                            }
                             if (binding is null && observed is not null && metadata is not null)
+                            {
+                                observedIdentity = guard.UnboundIdentityDigest(observed);
                                 unboundTechnologyReason = guard.UnboundTechnologyRejection(observed, metadata);
+                            }
                             if (binding is null)
-                                item.WinGetVerification = await guard.PrepareVerificationAsync(item, manifest, cancellationToken);
+                            {
+                                cancellationToken.ThrowIfCancellationRequested();
+                                // Only an EXE/Burn target with an ARP GUID can produce this proof.
+                                // Never filter the candidate set used for scope/architecture uniqueness.
+                                if (metadata?.Installers.Any(x => x.Type is "exe" or "burn" &&
+                                    Guid.TryParse(x.MappingProductCode.Length > 0 ? x.MappingProductCode : x.ProductCode, out _)) == true)
+                                    item.WinGetVerification = await guard.PrepareVerificationAsync(item, manifest, cancellationToken);
+                            }
                             if (binding is not null)
                             {
                                 ApplyBoundRequirements(item, metadata, binding);
@@ -162,9 +188,12 @@ internal sealed partial class WinGetManifestSafetyService
                         item.Status = LocalizationService.Text("Aggiornamento manuale", "Manual update");
                         item.ResultDetails = unboundTechnologyReason;
                     }
-                    if (item.CanInstall && item.PackageOperation == PackageOperations.Upgrade && item.WinGetBinding is null &&
+                    if (item.CanInstall && item.WinGetBinding is null &&
                         item.WinGetVerification is null && inspection.Manifest is { } unboundManifest)
+                    {
                         item.UnboundManifestSha256 = WinGetScopeGuard.Digest(unboundManifest);
+                        item.UnboundIdentitySha256 = observedIdentity;
+                    }
                     if (!item.CanInstall && metadata?.Id == item.Id && metadata.Version == item.AvailableVersion)
                         incompatibleTarget?.Invoke(item);
                     await ApplySizeAsync(item, metadata, cancellationToken).ConfigureAwait(false);
@@ -268,11 +297,12 @@ internal sealed partial class WinGetManifestSafetyService
     internal static Task<string?> ReadCurrentRawAsync(string id, string version, CancellationToken token) =>
         OfficialManifests.ReadCurrentRawAsync(id, version, token);
 
-    internal static string ParseInstallerScope(string manifest)
+    internal static string ParseInstallerScope(string manifest) => InstallerScope(WinGetInstallerMetadata.Parse(manifest));
+
+    private static string InstallerScope(WinGetInstallerMetadata? parsed)
     {
         // Resolve common values with installer overrides before summarizing.
         // This still does not select an installer or authorize another scope.
-        var parsed = WinGetInstallerMetadata.Parse(manifest);
         if (parsed is null) return "ambiguous";
         var scopes = parsed.Installers.Select(x => x.Scope).Distinct(StringComparer.Ordinal).ToArray();
         return scopes.Length == 1 && scopes[0] is "" or "user" or "machine" ? scopes[0] : "ambiguous";
@@ -362,9 +392,11 @@ internal sealed partial class WinGetManifestSafetyService
         catch (HttpRequestException) { return 0; }
     }
 
-    internal static WinGetUpgradeSafety ParseUpgradeSafety(string manifest, string? systemArchitecture = null)
+    internal static WinGetUpgradeSafety ParseUpgradeSafety(string manifest, string? systemArchitecture = null) =>
+        UpgradeSafety(manifest, WinGetInstallerMetadata.Parse(manifest), systemArchitecture);
+
+    private static WinGetUpgradeSafety UpgradeSafety(string manifest, WinGetInstallerMetadata? parsed, string? systemArchitecture)
     {
-        var parsed = WinGetInstallerMetadata.Parse(manifest);
         if (parsed is not null)
         {
             var arch = NormalizeArchitecture(systemArchitecture ?? GetSystemArchitecture());

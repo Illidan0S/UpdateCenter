@@ -121,7 +121,7 @@ internal static class SelfUpdateMigrationTests
         PortableUpdateStartup.IsValidName(name) && int.TryParse(supervisorId, out var pid) && pid > 0
             ? PortableUpdateStartup.SignalWindowRenderedAsync(name, pid) : Task.CompletedTask;
 
-    private static void ConfirmChild(bool prematureExit)
+    internal static void ConfirmChild(bool prematureExit)
     {
         var name = PortableUpdateStartup.CreateName();
         using var pipe = RunnerConsentChannel.Create(name);

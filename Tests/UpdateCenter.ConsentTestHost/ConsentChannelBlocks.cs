@@ -16,7 +16,8 @@ internal sealed class PipeRunnerConsent : IRunnerConsent
 internal sealed class PreparedUpdateSession : IAsyncDisposable
 {
     internal static Task<PreparedUpdateSession> PrepareAsync(IReadOnlyList<UpdateItem> items, AppSettings settings,
-        UpdatePauseController pause, CancellationToken token, Func<ProcessStartInfo, ReadOnlyProcess?>? launch = null) =>
+        UpdatePauseController pause, CancellationToken token, Func<ProcessStartInfo, ReadOnlyProcess?>? launch = null,
+        Action? beforeGrant = null) =>
         NativeBlock.Deny<Task<PreparedUpdateSession>>("native prepared runners");
     internal bool Confirm(Func<IReadOnlyList<RunnerPlanSnapshot>, bool> summary, Action progress,
         IReadOnlyList<UpdateItem> items, AppSettings settings) => NativeBlock.Deny<bool>("native session consent");
@@ -38,10 +39,26 @@ internal static class UnifiedConsentGate
     internal static InvalidOperationException RestartRequired() => new NativeOperationBlockedException("native consent session");
 }
 
-// The older manual host has no scope-bound or release-notes scenarios. Reject
-// bindings rather than pretending to reproduce the B2 attestation boundary.
-internal static class WinGetScopeGuard
+// The manual host accepts only unbound synthetic plans. A bound plan must fail
+// before presentation, and any unexpected attempt to use its metadata is blocked.
+internal sealed class WinGetScopeGuard
 {
     internal static bool ValidBinding(WinGetScopeBinding binding) => false;
+    internal static bool ValidVerificationBinding(WinGetVerificationBinding proof) => false;
+    internal static bool RequiresMachineMsiProperty(WinGetScopeBinding binding) =>
+        NativeBlock.Deny<bool>("unsupported MSI binding");
+    internal Task<UpdateVerificationResult> VerifyAsync(PlanItem item, CancellationToken token = default) =>
+        NativeBlock.Deny<Task<UpdateVerificationResult>>("scope verification");
 }
+
+internal sealed record WinGetSatisfiedDependency(string Id, string MinimumVersion, string LocalId,
+    string Name, string Version, string Architecture, string DisplayVersion,
+    string? InstallerType = null, string? Publisher = null);
+
+internal static class WinGetDependencyPolicy
+{
+    internal static WinGetSatisfiedDependency[]? Read(string? snapshot) =>
+        NativeBlock.Deny<WinGetSatisfiedDependency[]>("unsupported dependency snapshot");
+}
+
 public sealed record ReleaseNotesInfo;

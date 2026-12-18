@@ -28,10 +28,11 @@ public static class ElevatedUpdateRunner
         var consentGranted = false;
         try
         {
-            ValidatePlanPath(planPath);
+            planPath = ValidatePlanPath(planPath);
             plan = RunnerPlanSnapshot.Read(planPath, requireAdministrator);
-            ValidateStatusPath(plan.StatusFile);
-            ValidatePausePath(plan.PauseFile);
+            var statusPath = AppPaths.PairedStatusPath(planPath, ValidateStatusPath(plan.StatusFile),
+                "update-plan-", "update-status-");
+            var pausePath = ValidatePausePath(plan.PauseFile);
 
             status = new UpdateRunStatus
             {
@@ -41,7 +42,7 @@ public static class ElevatedUpdateRunner
                 ReceivedItems = plan.Items.Select(item => item.ToPlanItem()).ToList(),
                 Message = LocalizationService.Text("In attesa della conferma finale nel runner.", "Waiting for final confirmation in the runner.")
             };
-            publisher = new RunnerStatusPublisher(plan.StatusFile, status);
+            publisher = new RunnerStatusPublisher(statusPath, status);
 
             if (requireAdministrator && !effects.IsAdministrator)
                 throw new UnauthorizedAccessException(LocalizationService.Text("I privilegi di amministratore non sono stati concessi.", "Administrator privileges were not granted."));
@@ -74,7 +75,7 @@ public static class ElevatedUpdateRunner
             for (var index = 0; index < plan.Items.Count; index++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                WaitWhilePaused(plan, publisher);
+                WaitWhilePaused(pausePath, plan.PauseOwnerProcessId, publisher);
                 cancellationToken.ThrowIfCancellationRequested();
                 var item = plan.Items[index].ToPlanItem();
                 publisher.Update(current =>
@@ -522,36 +523,14 @@ public static class ElevatedUpdateRunner
         return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
     }
 
-    private static void ValidatePlanPath(string path)
-    {
-        AppPaths.EnsureCreated();
-        var fullPath = Path.GetFullPath(path);
-        var allowedRoot = Path.GetFullPath(AppPaths.DataDirectory) + Path.DirectorySeparatorChar;
-        if (!fullPath.StartsWith(allowedRoot, StringComparison.OrdinalIgnoreCase) ||
-            !Path.GetFileName(fullPath).StartsWith("update-plan-", StringComparison.OrdinalIgnoreCase) ||
-            !fullPath.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
-            throw new UnauthorizedAccessException("Percorso del piano non consentito.");
-    }
+    private static string ValidatePlanPath(string path) =>
+        AppPaths.ValidateStorageChannelPath(path, "update-plan-", ".json", "Percorso del piano non consentito.");
 
-    private static void ValidateStatusPath(string path)
-    {
-        var fullPath = Path.GetFullPath(path);
-        var allowedRoot = Path.GetFullPath(AppPaths.DataDirectory) + Path.DirectorySeparatorChar;
-        if (!fullPath.StartsWith(allowedRoot, StringComparison.OrdinalIgnoreCase) ||
-            !Path.GetFileName(fullPath).StartsWith("update-status-", StringComparison.OrdinalIgnoreCase) ||
-            !fullPath.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
-            throw new UnauthorizedAccessException("Percorso dello stato non consentito.");
-    }
+    private static string ValidateStatusPath(string path) =>
+        AppPaths.ValidateStorageChannelPath(path, "update-status-", ".json", "Percorso dello stato non consentito.");
 
-    private static void ValidatePausePath(string path)
-    {
-        var fullPath = Path.GetFullPath(path);
-        var allowedRoot = Path.GetFullPath(AppPaths.DataDirectory) + Path.DirectorySeparatorChar;
-        if (!fullPath.StartsWith(allowedRoot, StringComparison.OrdinalIgnoreCase) ||
-            !Path.GetFileName(fullPath).StartsWith("update-pause-", StringComparison.OrdinalIgnoreCase) ||
-            !fullPath.EndsWith(".signal", StringComparison.OrdinalIgnoreCase))
-            throw new UnauthorizedAccessException("Percorso del segnale di pausa non consentito.");
-    }
+    private static string ValidatePausePath(string path) =>
+        AppPaths.ValidateStorageChannelPath(path, "update-pause-", ".signal", "Percorso del segnale di pausa non consentito.");
 
     private static string GetInstallerTool(PlanItem item)
     {
@@ -562,14 +541,22 @@ public static class ElevatedUpdateRunner
             : "Windows Update";
     }
 
-    private static void WaitWhilePaused(RunnerPlanSnapshot plan, RunnerStatusPublisher publisher)
+    private static void WaitWhilePaused(string pausePath, int pauseOwnerProcessId, RunnerStatusPublisher publisher)
     {
         var wasPaused = false;
-        while (File.Exists(plan.PauseFile))
+        while (File.Exists(pausePath))
         {
-            if (plan.PauseOwnerProcessId > 0 && !IsProcessRunning(plan.PauseOwnerProcessId))
+            if (pauseOwnerProcessId > 0 && !IsProcessRunning(pauseOwnerProcessId))
             {
-                try { File.Delete(plan.PauseFile); } catch { }
+                try
+                {
+                    JsonStorage.WithFileLock(pausePath, () =>
+                    {
+                        File.Delete(pausePath);
+                        return true;
+                    });
+                }
+                catch { }
                 break;
             }
 
@@ -627,7 +614,7 @@ public static class ElevatedUpdateRunner
             _status = status;
             _heartbeatInterval = heartbeatInterval ?? HeartbeatInterval;
             _statusWriter = statusWriter ?? ((path, current, stage) => JsonStorage.WriteAtomic(
-                path, current, $"status-{stage}", new AtomicFileOperations(), Thread.Sleep));
+                path, current, $"status-{stage}"));
             lock (_sync)
             {
                 Stamp(markProgress: false);
@@ -776,6 +763,8 @@ public static class ElevatedUpdateRunner
         AvailableVersion = item.AvailableVersion,
         PackageOperation = item.PackageOperation,
         WinGetClientVersion = item.WinGetClientVersion,
+        WinGetSourceSha256 = item.WinGetSourceSha256,
+        UnboundIdentitySha256 = item.UnboundIdentitySha256,
         RemovalManifestSha256 = item.RemovalManifestSha256,
         UnboundManifestSha256 = item.UnboundManifestSha256,
         ChosenLocalId = item.WinGetBinding?.CopySelection is null ? null : item.WinGetBinding.LocalId,
@@ -919,7 +908,7 @@ public sealed class UpdateCoordinator
         IWinGetProcessRecoveryPrompt? processRecoveryPrompt,
         Func<IReadOnlyList<RunnerPlanSnapshot>, bool>? confirmSummary = null,
         Action? showProgress = null,
-        Func<ProcessStartInfo, Process?>? launchPreparedRunner = null)
+        Func<ProcessStartInfo, Process?>? launchPreparedRunner = null, Action? beforeGrant = null)
     {
         var observer = progress;
         progress = status => ReportProgressSafely(observer, status);
@@ -938,7 +927,7 @@ public sealed class UpdateCoordinator
         };
         var terminalLedger = new UpdateSessionResultLedger();
         await using var prepared = confirmSummary is null ? null :
-            await PreparedUpdateSession.PrepareAsync(selectedItems, settings, pauseController, cancellationToken, launchPreparedRunner);
+            await PreparedUpdateSession.PrepareAsync(selectedItems, settings, pauseController, cancellationToken, launchPreparedRunner, beforeGrant);
 
         try
         {
@@ -1423,10 +1412,7 @@ public sealed class UpdateCoordinator
         $"heartbeatAge={decision.HeartbeatAge}; progressAge={decision.ProgressAge}; " +
         $"itemDuration={decision.ItemDuration}; reason={reason}";
 
-    private static void TryDelete(string path)
-    {
-        try { if (File.Exists(path)) File.Delete(path); } catch { }
-    }
+    private static void TryDelete(string path) => JsonStorage.TryDeleteChannel(path);
 }
 
 public sealed class UpdatePauseController

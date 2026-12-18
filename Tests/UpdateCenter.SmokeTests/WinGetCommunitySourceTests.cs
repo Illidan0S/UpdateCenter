@@ -2,11 +2,13 @@ using UpdateCenter.Services;
 
 internal static class WinGetCommunitySourceTests
 {
-    internal static async Task RunAsync()
-    {
-        const string official = """
+    internal const string Official = """
             {"Arg":"https://cdn.winget.microsoft.com/cache","Data":"Microsoft.Winget.Source_8wekyb3d8bbwe","Identifier":"Microsoft.Winget.Source_8wekyb3d8bbwe","Name":"winget","TrustLevel":["Trusted","StoreOrigin"],"Type":"Microsoft.PreIndexed.Package"}
             """;
+
+    internal static async Task RunAsync()
+    {
+        const string official = Official;
         var current = official;
         int count = 0;
         Task<ProcessResult> Read(IReadOnlyList<string> args, CancellationToken ct, TimeSpan timeout)

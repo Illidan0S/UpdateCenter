@@ -59,6 +59,10 @@ public sealed class UpdateItem : INotifyPropertyChanged
     public Services.ReleaseNotesInfo ProviderReleaseNotes { get; init; } = new();
     public string PackageOperation { get; init; } = PackageOperations.Upgrade;
     public string WinGetClientVersion { get; set; } = "";
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? WinGetSourceSha256 { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? UnboundIdentitySha256 { get; set; }
     internal string WinGetClientIssue { get; set; } = "";
     public string RemovalManifestSha256 { get; set; } = "";
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]

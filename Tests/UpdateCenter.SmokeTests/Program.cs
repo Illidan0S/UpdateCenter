@@ -11,6 +11,29 @@ using UpdateCenter.Contracts;
 using UpdateCenter.RemoteClient;
 using UpdateCenter.ViewModels;
 
+if (args.Length > 0 && args[0].StartsWith("--m2", StringComparison.OrdinalIgnoreCase))
+{
+    try
+    {
+        if (args[0] == "--m2-storage-child")
+            await M2ProcessTests.ChildAsync(args);
+        else
+        {
+            AppPaths.InitializeRoot(Path.Combine(Path.GetTempPath(), "UpdateCenter.SmokeTests", Guid.NewGuid().ToString("N")));
+            if (args is ["--m2-storage"]) M2StorageTests.Run();
+            else if (args is ["--m2-process"]) await M2ProcessTests.RunAsync();
+            else if (args is ["--m2-storage-vm"]) await M2StorageTests.ViewModelAsync();
+            else throw new ArgumentException("Unknown offline M2 mode.");
+        }
+    }
+    catch (Exception ex)
+    {
+        Console.Error.WriteLine($"FAIL {ex}");
+        Environment.ExitCode = 1;
+    }
+    return;
+}
+
 if (args.Length == 3 && args[0] == "--self-update-startup-child")
 {
     await SelfUpdateMigrationTests.ChildAsync(args[1], args[2]);
@@ -34,6 +57,78 @@ if (args.Length == 2 && args[0] == "--title-settings-reopen")
 var isolatedDataRoot = Path.GetFullPath(Path.Combine(
     Path.GetTempPath(), "UpdateCenter.SmokeTests", Guid.NewGuid().ToString("N")));
 AppPaths.InitializeRoot(isolatedDataRoot);
+
+if (args is ["--m8e-result" or "--m8e-wpf" or "--m8e-consent" or "--m8e-owner-child" or "--m8e-wpf-mixed"])
+{
+    try
+    {
+        if (args[0] == "--m8e-result") M8ELanResultTests.Run();
+        else if (args[0] == "--m8e-wpf") M8EWpfTests.Run();
+        else if (args[0] == "--m8e-owner-child") await M8EConsentTests.Scenario("exit-owner");
+        else if (args[0] == "--m8e-wpf-mixed") await M8EConsentTests.Scenario("wpf-mixed");
+        else await M8EConsentTests.RunAsync();
+    }
+    catch (Exception ex)
+    {
+        Console.Error.WriteLine($"FAIL {ex}");
+        Environment.ExitCode = 1;
+    }
+    return;
+}
+
+if (args.Length != 0 && args[0].StartsWith("--migration-", StringComparison.OrdinalIgnoreCase))
+{
+    try
+    {
+        if (args is not ["--migration-210", var fromDirectory, var toDirectory] ||
+            !Path.IsPathFullyQualified(fromDirectory) || !Path.IsPathFullyQualified(toDirectory))
+            throw new ArgumentException("Expected --migration-210 <absolute public folder> <absolute candidate folder>.");
+        AppPathsHardeningTests.Run(isolatedDataRoot);
+        MigrationData210Tests.Run(() => Migration210Tests.Run(fromDirectory, toDirectory));
+        Console.WriteLine("PASS Migration210");
+    }
+    catch (Exception ex)
+    {
+        Console.Error.WriteLine($"FAIL Migration210 {ex}");
+        Environment.ExitCode = 1;
+    }
+    return;
+}
+
+if (args.Length != 0 && args[0].StartsWith("--m3b-", StringComparison.Ordinal))
+{
+    try { await M3BLanTests.RunAsync(args, isolatedDataRoot); }
+    catch (Exception ex)
+    {
+        Console.Error.WriteLine($"FAIL M3B {ex}");
+        Environment.ExitCode = 1;
+    }
+    return;
+}
+
+if (args is ["--m3-details" or "--m3-identity"])
+{
+    AppPathsHardeningTests.Run(isolatedDataRoot);
+    if (args[0] == "--m3-details") await ScopeRecipeTests.RunM3Async();
+    else await M3IdentityTests.RunAsync();
+    return;
+}
+
+if (args.Length != 0 && args[0].StartsWith("--m1", StringComparison.OrdinalIgnoreCase))
+{
+    try { await M1OfflineTests.RunAsync(args); }
+    catch (Exception ex) when (args[0] == "--m1-history" && ex is FileNotFoundException or DirectoryNotFoundException)
+    {
+        Console.Error.WriteLine("BLOCKED Missing original history input. No live fallback.");
+        Environment.ExitCode = 2;
+    }
+    catch (Exception ex)
+    {
+        Console.Error.WriteLine($"FAIL {ex}");
+        Environment.ExitCode = 1;
+    }
+    return;
+}
 
 if (args is ["--app-update-detection"])
 {
@@ -402,9 +497,11 @@ if (args.Length == 1 && args[0] is "--wua-coverage" or "--wua-coverage-measure")
     return;
 }
 
-if (args.Length == 1 && args[0] == "--scan-aggregation")
+if (args is ["--scan-aggregation" or "--scan-aggregation-functional" or "--scan-aggregation-cost"])
 {
-    await ScanAggregationTests.RunAsync();
+    await ScanAggregationTests.RunAsync(
+        measureCost: args[0] != "--scan-aggregation-functional",
+        checkCorrectness: args[0] != "--scan-aggregation-cost");
     return;
 }
 

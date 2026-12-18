@@ -9,9 +9,17 @@ using UpdateCenter.Services;
 
 internal static class PublicUpdateCheck
 {
+#if PUBLIC202
+    private const string PublicAssemblyHash = "2041D3C6A535B5296CD4AEC49A2313EBD19A9023B1CA1D01696A9BC2E9C15041";
+    private static readonly SemanticVersion Previous = new(2, 0, 2);
+    private static readonly SemanticVersion Candidate = new(2, 1, 0);
+    private const string Source = "Public202";
+#else
     private const string PublicAssemblyHash = "691F5FEB84D78EA9A4E1EBC42FEDE8C0391012B910AAF74697354B0CA3991CA9";
     private static readonly SemanticVersion Previous = new(2, 0, 0);
     private static readonly SemanticVersion Candidate = new(2, 0, 2);
+    private const string Source = "Public200";
+#endif
 
     private static async Task Main(string[] args)
     {
@@ -23,9 +31,9 @@ internal static class PublicUpdateCheck
         Require(AppPaths.DataDirectory == root && !Directory.Exists(root) &&
             !root.Equals(AppPaths.ResolveDefaultRoot(), StringComparison.OrdinalIgnoreCase), "Fresh isolated profile required");
         var assembly = typeof(AppUpdateService).Assembly;
-        Require(Hash(assembly.Location) == PublicAssemblyHash && assembly.GetName().Version == new Version(2, 0, 0, 0) &&
-            ReleasePublisherVerifier.UnsignedSourceVersion == Previous, "Loaded assembly must match the public 2.0.0 bundle");
-        Console.WriteLine($"PASS LoadedShippedPublic200Assembly {assembly.ManifestModule.ModuleVersionId} {Hash(assembly.Location)}");
+        Require(Hash(assembly.Location) == PublicAssemblyHash && assembly.GetName().Version == Version.Parse(Previous + ".0") &&
+            ReleasePublisherVerifier.UnsignedSourceVersion == Previous, "Loaded assembly must match the pinned public bundle");
+        Console.WriteLine($"PASS LoadedShipped{Source}Assembly {assembly.ManifestModule.ModuleVersionId} {Hash(assembly.Location)}");
         AppPaths.EnsureCreated();
         try
         {
@@ -34,13 +42,16 @@ internal static class PublicUpdateCheck
             using var http = new HttpClient(feed);
             var service = new AppUpdateService(http);
             var current = feed.Asset(Previous, false).Path;
+#if PUBLIC202
+            var profile = MigrationProfile202.Create();
+#endif
             foreach (var setup in new[] { false, true })
             {
                 var kind = setup ? "Setup" : "Portable";
                 feed.Withdrawn = true;
                 Require(await service.CheckForUpdateAsync(Previous, setup, default) is null, "Withdrawn 2.0.1 offered");
                 await Reject(() => service.DownloadAndStartUpdateAsync(LocalReleaseFeed.WithdrawnOffer(setup), null, default));
-                Console.WriteLine($"PASS Public200IgnoresWithdrawn201{kind}");
+                Console.WriteLine($"PASS {Source}IgnoresWithdrawn201{kind}");
                 feed.Withdrawn = false;
                 var asset = feed.Asset(Candidate, setup);
                 var staged = Path.Combine(AppPaths.UpdatesDirectory, Path.GetFileName(asset.Path));
@@ -49,7 +60,7 @@ internal static class PublicUpdateCheck
                     offer.IsInstallerPackage == setup && offer.AssetName == Path.GetFileName(asset.Path) &&
                     offer.ApiSha256 == asset.Sha256 && offer.DownloadSize == new FileInfo(asset.Path).Length,
                     "Latest did not select the intended RC package");
-                Console.WriteLine($"PASS Public200DetectsRc202{kind}");
+                Console.WriteLine($"PASS {Source}DetectsRc{Candidate.ToString().Replace(".", "")}{kind}");
                 feed.WrongSidecar = true;
                 // The public download entry point must reject before requesting an EXE.
                 // The transport only serves metadata, checksums and the marker.
@@ -61,17 +72,17 @@ internal static class PublicUpdateCheck
                 Task<bool> Verify() => ReleasePublisherVerifier.VerifyDownloadAsync(current, staged, bytes, offer!, service, default);
                 await Reject(Verify);
                 feed.WrongSidecar = false;
-                Console.WriteLine($"PASS Public200RejectsWrongRcSidecar{kind}");
+                Console.WriteLine($"PASS {Source}RejectsWrongRcSidecar{kind}");
                 feed.CorruptMarker = true;
                 await Reject(Verify);
                 feed.CorruptMarker = false;
-                Console.WriteLine($"PASS Public200RejectsCorruptRcMarker{kind}");
+                Console.WriteLine($"PASS {Source}RejectsCorruptRcMarker{kind}");
                 feed.HideMarker = true;
                 await Reject(Verify);
                 feed.HideMarker = false;
-                Console.WriteLine($"PASS Public200RequiresMarkerForUnsignedRc{kind}");
+                Console.WriteLine($"PASS {Source}RequiresMarkerForUnsignedRc{kind}");
                 Require(await Verify(), "Unsigned package authorization failed");
-                Console.WriteLine($"PASS Public200VerifiesRealRcBytesAndMarker{kind}");
+                Console.WriteLine($"PASS {Source}VerifiesRealRcBytesAndMarker{kind}");
                 if (setup)
                 {
                     var request = VerifySetupHandoff(staged);
@@ -82,6 +93,9 @@ internal static class PublicUpdateCheck
                     await VerifyPortableTransaction(feed, service);
                     portableReceipt = $"Portable {asset.Sha256}";
                 }
+#if PUBLIC202
+                profile.Check(kind);
+#endif
             }
         }
         finally
@@ -106,7 +120,7 @@ internal static class PublicUpdateCheck
             request.UseShellExecute && request.Verb == "runas" && request.ArgumentList.SequenceEqual(
                 new[] { "/VERYSILENT", "/NORESTART", "/CLOSEAPPLICATIONS", "/SUPPRESSMSGBOXES", "/SELFUPDATE" }),
             "Setup handoff differs from expected version, package or switches");
-        Console.WriteLine("PASS Public200PreparesAuthorizedSetupHandoffWithoutLaunch");
+        Console.WriteLine($"PASS {Source}PreparesAuthorizedSetupHandoffWithoutLaunch");
         return request;
     }
 
@@ -141,17 +155,17 @@ internal static class PublicUpdateCheck
         Require(handoffs == 0 && confirmations == 0 && restarts == 0 && !File.Exists(backup) && Hash(live) == previous.Sha256,
             "A withdrawn authorization must preserve the original");
         feed.HideMarker = false;
-        Console.WriteLine("PASS Public200RechecksRcMarkerBeforePortableCommit");
+        Console.WriteLine($"PASS {Source}RechecksRcMarkerBeforePortableCommit");
         try { await Apply(); throw new InvalidOperationException("Unconfirmed startup accepted"); }
         catch (TimeoutException) { }
         Require(handoffs == 1 && confirmations == 1 && restarts == 1 && !File.Exists(backup) && Hash(live) == previous.Sha256,
             "Failed startup did not roll back verified test copy");
-        Console.WriteLine("PASS Public200RollsBackRcPortableOnStartupTimeout");
+        Console.WriteLine($"PASS {Source}RollsBackRcPortableOnStartupTimeout");
         simulateFailure = false;
         await Apply();
         Require(handoffs == 2 && confirmations == 2 && restarts == 1 && !File.Exists(backup) && Hash(live) == next.Sha256,
             "Confirmed RC did not commit to temporary test copy");
-        Console.WriteLine("PASS Public200CommitsRcPortableAfterSimulatedAcknowledgement");
+        Console.WriteLine($"PASS {Source}CommitsRcPortableAfterSimulatedAcknowledgement");
     }
 
     private static async Task Reject(Func<Task> action)
@@ -178,7 +192,7 @@ internal static class PublicUpdateCheck
     {
         private const string Releases = "https://github.com/Illidan0S/UpdateCenter/releases/";
         private const string Api = "https://api.github.com/repos/Illidan0S/UpdateCenter/releases/";
-        private const string Marker = "UpdateCenter-v2.0.2-update.json";
+        private static readonly string Marker = $"UpdateCenter-v{Candidate}-update.json";
         private readonly Dictionary<SemanticVersion, Dictionary<string, LocalAsset>> _assets = [];
         internal bool Withdrawn, WrongSidecar, HideMarker, CorruptMarker;
 
@@ -231,7 +245,7 @@ internal static class PublicUpdateCheck
                 {
                     var assets = files.Where(item => !HideMarker || item.Key != Marker).Select(item =>
                     {
-                        var name = latest && Withdrawn ? item.Key.Replace("v2.0.2", tag, StringComparison.Ordinal) : item.Key;
+                        var name = latest && Withdrawn ? item.Key.Replace("v" + Candidate, tag, StringComparison.Ordinal) : item.Key;
                         return new { name, state = "uploaded", digest = "sha256:" + item.Value.Sha256,
                             size = new FileInfo(item.Value.Path).Length, browser_download_url = prefix + name };
                     });

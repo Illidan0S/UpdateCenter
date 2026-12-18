@@ -14,4 +14,11 @@
     <Reference Include="UpdateCenter.Core" HintPath="$(PublicAssemblyDirectory)/UpdateCenter.Core.dll" />
     <Reference Include="UpdateCenter.Contracts" HintPath="$(PublicAssemblyDirectory)/UpdateCenter.Contracts.dll" />
   </ItemGroup>
+  <ItemGroup Condition="'$(Public202)' == 'true'">
+    <Reference Include="UpdateCenter.RemoteClient" HintPath="$(PublicAssemblyDirectory)/UpdateCenter.RemoteClient.dll" />
+    <Reference Include="System.Security.Cryptography.ProtectedData" HintPath="$(PublicAssemblyDirectory)/System.Security.Cryptography.ProtectedData.dll" />
+  </ItemGroup>
+  <PropertyGroup Condition="'$(Public202)' == 'true'">
+    <DefineConstants>$(DefineConstants);PUBLIC202</DefineConstants>
+  </PropertyGroup>
 </Project>

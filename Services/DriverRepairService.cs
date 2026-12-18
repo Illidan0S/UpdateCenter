@@ -89,14 +89,15 @@ public static class DriverRepairService
 
     public static int RunAdministrator(string requestPath)
     {
-        DriverRepairRequest? request = null;
+        string? statusPath = null;
         try
         {
+            requestPath = ValidateDataPath(requestPath, "driver-repair-");
             LogService.Write("Processo amministratore per la riparazione driver avviato.");
-            ValidateDataPath(requestPath, "driver-repair-", ".json");
-            request = JsonStorage.Read<DriverRepairRequest>(requestPath)
-                      ?? throw new InvalidOperationException("Richiesta di riparazione non valida.");
-            ValidateDataPath(request.StatusFile, "driver-repair-status-", ".json");
+            var request = JsonStorage.Read<DriverRepairRequest>(requestPath)
+                          ?? throw new InvalidOperationException("Richiesta di riparazione non valida.");
+            statusPath = AppPaths.PairedStatusPath(requestPath,
+                ValidateDataPath(request.StatusFile, "driver-repair-status-"), "driver-repair-", "driver-repair-status-");
             ValidateRequest(request);
             if (!IsAdministrator())
                 throw new UnauthorizedAccessException("I privilegi di amministratore non sono stati concessi.");
@@ -157,17 +158,17 @@ public static class DriverRepairService
                               "Esegui la ricerca aggiornamenti driver o usa il supporto ufficiale del produttore.",
                     Diagnostics = string.Join("\n", diagnostics)
                 };
-            JsonStorage.WriteAtomic(request.StatusFile, result);
+            JsonStorage.WriteAtomic(statusPath, result);
             return result.Success ? 0 : 1;
         }
         catch (Exception ex)
         {
             LogService.Write("Riparazione driver non riuscita.", ex);
-            if (request is not null)
+            if (statusPath is not null)
             {
                 try
                 {
-                    JsonStorage.WriteAtomic(request.StatusFile, new DriverRepairResult
+                    JsonStorage.WriteAtomic(statusPath, new DriverRepairResult
                     {
                         Message = ex.Message,
                         Diagnostics = ex.ToString()
@@ -188,17 +189,8 @@ public static class DriverRepairService
             throw new InvalidDataException("Update Center può reinstallare soltanto un pacchetto OEM già registrato e scelto da Windows.");
     }
 
-    private static void ValidateDataPath(string path, string prefix, string extension)
-    {
-        AppPaths.EnsureCreated();
-        var fullPath = Path.GetFullPath(path);
-        var root = Path.GetFullPath(AppPaths.DataDirectory) + Path.DirectorySeparatorChar;
-        var fileName = Path.GetFileName(fullPath);
-        if (!fullPath.StartsWith(root, StringComparison.OrdinalIgnoreCase) ||
-            !fileName.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) ||
-            !fileName.EndsWith(extension, StringComparison.OrdinalIgnoreCase))
-            throw new UnauthorizedAccessException("Percorso della richiesta di riparazione non consentito.");
-    }
+    private static string ValidateDataPath(string path, string prefix) =>
+        AppPaths.ValidateStorageChannelPath(path, prefix, ".json", "Percorso della richiesta di riparazione non consentito.");
 
     private static string CompactOutput(ProcessResult result)
     {
@@ -214,8 +206,5 @@ public static class DriverRepairService
         return new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator);
     }
 
-    private static void TryDelete(string path)
-    {
-        try { if (File.Exists(path)) File.Delete(path); } catch { }
-    }
+    private static void TryDelete(string path) => JsonStorage.TryDeleteChannel(path);
 }

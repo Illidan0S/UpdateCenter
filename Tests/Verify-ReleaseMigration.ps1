@@ -2,24 +2,31 @@
 param(
     [Parameter(Mandatory)][string]$CandidateDirectory,
     [string]$Public200Directory,
-    [string]$Public115Directory
+    [string]$Public115Directory,
+    [string]$Public202Directory,
+    [switch]$ExportVerifiedHashes
 )
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
 . (Join-Path $root 'scripts/ReleaseArtifactPolicy.ps1')
 $candidate = (Resolve-Path -LiteralPath $CandidateDirectory).Path
-$version = '2.0.2'
+[xml]$project = Get-Content -LiteralPath (Join-Path $root 'UpdateCenter.csproj') -Raw
+$version = $project.SelectSingleNode('/Project/PropertyGroup/Version').InnerText
+if ($version -cnotin '2.0.2','2.1.0') { throw 'Unsupported release migration target.' }
+if ($version -ceq '2.0.2' -and $Public202Directory) { throw 'A 2.0.2 predecessor requires target 2.1.0.' }
+if ($version -ceq '2.1.0' -and ($Public115Directory -or $Public200Directory)) { throw 'Target 2.1.0 requires the public 2.0.2 files.' }
 $smoke = Join-Path $PSScriptRoot 'UpdateCenter.SmokeTests/bin/Release/net10.0-windows10.0.17763.0/win-x64/UpdateCenter.SmokeTests.exe'
 $windowsPowerShell = Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/powershell.exe'
 $scratch = [IO.Directory]::CreateTempSubdirectory('UpdateCenter.ReleaseMigration.').FullName
 $oldFixtures = $env:UPDATECENTER_FUTURE_FIXTURES
+$oldProfile210 = $env:UPDATECENTER_TEST_PROFILE_210
 
 function Run-Smoke([string[]]$Options, [string]$FinalPass) {
     $output = @(& $smoke @Options)
     $exitCode = $LASTEXITCODE
     $output
-    if ($exitCode -ne 0 -or "PASS $FinalPass" -notin $output) {
+    if ($exitCode -ne 0 -or "PASS $FinalPass" -cnotin $output) {
         throw "Migration test did not finish: $($Options[0])"
     }
 }
@@ -32,11 +39,58 @@ function Get-PublicDirectory([string]$Directory, [string]$Version) {
             Invoke-WebRequest -Uri "https://github.com/Illidan0S/UpdateCenter/releases/download/v$Version/$name" -OutFile (Join-Path $dest $name)
         }
     }
+    if ($Version -ceq '2.0.2') {
+        $name = "UpdateCenter-v$Version-update.json"
+        Invoke-WebRequest -Uri "https://github.com/Illidan0S/UpdateCenter/releases/download/v$Version/$name" -OutFile (Join-Path $dest $name)
+    }
     return $dest.FullName
+}
+
+function Confirm-Public202([string]$Directory) {
+    Confirm-ReleaseAssets $Directory '2.0.2' approved
+    # Exact published bytes, including the authorization marker and sidecars.
+    $pins = @{
+        'UpdateCenter-v2.0.2-Portable.exe' = '3A7484BF9E8ACDE5F89230B5BCBFB195EE81FE12A45FBD63DF02B7D532488191'
+        'UpdateCenter-Setup-v2.0.2.exe' = '04818D3958E975F8177C293B24452C7205706460908EAF605CAB6D8D473F2AA3'
+        'UpdateCenter-v2.0.2-Portable.exe.sha256' = 'C03A2564EC58817B80A449E1AA5800BB23AB825170A0CB285591A7B7A0876EC6'
+        'UpdateCenter-Setup-v2.0.2.exe.sha256' = 'B9379436AEF719ED3ADF5C737DD71A3BA98C656ED2D328D5D01FA72E5E24AAF7'
+        'UpdateCenter-v2.0.2-update.json' = '333E670EAE0FAFA935EFA1353F197E0D58E3D20FE4ECFAC38ABF9660EF0374AE'
+    }
+    foreach ($name in $pins.Keys) {
+        if ((Get-FileHash -LiteralPath (Join-Path $Directory $name) -Algorithm SHA256).Hash -cne $pins[$name]) {
+            throw "Unexpected published v2.0.2 file: $name"
+        }
+    }
+}
+
+function Get-CandidateHashes {
+    $paths = @(Get-ChildItem -LiteralPath $candidate -File -Force | Sort-Object Name).FullName
+    return (Get-FileHash -LiteralPath $paths -Algorithm SHA256).Hash -join ','
 }
 
 try {
     Confirm-ReleaseAssets $candidate $version approved
+    if ($version -ceq '2.1.0') {
+        $before = Get-CandidateHashes
+        $public202 = Get-PublicDirectory $Public202Directory '2.0.2'
+        Confirm-Public202 $public202
+        $env:UPDATECENTER_TEST_PROFILE_210 = Join-Path $scratch 'profile-202'
+        & (Join-Path $PSScriptRoot 'Verify-Public200Candidate.ps1') -PublicDirectory $public202 -CandidateDirectory $candidate
+        Run-Smoke @('--app-update-detection') 'PendingOfferSurvivesCooldownAndManualCheck'
+        Run-Smoke @('--unsigned-update-authorization', (Join-Path $candidate "UpdateCenter-v$version-update.json")) 'TamperedMarkerRejectedByProductionReader'
+        Run-Smoke @('--migration-210', $public202, $candidate) 'Migration210'
+        $result = @(& $windowsPowerShell -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File (Join-Path $PSScriptRoot 'UnsignedSetupRelease.Tests.ps1') -CandidateDirectory $candidate -PredecessorDirectory $public202)
+        $result
+        if ($LASTEXITCODE -ne 0 -or 'PASS SetupMigration210' -cnotin $result) { throw 'Setup 2.0.2 to 2.1.0 verification failed.' }
+        Confirm-Public202 $public202
+        Confirm-ReleaseAssets $candidate $version approved
+        if ((Get-CandidateHashes) -cne $before) { throw 'Candidate assets changed during migration verification.' }
+        if ($ExportVerifiedHashes) {
+            "hashes=$before" | Out-File -LiteralPath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+        }
+        Write-Output "PASS FinalMigration210 $before"
+        return
+    }
     $public115 = Get-PublicDirectory $Public115Directory '1.1.5'
     $public200 = Get-PublicDirectory $Public200Directory '2.0.0'
     $legacyFiles = @{
@@ -77,6 +131,7 @@ try {
 }
 finally {
     $env:UPDATECENTER_FUTURE_FIXTURES = $oldFixtures
+    $env:UPDATECENTER_TEST_PROFILE_210 = $oldProfile210
     $temp = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath([IO.Path]::GetTempPath()))
     if ([IO.Path]::GetDirectoryName($scratch) -eq $temp -and [IO.Path]::GetFileName($scratch).StartsWith('UpdateCenter.ReleaseMigration.')) {
         Remove-Item -LiteralPath $scratch -Recurse -Force

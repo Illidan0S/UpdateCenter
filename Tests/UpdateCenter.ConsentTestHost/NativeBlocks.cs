@@ -48,10 +48,22 @@ namespace UpdateCenter.Services
             NativeBlock.Deny<Task<ProcessResult>>("external process / restore point");
     }
 
+    internal delegate Task<ProcessResult> WinGetCommand(
+        IReadOnlyList<string> arguments, CancellationToken cancellationToken, TimeSpan timeout);
+
     // Metadata validation intentionally admits only synthetic test targets. This is NOT
     // a replacement test of WinGet's real validation, already covered by M5/M6-B offline.
     public static class WinGetService
     {
+        internal static bool RequiresFixedInstallerOptions(WinGetScopeBinding? binding) => binding is not null;
+        // The linked runner also exposes overloads for injected commands. Even a supplied
+        // delegate must never run here. The host records effects through IRunnerEffects only.
+        internal static ProcessResult RunInteractive(PlanItem item, WinGetCommand execute, WinGetScopeGuard? guard = null,
+            CancellationToken token = default, Action<string>? phase = null) => NativeBlock.Deny<ProcessResult>("interactive WinGet override");
+        internal static ProcessResult Install(PlanItem item, bool silent, WinGetCommand execute,
+            CancellationToken token = default, Action<string>? phase = null) => NativeBlock.Deny<ProcessResult>("WinGet install override");
+        internal static ProcessResult Upgrade(PlanItem item, bool silent, WinGetCommand execute, WinGetScopeGuard? guard = null,
+            CancellationToken token = default, Action<string>? phase = null) => NativeBlock.Deny<ProcessResult>("WinGet upgrade override");
         internal static ProcessResult? ValidateTarget(PlanItem item) =>
             item.Id is "Test.Software" or "Test.Runtime" && item.Source == "test-only" &&
             item.AvailableVersion is "2.0" or "9.0" ? null : new(1, "", "Only synthetic targets are accepted");
@@ -76,7 +88,7 @@ namespace UpdateCenter.Services
             NativeBlock.Deny<ItemRunResult>("driver download / installation");
     }
     public static class WinGetApplicabilityStore
-    { public static void RecordNotApplicable(PlanItem item) => NativeBlock.Deny<int>("native applicability persistence"); }
+    { public static bool RecordNotApplicable(PlanItem item) => NativeBlock.Deny<bool>("native applicability persistence"); }
     public static class PreflightService
     {
         public static bool ShouldCreateRestorePoint(IEnumerable<UpdateItem> items, AppSettings settings) =>
@@ -97,6 +109,28 @@ namespace UpdateCenter.Services
             IWinGetProcessRecoveryPrompt? prompt, WinGetRecoveryContext? context) =>
             NativeBlock.Deny<WinGetPostRetryDiagnosis>("native recovery diagnosis");
     }
+    // The host never imports kernel32. Only allow the dedicated GUID test root.
+    internal sealed class StorageDirectoryPins : IDisposable
+    {
+        internal void Pin(string directory, bool create)
+        {
+            var root = AppPaths.DataDirectory;
+            var name = Path.GetFileName(directory);
+            bool caseFolder = Path.GetDirectoryName(directory) == root &&
+                name.StartsWith("case-", StringComparison.Ordinal) && Guid.TryParseExact(name[5..], "N", out _);
+            if ((!caseFolder && !string.Equals(directory, root, StringComparison.OrdinalIgnoreCase)) ||
+                !Guid.TryParseExact(Path.GetFileName(root), "N", out _) ||
+                !string.Equals(Path.GetDirectoryName(root), Path.Combine(Path.GetTempPath(), "UpdateCenter.ConsentTestHost"),
+                    StringComparison.OrdinalIgnoreCase))
+                throw new UnauthorizedAccessException("Unexpected test storage path.");
+            if (create) Directory.CreateDirectory(directory);
+            for (var dir = new DirectoryInfo(directory); dir is not null; dir = dir.Parent)
+                if (dir.Exists && (dir.Attributes & FileAttributes.ReparsePoint) != 0)
+                    throw new UnauthorizedAccessException("Redirected test storage path.");
+        }
+        public void Dispose() { }
+    }
+
     internal static class WinGetSingleRetryPolicy
     {
         public static Task<ItemRunResult> ExecuteAsync(UpdateItem item, ItemRunResult initialResult,

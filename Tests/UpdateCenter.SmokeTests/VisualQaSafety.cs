@@ -12,6 +12,20 @@ using UpdateCenter;
 // even when a tester clicks an enabled action, uses Enter, or invokes it through UIA.
 internal static class VisualQaSafety
 {
+    // Load the real resources without queuing UpdateCenter.App.OnStartup on the dispatcher.
+    public static Application CreateApplication()
+    {
+        var app = new Application();
+        var source = new DirectoryInfo(AppContext.BaseDirectory);
+        while (source is not null && !File.Exists(Path.Combine(source.FullName, "App.xaml"))) source = source.Parent;
+        var root = System.Xml.Linq.XDocument.Load(Path.Combine(source!.FullName, "App.xaml")).Root!;
+        System.Xml.Linq.XNamespace ns = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
+        app.Resources = (ResourceDictionary)System.Windows.Markup.XamlReader.Parse(new System.Xml.Linq.XElement(
+            ns + "ResourceDictionary", root.Attributes().Where(a => a.IsNamespaceDeclaration),
+            root.Element(ns + "Application.Resources")!.Nodes()).ToString());
+        return app;
+    }
+
     private static readonly RoutedEvent[] Events = [ButtonBase.ClickEvent, MenuItem.ClickEvent, Control.MouseDoubleClickEvent,
         UIElement.PreviewKeyDownEvent, UIElement.KeyDownEvent, FrameworkElement.LoadedEvent,
         Selector.SelectionChangedEvent, Hyperlink.RequestNavigateEvent];

@@ -80,6 +80,11 @@ public static class LocalizationService
             ["Non riuscito"] = "Failed",
             ["Fallito"] = "Failed",
             ["Non eseguibile automaticamente"] = "Cannot run automatically",
+            ["Aggiornamento manuale"] = "Manual update",
+            ["Errore di verifica"] = "Verification failed",
+            ["Completato · riavvio richiesto"] = "Completed · restart required",
+            ["Verifica automatica non disponibile; nuovo tentativo al prossimo avvio."] =
+                "Automatic verification unavailable; retry on the next launch.",
             [NotApplicableMessage] = "WinGet did not apply the requested update. The code indicates non-applicability without specifying the cause. Check the technical details and official support.",
             [TechnologyMismatchMessage] = "WinGet reports different installation technology between the installed and proposed versions. The automatic update failed. Consult the publisher's guidance for moving to the new version.",
             [UpgradeNotSupportedMessage] = "The installer does not support upgrading the existing version. Consult the publisher's guidance.",
@@ -789,6 +794,7 @@ public static class LocalizationService
         (" Per completare l'operazione è richiesto il riavvio di Windows.", " A Windows restart is required to complete the operation."),
         (" Non è richiesto alcun riavvio.", " No restart is required."),
         (" Dettaglio tecnico: ", " Technical details: "),
+        (" Dettaglio tecnico: ", " Technical detail: "),
         ("La verifica finale richiede il riavvio.", "Final verification requires a restart."),
         ("L'installer è terminato, ma la verifica finale non ha confermato l'aggiornamento.", "The installer finished, but final verification did not confirm the update."),
         ("L'installer è terminato, ma la verifica finale non è disponibile.", "The installer finished, but final verification is not available."),
@@ -842,9 +848,31 @@ public static class LocalizationService
         (" a ", " to ")
     ];
 
+    // Translate the runner's verified-exit sentence only. The numeric code and
+    // the provider's trailing text must survive both language directions.
+    private static string? VerifiedExitMessage(string text)
+    {
+        const string prefixIt = "WinGet ha restituito il codice ", prefixEn = "WinGet returned code ";
+        const string suffixIt = ", ma la versione target risulta installata.", suffixEn = ", but the target version is installed.";
+        var italian = text.StartsWith(prefixIt, StringComparison.Ordinal);
+        if (!italian && !text.StartsWith(prefixEn, StringComparison.Ordinal)) return null;
+        var start = italian ? prefixIt.Length : prefixEn.Length;
+        var suffix = italian ? suffixIt : suffixEn;
+        var end = text.IndexOf(suffix, start, StringComparison.Ordinal);
+        if (end < 0 || !int.TryParse(text.AsSpan(start, end - start), NumberStyles.AllowLeadingSign,
+                CultureInfo.InvariantCulture, out _)) return null;
+        return (IsEnglish ? prefixEn : prefixIt) + text[start..end] + (IsEnglish ? suffixEn : suffixIt) +
+            text[(end + suffix.Length)..];
+    }
+
     public static string TranslateHistoryDetails(string details)
     {
         if (string.IsNullOrWhiteSpace(details)) return details;
+        if (VerifiedExitMessage(details) is { } messageText) return messageText;
+        // Keep the technical suffix out of the legacy word replacements below.
+        var marker = details.IndexOf(": WinGet ", StringComparison.Ordinal);
+        if (marker >= 0 && VerifiedExitMessage(details[(marker + 2)..]) is { } verified)
+            return TranslateHistoryDetails(details[..(marker + 2)]) + verified;
         // A persisted reason follows the history wrapper. Keep its complete
         // translation out of the legacy word replacements below: " a " -> " to "
         // must not corrupt an English sentence just produced (or already stored).
@@ -906,6 +934,7 @@ public static class LocalizationService
     public static string Translate(string text)
     {
         if (string.IsNullOrEmpty(text)) return text;
+        if (VerifiedExitMessage(text) is { } verified) return verified;
         // Translate persisted reasons plus their optional requirements or suppression notice
         // even after restarting the UI, including notices from older releases.
         foreach (var message in WinGetMessageSuffixes)

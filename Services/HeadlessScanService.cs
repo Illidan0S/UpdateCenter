@@ -12,7 +12,11 @@ public sealed class HeadlessScanService
     private readonly OfficialDriverCatalogService _officialDriverCatalog = new();
     private readonly GameDependencyService _gameDependencies = new();
 
-    public async Task<ScanResult> ScanAsync(ScanRequest request, CancellationToken cancellationToken)
+    public Task<ScanResult> ScanAsync(ScanRequest request, CancellationToken cancellationToken) =>
+        ScanAsync(request, cancellationToken, null);
+
+    internal async Task<ScanResult> ScanAsync(ScanRequest request, CancellationToken cancellationToken,
+        Dictionary<string, System.Text.Json.JsonElement>? evidence)
     {
         var startedUtc = DateTime.UtcNow;
         var warnings = new List<string>();
@@ -112,7 +116,7 @@ public sealed class HeadlessScanService
             UserName = Environment.UserName,
             Updates = orderedUpdates
                 .Take(AgentProtocol.MaximumScanItems)
-                .Select(Map)
+                .Select(item => evidence is null ? Map(item) : SessionUpdateBridge.Project(item, evidence))
                 .ToList(),
             Warnings = warnings
                 .Distinct(StringComparer.Ordinal)
@@ -128,26 +132,31 @@ public sealed class HeadlessScanService
         };
     }
 
-    internal static RemoteUpdateItem Map(UpdateItem item)
+    internal static RemoteUpdateItem Map(UpdateItem item) => Map(item, missingEvidence: false);
+
+    internal static RemoteUpdateItem Map(UpdateItem item, bool missingEvidence)
     {
-        // The LAN scan contract cannot bind the destination's local registration evidence.
+        // These workflows still require interactive local choices or removal confirmation.
         var localRemoval = item.CanInstall && (item.RemovalManifestSha256.Length > 0 ||
             item.WinGetBinding?.Safety == "RemovesPreviousVersion");
         var localMsix = item.WinGetBinding?.InstallerType == "msix";
         var localChoice = item.HasCopyChoices || item.WinGetBinding?.CopySelection is not null;
         var localAlternative = item.WinGetBinding?.IsAlternative == true;
-        var localOnly = localRemoval || localMsix || localChoice || localAlternative || item.WinGetBinding?.Portable is not null;
+        var localOnly = missingEvidence || localRemoval || localMsix || localChoice || localAlternative || item.WinGetBinding?.Portable is not null;
         return new RemoteUpdateItem
         {
             Id = Limit(item.Id, 512),
-            Name = Limit(item.Name, 512),
+            Name = LimitLabel(item.Name),
             Kind = item.Kind.ToString(),
-            Publisher = Limit(item.Publisher, 512),
+            Publisher = LimitLabel(item.Publisher),
             InstalledVersion = Limit(item.InstalledVersion, 128),
             AvailableVersion = Limit(item.AvailableVersion, 128),
             Source = Limit(item.Source, 1_024),
             Status = localOnly ? LocalizationService.Text("Aggiornamento manuale", "Manual update") : Limit(item.Status, 256),
-            ResultDetails = localChoice ? LocalizationService.Text(
+            ResultDetails = missingEvidence ? LocalizationService.Text(
+                "Prova di identità locale incompleta. Ripeti la scansione sul PC gestito.",
+                "Incomplete local identity evidence. Scan the managed PC again.")
+                : localChoice ? LocalizationService.Text(
                 "Apri UpdateCenter sul PC interessato per scegliere la copia da aggiornare.",
                 "Open UpdateCenter on the affected PC to choose which installation to update.")
                 : localAlternative ? LocalizationService.Text(
@@ -191,6 +200,10 @@ public sealed class HeadlessScanService
                 .ToList()
         };
     }
+
+    // Keep a surrogate pair together when the omitted text travels in the private frame.
+    internal static string LimitLabel(string value) =>
+        value is { Length: > 512 } && char.IsSurrogatePair(value, 511) ? value[..511] : Limit(value, 512);
 
     private static string Limit(string? value, int maximumLength)
     {

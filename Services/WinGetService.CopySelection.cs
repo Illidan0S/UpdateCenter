@@ -41,7 +41,9 @@ public sealed partial class WinGetService
     {
         var inventory = await execute(["list", "--accept-source-agreements", "--disable-interactivity", "--nowarn"],
             token, TimeSpan.FromSeconds(45)).ConfigureAwait(false);
-        return inventory.Success && ParsePackageRows(inventory.StandardOutput)
-            .Count(r => r.Id.Equals(item.Id, StringComparison.OrdinalIgnoreCase)) == 1;
+        if (!inventory.Success) return false;
+        var rows = ParsePackageRows(inventory.StandardOutput)
+            .Where(r => r.Id.Equals(item.Id, StringComparison.OrdinalIgnoreCase)).ToArray();
+        return rows is [var row] && MatchesInventory(row, item.Id, item.Name, item.InstalledVersion, item.Source);
     }
 }

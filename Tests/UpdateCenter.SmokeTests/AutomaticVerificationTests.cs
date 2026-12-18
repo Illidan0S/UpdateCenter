@@ -11,8 +11,9 @@ internal static class AutomaticVerificationTests
         UnboundPendingHistory();
         Console.WriteLine("PASS UnboundPendingHistory");
         foreach (var test in new Func<Task>[] { DetailedIdentityAndMappedVersion, EnglishOriginSourceIsRequiredAndUnique, RejectWrongEvidence,
+            ReplacedAliasCannotConfirmRegistration,
             ConsentAndPreflightDrift, BoundedRegistrationRetries, DeferredStartupAndRestart, InstallerFailureIsNotRewritten,
-            MicrosoftManifestReplay, RemovalUsesExistingBurnFamily, RemovalRequiresUniqueStableFamily })
+            MicrosoftManifestReplay, RemovalUsesExistingBurnFamily, RemovalRequiresUniqueStableFamily, ScanVerificationBudget })
         {
             await test(); Console.WriteLine("PASS " + test.Method.Name);
         }
@@ -225,6 +226,18 @@ internal static class AutomaticVerificationTests
         }
     }
 
+    private static async Task ReplacedAliasCannotConfirmRegistration()
+    {
+        var f = new Fixture();
+        var plan = await f.Prepare();
+        f.InstallCompleted = true;
+        Check((await f.Guard.VerifyAsync(plan)).Verified, "Unchanged catalog and exact registration not verified.");
+        f.Export = f.Export.Replace("cdn.winget.microsoft.com", "changed.example.invalid");
+        var result = await f.Guard.VerifyAsync(plan);
+        Check(!result.Verified && !result.IsDefinitive && result.Status == UpdateVerificationStatuses.Unavailable &&
+            f.Dispatches == 0, "A new endpoint under the same alias confirmed the installation.");
+    }
+
     private static async Task BoundedRegistrationRetries()
     {
         var f = new Fixture(); var plan = await f.Prepare(); f.InstallCompleted = true;
@@ -272,12 +285,50 @@ internal static class AutomaticVerificationTests
             "Startup did not attempt and persist an explicit unresolved result without scanning or installing.");
     }
 
+    private static async Task ScanVerificationBudget()
+    {
+        var fixture = new Fixture();
+        var original = fixture.Manifest;
+        var safety = new WinGetManifestSafetyService((_, _, _) => Task.FromResult(
+            new WinGetManifestSafetyService.ManifestInspection(WinGetUpgradeSafety.Safe, 0, "machine", fixture.Manifest)),
+            _ => fixture.Guard, (_, _) => "machine", "x64", () => false);
+        async Task<UpdateItem> Scan(string manifest)
+        {
+            fixture.Manifest = manifest;
+            fixture.Details.Clear();
+            var item = fixture.Item();
+            await safety.ApplyAsync([item], default, fixture.Execute);
+            Check(item.WinGetBinding is null && fixture.Dispatches == 0, "Unexpected binding or dispatch.");
+            return item;
+        }
+
+        // A mapping alone can supply the GUID. A second eligible architecture/scope
+        // match of a different type must still make the entire selection ambiguous.
+        var mapped = original.Replace("  ProductCode: '{22222222-2222-2222-2222-222222222222}'\n  Apps",
+            "  ProductCode: Other\n  Apps");
+        var valid = await Scan(mapped);
+        Check(valid.WinGetVerification?.TargetLocalId == fixture.CurrentLocal &&
+              fixture.Details.SequenceEqual([true, false, true, false]), "Fresh verification reads lost.");
+        var mixed = mapped + "- Architecture: x64\n  InstallerType: nullsoft\n  InstallerUrl: https://example.invalid/b.exe\n" +
+            "  InstallerSha256: " + new string('B', 64) + "\n";
+        Check((await Scan(mixed)).WinGetVerification is null && fixture.Details.SequenceEqual([true, false, true]),
+            "A competing installer was filtered out of the uniqueness check.");
+        foreach (var manifest in new[] { original.Replace("InstallerType: burn", "InstallerType: nullsoft"),
+                     original.Replace("{22222222-2222-2222-2222-222222222222}", "Other") })
+        {
+            var item = await Scan(manifest);
+            Check(item.WinGetVerification is null && fixture.Details.SequenceEqual([true]),
+                $"Impossible verification should only read the original scoped identity. Got {fixture.Details.Count} queries.");
+        }
+    }
+
     private sealed class Fixture
     {
         public string OldLocal = @"ARP\Machine\X86\{11111111-1111-1111-1111-111111111111}";
         public string CurrentLocal = @"ARP\Machine\X86\{22222222-2222-2222-2222-222222222222}";
         public string Scope = "machine", Arch = "x64", Source = "winget", Sid = "S-1-5-21-1000", Client = "v1.30.300";
         public string SourceLabel = "Source", TypeLabel = "Installer Type";
+        public string Export = WinGetCommunitySourceTests.Official;
         public string RemovalDigest = "";
         public Func<string, string, bool>? UniqueFamily;
         public Func<string, bool?>? Registrations;
@@ -286,6 +337,7 @@ internal static class AutomaticVerificationTests
         public bool InstallCompleted, Ambiguous, FailInstaller;
         public bool? OldExists = false;
         public int Dispatches, Waits;
+        public readonly List<bool> Details = [];
         public Action? OnWait;
         public Exception? ReadFailure;
         public string Manifest = "PackageIdentifier: Example.Bundle\nPackageVersion: 8.0.428\nInstallerType: burn\nScope: machine\nUpgradeBehavior: install\nInstallers:\n- Architecture: x64\n  InstallerUrl: https://example.com/bundle.exe\n  InstallerSha256: " + new string('A', 64) + "\n  ProductCode: '{22222222-2222-2222-2222-222222222222}'\n  AppsAndFeaturesEntries:\n  - DisplayVersion: 8.4.2826.52802\n    ProductCode: '{22222222-2222-2222-2222-222222222222}'\n";
@@ -301,6 +353,8 @@ internal static class AutomaticVerificationTests
             ct.ThrowIfCancellationRequested();
             if (ReadFailure is not null) throw ReadFailure;
             if (args[0] == "--version") return Task.FromResult(new ProcessResult(0, Client, ""));
+            if (args is ["source", "export", "--name", "winget", "--disable-interactivity", "--nowarn"])
+                return Task.FromResult(new ProcessResult(0, Export, ""));
             if (args[0] != "list")
             {
                 Dispatches++;
@@ -309,6 +363,7 @@ internal static class AutomaticVerificationTests
             }
             if (!args.Contains("--details"))
                 return Task.FromResult(new ProcessResult(0, "Name            Id                    Version     Source\n----------------------------------------------------------\nBundle          Example.Bundle        8.0.428     winget\n", ""));
+            Details.Add(args.Contains("--scope"));
             var text = $"Bundle [{Id}]\nVersion: {(InstallCompleted ? Version : OldVersion)}\nLocal Identifier: {(InstallCompleted ? CurrentLocal : OldLocal)}\nInstalled Scope: {Scope}\nInstalled Architecture: {Arch}\n{TypeLabel}: exe\n{SourceLabel}: {Source}\n";
             if (Ambiguous) text += text;
             return Task.FromResult(new ProcessResult(0, text, ""));

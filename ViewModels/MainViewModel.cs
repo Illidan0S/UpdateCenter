@@ -445,8 +445,10 @@ public sealed class MainViewModel : INotifyPropertyChanged
         if (!await _pendingVerificationGate.WaitAsync(0, token)) return;
         try
         {
-            if (await DeferredWinGetVerification.ReconcileAsync(History.ToArray(), token))
-                JsonStorage.SaveHistory(History);
+            var pending = JsonStorage.LoadHistory().Where(entry => entry.PendingVerificationPlan is not null).ToArray();
+            var snapshots = pending.Select(JsonStorage.HistorySnapshot).ToArray();
+            if (await DeferredWinGetVerification.ReconcileAsync(pending, token))
+                ReplaceHistory(JsonStorage.ReconcileHistory(snapshots, pending));
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
         catch (Exception ex) { LogService.Write("Ripresa della verifica automatica non disponibile.", ex); }
@@ -891,11 +893,13 @@ public sealed class MainViewModel : INotifyPropertyChanged
                 CancellationToken.None, processRecoveryPrompt, confirmSummary, showProgress);
 
             ApplyRunResultsSafely(selected, result.Results, isFinal: true);
-            SaveRunToHistory(selected, result);
+            var historySaved = SaveRunToHistory(selected, result);
             await RefreshDriversAfterUpdateRunAsync(result.Results);
             Progress = 100;
             StatusText = UpdateCompletionPresentation.From(result.Results).Title;
-            CurrentItemText = LocalizationService.Translate(result.Message);
+            CurrentItemText = historySaved ? LocalizationService.Translate(result.Message) :
+                T("Esito disponibile. Cronologia non salvata su disco.",
+                  "Result available. History could not be saved to disk.");
             return result;
         }
         catch (OperationCanceledException ex)
@@ -1100,13 +1104,10 @@ public sealed class MainViewModel : INotifyPropertyChanged
                 UpdateOutcomes.NotApplicable => T("Non applicabile", "Not applicable"),
                 UpdateOutcomes.ManualRequired when runResult.Phase == "winget-preflight" => T("Non eseguibile automaticamente", "Cannot run automatically"),
                 UpdateOutcomes.ManualRequired => T("Aggiornamento manuale", "Manual update"),
-                _ => !runResult.InstallerSucceeded
-                    ? T("Non riuscito", "Failed")
-                    : !runResult.Success
-                        ? T("Errore di verifica", "Verification failed")
-                        : runResult.Verified
-                            ? T("Aggiornato", "Updated")
-                            : T("Completato · da verificare", "Completed · verify")
+                _ when runResult.Success && runResult.Verified => T("Aggiornato", "Updated"),
+                _ when !runResult.InstallerSucceeded => T("Non riuscito", "Failed"),
+                _ when !runResult.Success => T("Errore di verifica", "Verification failed"),
+                _ => GetHistoryResultLabel(runResult)
             };
             item.ResultDetails = LocalizationService.Translate(runResult.Message);
             item.Diagnostics = runResult.Diagnostics;
@@ -1346,8 +1347,9 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     public void ClearHistory()
     {
+        JsonStorage.SaveHistory([]);
+        _sessionOnlyHistory.Clear();
         History.Clear();
-        JsonStorage.SaveHistory(History);
     }
 
     private async Task SetScanPhaseAsync(string italian, string english, CancellationToken token)
@@ -1523,7 +1525,9 @@ public sealed class MainViewModel : INotifyPropertyChanged
             "Errori" => item.Status.Equals("Errore", StringComparison.OrdinalIgnoreCase) ||
                         item.Status.Equals("Error", StringComparison.OrdinalIgnoreCase) ||
                         item.Status.Equals("Non riuscito", StringComparison.OrdinalIgnoreCase) ||
-                        item.Status.Equals("Failed", StringComparison.OrdinalIgnoreCase),
+                        item.Status.Equals("Failed", StringComparison.OrdinalIgnoreCase) ||
+                        item.Status.Equals("Errore di verifica", StringComparison.OrdinalIgnoreCase) ||
+                        item.Status.Equals("Verification failed", StringComparison.OrdinalIgnoreCase),
             _ => true
         };
         var searchMatches = string.IsNullOrWhiteSpace(SearchText) ||
@@ -1618,8 +1622,11 @@ public sealed class MainViewModel : INotifyPropertyChanged
         }
     }
 
-    private void SaveRunToHistory(IReadOnlyList<UpdateItem> selected, UpdateRunStatus result)
+    private readonly List<HistoryEntry> _sessionOnlyHistory = [];
+
+    private bool SaveRunToHistory(IReadOnlyList<UpdateItem> selected, UpdateRunStatus result)
     {
+        var additions = new List<HistoryEntry>(result.Results.Count);
         foreach (var runResult in result.Results)
         {
             var item = runResult.ReportedTarget is { } target
@@ -1640,9 +1647,30 @@ public sealed class MainViewModel : INotifyPropertyChanged
                     item is not null && item.Kind != UpdateKind.Driver && WinGetScopeGuard.IsOfficialSource(item.Source)
                         ? ElevatedUpdateRunner.ToPlanItem(item) : null
             };
-            History.Insert(0, entry);
+            additions.Add(entry);
         }
-        JsonStorage.SaveHistory(History);
+        additions.Reverse();
+        try
+        {
+            ReplaceHistory(JsonStorage.AppendHistory(additions));
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Security.SecurityException)
+        {
+            LogService.Write("Esito disponibile solo nella sessione. Cronologia non salvata.", ex);
+            _sessionOnlyHistory.InsertRange(0, additions);
+            if (_sessionOnlyHistory.Count > 500) _sessionOnlyHistory.RemoveRange(500, _sessionOnlyHistory.Count - 500);
+            foreach (var entry in additions.AsEnumerable().Reverse()) History.Insert(0, entry);
+            while (History.Count > 500) History.RemoveAt(History.Count - 1);
+            return false;
+        }
+    }
+
+    private void ReplaceHistory(IEnumerable<HistoryEntry> entries)
+    {
+        History.Clear();
+        foreach (var entry in _sessionOnlyHistory.Concat(entries).OrderByDescending(x => x.Timestamp).Take(500))
+            History.Add(entry);
     }
 
     private static string BuildReadableHistoryDetails(UpdateItem? item, ItemRunResult runResult)
@@ -1683,9 +1711,12 @@ public sealed class MainViewModel : INotifyPropertyChanged
                 : $"{runResult.Name} richiede un aggiornamento manuale perché il pacchetto installato e quello nuovo " +
                   $"non supportano un upgrade automatico compatibile. Dettaglio: {technicalDetail}";
 
-        if (runResult.InstallerSucceeded)
+        // A definitive verification can establish success despite a non-zero installer exit.
+        if (runResult.InstallerSucceeded || (runResult.Success && runResult.Verified))
         {
-            var restart = runResult.RestartRequired
+            var restart = runResult.VerificationStatus == UpdateVerificationStatuses.PendingRestart
+                ? "" // The verification sentence already explains why a restart is needed.
+                : runResult.RestartRequired
                 ? LocalizationService.Text(" Per completare l'operazione è richiesto il riavvio di Windows.", " A Windows restart is required to complete the operation.")
                 : LocalizationService.Text(" Non è richiesto alcun riavvio.", " No restart is required.");
             if (runResult.Verified)

@@ -49,8 +49,10 @@ internal sealed partial class WinGetManifestSafetyService
         internal async Task<ManifestInspection> InspectAsync(string id, string version, CancellationToken token)
         {
             var result = await ReadCoreAsync(id, version, true, token).ConfigureAwait(false);
-            return result.Text is { } manifest ? new(ParseUpgradeSafety(manifest), 0, ParseInstallerScope(manifest), manifest) :
-                new(WinGetUpgradeSafety.Unknown, 0, "", null, result.RetryAt, result.Temporary, result.SourceUnverified);
+            if (result.Text is not { } manifest)
+                return new(WinGetUpgradeSafety.Unknown, 0, "", null, result.RetryAt, result.Temporary, result.SourceUnverified);
+            var parsed = WinGetInstallerMetadata.Parse(manifest);
+            return new(UpgradeSafety(manifest, parsed, null), 0, InstallerScope(parsed), manifest);
         }
 
         private async Task<Result> ReadCoreAsync(string id, string version, bool allowFresh, CancellationToken token, bool rawOnly = false)

@@ -444,17 +444,35 @@
                                         <DataGridTemplateColumn.CellTemplate>
                                             <DataTemplate>
                                                 <StackPanel VerticalAlignment="Center">
-                                                    <StackPanel.ToolTip>
-                                                        <ToolTip Content="{Binding ResultDetails}" Style="{StaticResource WrappedToolTip}" />
-                                                    </StackPanel.ToolTip>
                                                     <Button x:Name="UpdateStatusButton" Click="UpdateStatus_Click" Style="{DynamicResource OperationsDetailButton}" HorizontalContentAlignment="Stretch"
                                                             Padding="0" MinHeight="32" Background="Transparent" BorderThickness="0"
-                                                            AutomationProperties.Name="{Binding Status}" AutomationProperties.HelpText="{Binding ResultDetails}"
+                                                            Cursor="Hand" Tag="{DynamicResource OperationsOpenStatusText}"
+                                                            AutomationProperties.HelpText="{Binding ResultDetails}"
                                                             FocusVisualStyle="{StaticResource AppearanceKeyboardFocus}">
-
+                                                        <AutomationProperties.Name>
+                                                            <MultiBinding StringFormat="{}{0} · {1} · {2}">
+                                                                <Binding Path="Tag" RelativeSource="{RelativeSource Self}" />
+                                                                <Binding Path="Name" />
+                                                                <Binding Path="Status" />
+                                                            </MultiBinding>
+                                                        </AutomationProperties.Name>
+                                                        <Button.ToolTip>
+                                                            <ToolTip>
+                                                                <ToolTip.Style>
+                                                                    <Style TargetType="ToolTip" BasedOn="{StaticResource WrappedToolTip}">
+                                                                        <Setter Property="Content" Value="{Binding ResultDetails}" />
+                                                                        <Style.Triggers>
+                                                                            <DataTrigger Binding="{Binding ResultDetails}" Value="">
+                                                                                <Setter Property="Content" Value="{Binding PlacementTarget.Tag, RelativeSource={RelativeSource Self}}" />
+                                                                            </DataTrigger>
+                                                                        </Style.Triggers>
+                                                                    </Style>
+                                                                </ToolTip.Style>
+                                                            </ToolTip>
+                                                        </Button.ToolTip>
                                                         <StackPanel>
-                                                            <TextBlock Style="{DynamicResource OperationsText}" Text="{Binding Status}" FontWeight="SemiBold" />
-                                                            <TextBlock Style="{DynamicResource OperationsText}" Text="{Binding ResultDetails}" Foreground="{DynamicResource MutedTextBrush}"
+                                                            <TextBlock Style="{DynamicResource OperationsText}" Text="{Binding Status}" ToolTip="{x:Null}" FontWeight="SemiBold" />
+                                                            <TextBlock Style="{DynamicResource OperationsText}" Text="{Binding ResultDetails}" ToolTip="{x:Null}" Foreground="{DynamicResource MutedTextBrush}"
                                                                        FontSize="{DynamicResource FontSize9}" Margin="0,2,0,0" />
                                                         </StackPanel>
                                                     </Button>
@@ -505,11 +523,44 @@
                                                            Foreground="{DynamicResource TextBrush}" TextWrapping="Wrap" TextTrimming="None" Margin="0,0,0,8" />
                                                 <TextBox x:Name="UpdateStatusReason" Text="{Binding ResultDetails, Mode=OneWay}" IsReadOnly="True"
                                                          AutomationProperties.Name="{DynamicResource OperationsStatusDetailsText}"
-                                                         Style="{DynamicResource OperationsSearch}" TextWrapping="Wrap" AcceptsReturn="True"
+                                                         TextWrapping="Wrap" AcceptsReturn="True"
                                                          VerticalContentAlignment="Top" BorderThickness="0" Padding="0" Background="Transparent"
-                                                         HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Disabled" />
-                                                <TextBlock Text="{Binding PriorityDescription}" Foreground="{DynamicResource TextBrush}"
-                                                           FontSize="{DynamicResource FontSize12}" TextWrapping="Wrap" TextTrimming="None" Margin="0,12,0,0" />
+                                                         HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Disabled">
+                                                    <TextBox.Style>
+                                                        <Style TargetType="TextBox" BasedOn="{StaticResource OperationsSearch}">
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding ResultDetails}" Value="">
+                                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBox.Style>
+                                                </TextBox>
+                                                <TextBlock Foreground="{DynamicResource TextBrush}" FontSize="{DynamicResource FontSize12}"
+                                                           TextWrapping="Wrap" TextTrimming="None">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+                                                            <Setter Property="Text" Value="{Binding PriorityDescription}" />
+                                                            <Setter Property="Margin" Value="0,12,0,0" />
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding CanInstall}" Value="False">
+                                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                                </DataTrigger>
+                                                                <DataTrigger Binding="{Binding ResultDetails}" Value="">
+                                                                    <Setter Property="Margin" Value="0" />
+                                                                </DataTrigger>
+                                                                <MultiDataTrigger>
+                                                                    <MultiDataTrigger.Conditions>
+                                                                        <Condition Binding="{Binding CanInstall}" Value="False" />
+                                                                        <Condition Binding="{Binding ResultDetails}" Value="" />
+                                                                    </MultiDataTrigger.Conditions>
+                                                                    <Setter Property="Visibility" Value="Visible" />
+                                                                    <Setter Property="Text" Value="{DynamicResource OperationsNoReasonText}" />
+                                                                </MultiDataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
                                                 <TextBlock Text="{Binding CompatibilityDetail}" Foreground="{DynamicResource MutedTextBrush}"
                                                            FontSize="{DynamicResource FontSize12}" TextWrapping="Wrap" TextTrimming="None" Margin="0,8,0,0" />
                                             </StackPanel>

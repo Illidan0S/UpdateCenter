@@ -17,9 +17,34 @@ internal static class ScanAggregationTests
         .GetMethod("ClearUpdates", BindingFlags.NonPublic | BindingFlags.Instance)!
         .CreateDelegate<Action<MainViewModel>>();
 
-    internal static async Task RunAsync()
+    internal static async Task RunAsync(bool measureCost = true, bool checkCorrectness = true)
     {
         AppPathsHardeningTests.Run(AppPaths.DataDirectory);
+        if (checkCorrectness)
+        {
+            await OnDispatcherAsync(async () =>
+            {
+                IdentityOrderAndEvents();
+                ExistingAndClearedCollection();
+                NullAndSpecialIds();
+                await ProvidersAndRepeatedScansAsync();
+                await ScanHardeningTests.RunAsync();
+            });
+            Console.WriteLine("PASS scan aggregation: identity, first-wins order/state, events, existing/cleared items, null/special IDs, providers, cancellation and repeated scans.");
+        }
+        if (measureCost)
+        {
+            await OnDispatcherAsync(() =>
+            {
+                MeasureRemainingCost();
+                return Task.CompletedTask;
+            });
+            Console.WriteLine("PASS scan aggregation cost probes: insert, duplicates and refresh.");
+        }
+    }
+
+    private static async Task OnDispatcherAsync(Func<Task> run)
+    {
         var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var thread = new Thread(() =>
         {
@@ -30,12 +55,7 @@ internal static class ScanAggregationTests
                 {
                     JsonStorage.SaveSettings(new AppSettings());
                     JsonStorage.SaveHistory([]);
-                    IdentityOrderAndEvents();
-                    ExistingAndClearedCollection();
-                    NullAndSpecialIds();
-                    await ProvidersAndRepeatedScansAsync();
-                    await ScanHardeningTests.RunAsync();
-                    MeasureRemainingCost();
+                    await run();
                     done.SetResult();
                 }
                 catch (Exception ex) { done.SetException(ex); }
@@ -46,7 +66,6 @@ internal static class ScanAggregationTests
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
         await done.Task.WaitAsync(TimeSpan.FromSeconds(45));
-        Console.WriteLine("PASS scan aggregation: identity, first-wins order/state, events, existing/cleared items, null/special IDs, providers, cancellation and repeated scans.");
     }
 
     private static UpdateItem Item(string? id, UpdateKind kind = UpdateKind.Software, string source = "fixture") =>
@@ -164,6 +183,7 @@ internal static class ScanAggregationTests
         var cancel = true;
         MainViewModel? vm = null;
         UpdateItem? software = null, microsoft = null, catalog = null;
+        bool? selectedAfterAggregation = null;
         vm = new MainViewModel(Sources() with
         {
             Software = (_, _, _) =>
@@ -182,26 +202,54 @@ internal static class ScanAggregationTests
             {
                 catalog = Item("Second", UpdateKind.Driver, "catalog");
                 return Task.FromResult(new OfficialDriverCatalogScanResult { Updates = [Item("driver", UpdateKind.Driver, "catalog"), catalog] });
+            },
+            Dependencies = _ =>
+            {
+                // Both driver batches have been published, but final selection has not run.
+                selectedAfterAggregation = microsoft?.IsSelected;
+                return Task.FromResult<IReadOnlyList<GameDependencyItem>>([]);
             }
         });
         await vm.ScanAsync();
-        Check(vm.Updates.SequenceEqual([software!]) && vm.Settings.LastScanUtc == previous && !vm.IsBusy,
-            "Cancelled aggregation finalized or discarded the original partial result.");
-        var cancelledItem = software;
+        Check(vm.Updates.SequenceEqual([software!]), "Cancellation discarded the original partial result.");
+        Check(vm.Settings.LastScanUtc == previous, "Cancellation advanced the last scan timestamp.");
+        Check(!vm.IsBusy, "Cancellation left the model busy.");
+        var cancelledItem = software!;
+        Check(!cancelledItem.IsSelected, "Cancellation applied an automatic selection.");
         cancel = false;
         for (var repeat = 0; repeat < 2; repeat++)
         {
             var oldItems = vm.Updates.ToArray();
+            selectedAfterAggregation = null;
             await vm.ScanAsync();
-            Check(vm.Updates.SequenceEqual([software!, microsoft!, catalog!]) && !microsoft!.IsSelected &&
-                  vm.ScannedCount == 6 && vm.Settings.LastScanUtc != previous &&
-                  JsonStorage.LoadSettings().LastScanUtc == vm.Settings.LastScanUtc &&
-                  oldItems.All(old => !vm.Updates.Contains(old)) && !vm.IsBusy,
-                  "Cross-provider first-wins order, counts, partial completion or repeated scan changed.");
+            var scan = $"Completed scan {repeat + 1}";
+            Check(vm.Updates.SequenceEqual([software!, microsoft!, catalog!]),
+                $"{scan}: expected first instances [App/software, Driver/microsoft, Second/catalog], " +
+                $"actual [{string.Join(", ", vm.Updates.Select(x => $"{x.Id}/{x.Source}"))}].");
+            Check(vm.ScannedCount == 6, $"{scan}: expected 6 raw candidates, actual {vm.ScannedCount}.");
+            Check(vm.Settings.LastScanUtc != previous,
+                $"{scan}: expected timestamp to advance from {previous:O}, actual {vm.Settings.LastScanUtc:O}.");
+            var persisted = JsonStorage.LoadSettings().LastScanUtc;
+            Check(persisted == vm.Settings.LastScanUtc,
+                $"{scan}: expected persisted timestamp {vm.Settings.LastScanUtc:O}, actual {persisted:O}.");
+            var retained = oldItems.Count(vm.Updates.Contains);
+            Check(retained == 0, $"{scan}: expected no retained items, actual {retained}.");
+            Check(!vm.IsBusy, $"{scan}: expected IsBusy=false, actual {vm.IsBusy}.");
+            Check(vm.Progress == 100, $"{scan}: expected progress 100, actual {vm.Progress}.");
+            Check(vm.ShowUpdatesActivity, $"{scan}: expected the partial provider warning to remain visible.");
+            Check(selectedAfterAggregation == false,
+                $"{scan}: expected Microsoft driver unselected after aggregation, actual {selectedAfterAggregation?.ToString() ?? "missing"}.");
+            // The provider's initial flag is not a user override. Ordinary eligible items
+            // are preselected only when the scan completes (docs/RELEASE-2.0.0.md).
+            Check(microsoft!.CanInstall && !microsoft.RequiresRiskConfirmation,
+                $"{scan}: expected ordinary driver, CanInstall={microsoft.CanInstall}, RequiresRiskConfirmation={microsoft.RequiresRiskConfirmation}.");
+            Check(microsoft.IsSelected,
+                $"{scan}: expected Microsoft driver IsSelected=true after completion, actual {microsoft.IsSelected}.");
         }
         var notifications = 0;
         vm.PropertyChanged += (_, e) => { if (e.PropertyName == nameof(MainViewModel.SelectedCount)) notifications++; };
-        cancelledItem!.IsSelected = false;
+        cancelledItem.IsSelected = true;
+        Check(cancelledItem.IsSelected, "The detached item did not change selection.");
         Check(notifications == 0, "A previous scan item still has a handler.");
     }
 

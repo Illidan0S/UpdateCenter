@@ -28,16 +28,30 @@ internal static class IncidentEngineTests
         }
         WinGetScopeGuard Guard(WinGetCommand read) => new(read, (id, target, _) => Task.FromResult<string?>(Manifest(id, target)),
             () => "S-1-5-21-1000", (_, _) => "machine", "x64", isAdministrator: () => false);
+        var supplyDetails = false;
+        Task<ProcessResult> Details(IReadOnlyList<string> args)
+        {
+            if (!supplyDetails) return Task.FromResult(new ProcessResult(0, "", ""));
+            var x = offers.Single(item => args.Contains(item.Id));
+            var arch = x.Id.EndsWith(".x86", StringComparison.Ordinal) ? "x86" : "x64";
+            return Task.FromResult(new ProcessResult(0, $"{x.Name} [{x.Id}]\nVersion: {x.Installed}\n" +
+                $"Local Identifier: ARP\\Machine\\{arch.ToUpperInvariant()}\\{x.Id}\nInstalled Scope: machine\n" +
+                $"Installed Architecture: {arch}\nInstaller Type: exe\nOrigin Source: winget", ""));
+        }
         var metadata = new WinGetManifestSafetyService((id, target, _) => Task.FromResult(
             new WinGetManifestSafetyService.ManifestInspection(WinGetUpgradeSafety.Safe, 0, "machine", Manifest(id, target))),
             createGuard: read => Guard((args, token, timeout) => args[0] == "list"
-                ? Task.FromResult(new ProcessResult(0, "", "")) : read(args, token, timeout)),
+                ? Details(args) : read(args, token, timeout)),
             readScope: (_, _) => "machine", architecture: "x64", isAdministrator: () => false);
         var scanner = new WinGetService(Execute, metadata);
         var items = await scanner.ScanAsync(false, default);
         Check(items.Count == 3 && items.All(x => !x.CanInstall && !x.IsSelected && x.ResultDetails.Contains(client)),
             "An unreviewed client left false selectable runtime candidates or hid the reason.");
         client = "v1.29.290";
+        var incomplete = await scanner.ScanAsync(false, default);
+        Check(incomplete.Count == 3 && incomplete.All(x => !x.CanInstall && !x.IsSelected),
+            "The reviewed client alone admitted an upgrade without local details.");
+        supplyDetails = true;
         var previouslySelectable = await scanner.ScanAsync(false, default);
         Check(previouslySelectable.Count == 3 && previouslySelectable.All(x => x.CanInstall),
             "The reviewed client was blocked by the new scan rule.");
@@ -152,7 +166,7 @@ internal static class IncidentEngineTests
         var manifest = WinGetScopedExecutionTests.Manifest("Moonsworth.LunarClient");
         var version = "3.7.21-ow";
         var key = "ARP\\User\\X64\\1fcec38f-e773-5444-8669-32b8eb41524b";
-        var evidence = new WinGetCopyEvidence(version, ExecutablePath: @"C:\fixture\launcher\Lunar Client.exe",
+        WinGetCopyEvidence? evidence = new(version, ExecutablePath: @"C:\fixture\launcher\Lunar Client.exe",
             ProductName: "Lunar Client", CompanyName: "Moonsworth, LLC", ProductVersion: "2026.5", ExecutableSha256: new string('A', 64));
         var effects = new List<string[]>();
         Task<ProcessResult> Execute(IReadOnlyList<string> args, CancellationToken _, TimeSpan __)
@@ -173,7 +187,7 @@ internal static class IncidentEngineTests
             WinGetUpgradeSafety.Safe, 0, "", manifest)), _ => guard, (_, _) => "user", "x64", () => false);
         var scanner = new WinGetService(Execute, metadata);
         var item = (await scanner.ScanAsync(false, default)).Single();
-        Check(item.WinGetBinding?.CopyEvidence?.ExecutablePath == evidence.ExecutablePath,
+        Check(item.CanInstall && item.WinGetBinding?.CopyEvidence?.ExecutablePath == evidence.ExecutablePath,
             "The opaque exact local copy lost its independent PE identity before consent.");
         var plan = ElevatedUpdateRunner.ToPlanItem(item);
         var frozen = RunnerPlanSnapshot.Create(new UpdatePlan { Items = [plan], SilentSoftwareInstall = true }, false);
@@ -194,6 +208,57 @@ internal static class IncidentEngineTests
         Check(!current.CanInstall && !current.IsSelected, "An independently verified current target was offered for installation again.");
         evidence = evidence with { ExecutablePath = @"C:\other\Lunar Client.exe" };
         Check(!(await guard.VerifyAsync(plan)).Verified, "Another copy supplied PE proof.");
+
+        // A raw ARP match takes a different path from the opaque PE version above.
+        // Keep the approved plan, source, SID and key fixed throughout reconciliation.
+        version = plan.AvailableVersion;
+        var target = evidence with { DisplayVersion = version, ExecutablePath = @"C:\fixture\launcher\Lunar Client.exe" };
+        var pending = new HistoryEntry { Result = "pending", PendingVerificationPlan = plan };
+        var failures = new List<string>();
+        var msi = target with { MsiRegistration = new(key.Split('\\').Last(), 2, "S-1-5-21-1000", version,
+            "1033", "{22222222-2222-2222-2222-222222222222}") };
+        Check(WinGetCopyEvidenceReader.Valid(msi), "The registration change must be independently well formed.");
+        foreach (var (label, observed) in new (string, WinGetCopyEvidence?)[]
+        {
+            ("moved", target with { ExecutablePath = evidence.ExecutablePath }),
+            ("versioned directory", target with { ExecutablePath = @"C:\fixture\launcher\3.7.28\Lunar Client.exe" }),
+            ("publisher", target with { CompanyName = "Other" }),
+            ("ARP only", new(version)),
+            ("missing read", null),
+            ("unexpected MSI", msi),
+            ("inconsistent read", target with { DisplayVersion = "3.7.21" }),
+            ("invalid PE", target with { ExecutableSha256 = "" })
+        })
+        {
+            evidence = observed;
+            var result = await guard.VerifyAsync(plan);
+            if (result.Verified || result.IsDefinitive || result.Status != UpdateVerificationStatuses.Unavailable ||
+                UpdateResultPolicy.Resolve(false, false, result).Success ||
+                UpdateResultPolicy.Resolve(true, false, result) is not { Success: true, Verified: false })
+                failures.Add(label);
+        }
+        evidence = target with { ExecutablePath = @"C:\other\Lunar Client.exe" };
+        await DeferredWinGetVerification.ReconcileAsync([pending], guard.VerifyAsync, default);
+        if (pending.PendingVerificationPlan != plan || pending.VerifiedLaterUtc is not null || pending.Result != "pending")
+            failures.Add("deferred promotion");
+        Check(failures.Count == 0, "ARP target hid lost executable identity: " + string.Join(", ", failures));
+
+        // ProductVersion can use a separate version scheme. The same product may
+        // change its bytes and path casing while the bound ARP version advances.
+        evidence = target with { ExecutablePath = target.ExecutablePath.ToUpperInvariant(), ProductVersion = "2026.6" };
+        await DeferredWinGetVerification.ReconcileAsync([pending], guard.VerifyAsync, default);
+        Check(pending.PendingVerificationPlan is null && pending.VerifiedLaterUtc is not null && effects.Count == 1,
+            "Delayed same-copy proof failed or triggered another installer.");
+
+        version = item.InstalledVersion;
+        evidence = new(version);
+        var arpOnly = (await scanner.ScanAsync(false, default)).Single();
+        Check(arpOnly.CanInstall && arpOnly.WinGetBinding?.CopyEvidence is { ExecutablePath.Length: 0 },
+            "The original ARP-only path must still be admitted without a PE.");
+        version = arpOnly.AvailableVersion;
+        evidence = new(version);
+        Check((await guard.VerifyAsync(ElevatedUpdateRunner.ToPlanItem(arpOnly))).Verified && effects.Count == 1,
+            "An original ARP-only binding now requires an executable or triggered another installer.");
     }
 
     private static async Task DeferredVerification()

@@ -22,7 +22,8 @@ internal static class WindowsUpdateCoverageTests
             var failures = new List<string>();
             foreach (var test in new Action[] { ZeroOffers, ExclusionReasons, AllowedClassesAndOptional,
                 PartialAndWarningFallback, FailedResults, MetadataFailure, DuplicatesAndSources,
-                DiscoveryFailure, UnreadableCollection, Cancellation, DisabledDiagnostics, WindowsUpdateSafetyTests.Run })
+                DiscoveryFailure, UnreadableCollection, Cancellation, FinalSourceCancellation, InventoryCancellation,
+                DisabledDiagnostics, WindowsUpdateSafetyTests.Run })
             {
                 try { test(); Console.WriteLine($"PASS {test.Method.Name}"); }
                 catch (Exception ex) { failures.Add(test.Method.Name + ": " + ex.Message); Console.WriteLine("FAIL " + failures[^1]); }
@@ -213,6 +214,105 @@ internal static class WindowsUpdateCoverageTests
         Count(capture, "wua.examined", 2);
         Count(capture, "wua.eligible", 1);
         Outcome(capture, "cancelled");
+    }
+
+    private static void FinalSourceCancellation()
+    {
+        using var cancel = new CancellationTokenSource();
+        var env = new CoverageWuaEnvironment();
+        env.AfterSearch = () =>
+        {
+            if (env.Queried.Count != 2) return;
+            cancel.Cancel();
+            throw new COMException("Last source interrupted");
+        };
+        var capture = Capture(env, cancel.Token);
+        Check(capture.Error is OperationCanceledException ex && ex.CancellationToken == cancel.Token &&
+              capture.Result is null && env.Queried.SequenceEqual(new[] { 0, 2 }),
+            "Final source error masked cancellation");
+        Outcome(capture, "cancelled");
+    }
+
+    private sealed class ObservedInventory(DriverInventoryItem[] items, Action? onFirst) : IReadOnlyList<DriverInventoryItem>
+    {
+        public int Reads { get; private set; }
+        public int Count => items.Length;
+        public DriverInventoryItem this[int index]
+        {
+            get
+            {
+                if (++Reads == 1) onFirst?.Invoke();
+                return items[index];
+            }
+        }
+        public IEnumerator<DriverInventoryItem> GetEnumerator()
+        {
+            for (var i = 0; i < Count; i++) yield return this[i];
+        }
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    private static void InventoryCancellation()
+    {
+        var measure = Environment.GetEnvironmentVariable("UC_M5_BENCH") == "1";
+        var count = measure ? 1000 : 12;
+        var samples = measure ? 21 : 1;
+        foreach (var scenario in new[] { "completed", "synchronous-search", "inventory" })
+        {
+            var elapsed = new List<double>();
+            var cancelled = 0;
+            var reads = 0;
+            var marked = 0;
+            for (var sample = measure ? -3 : 0; sample < samples; sample++)
+            {
+                using var cancel = new CancellationTokenSource();
+                var offer = Offer(1);
+                var env = new CoverageWuaEnvironment { Online = new(2, offer) };
+                var drivers = Enumerable.Range(0, count).Select(i => new DriverInventoryItem
+                    { DeviceName = $"Other device {i}", DeviceId = $"OTHER_{i}" }).ToArray();
+                drivers[0] = new() { DeviceName = offer.DriverModel, DeviceId = offer.DriverHardwareID, InstalledVersion = "1.0" };
+                long started = 0;
+                void RequestCancel()
+                {
+                    started = Stopwatch.GetTimestamp();
+                    cancel.Cancel();
+                }
+                var inventory = new ObservedInventory(drivers, scenario == "inventory" ? RequestCancel : null);
+                // Force the last source. A synchronous Search cannot observe cancellation until it returns.
+                if (scenario == "synchronous-search") env.AfterSearch = () =>
+                {
+                    if (env.Queried.Count != 2) return;
+                    RequestCancel();
+                    if (measure) Thread.Sleep(20);
+                };
+                DriverScanResult? result = null;
+                var stopped = false;
+                started = Stopwatch.GetTimestamp();
+                try { result = WindowsUpdateService.ScanDrivers(cancel.Token, inventory, env.Create); }
+                catch (OperationCanceledException ex) when (cancel.IsCancellationRequested && ex.CancellationToken == cancel.Token)
+                { stopped = true; }
+                var ms = Stopwatch.GetElapsedTime(started).TotalMilliseconds;
+                Check(env.Queried.SequenceEqual(new[] { 0, 2 }), "Unexpected source order");
+                if (scenario == "completed")
+                    Check(!stopped && result?.Updates.Single().InstalledVersion == "1.0" &&
+                          drivers[0].HasUpdate && drivers[0].AvailableVersion == "2.0", "Healthy inventory match lost");
+                else
+                    Check(cancel.IsCancellationRequested, "Cancellation hook not reached");
+                if (sample < 0) continue;
+                elapsed.Add(ms);
+                if (stopped) cancelled++;
+                reads += inventory.Reads;
+                if (drivers[0].HasUpdate || drivers[0].AvailableVersion != "—") marked++;
+            }
+            if (measure) Console.WriteLine("M5-WUA " + JsonSerializer.Serialize(new
+            {
+                scenario, count, samples, cancelled, reads, marked, medianMs = elapsed.Order().ElementAt(samples / 2),
+                simulatedBlockMs = scenario == "synchronous-search" ? 20 : 0
+            }));
+            if (scenario != "completed")
+                Check(cancelled == samples && marked == 0 && reads == (scenario == "inventory" ? samples : 0),
+                    $"{scenario}: cancellations={cancelled}/{samples}, marked={marked}, reads={reads}");
+        }
     }
 
     private static void DisabledDiagnostics()

@@ -14,7 +14,8 @@ public sealed class HistoryEntry : INotifyPropertyChanged
     public string DisplayResult => UpdateCenter.Services.LocalizationService.Translate(Result);
     public string Details { get; set; } = "";
     public string DisplayDetails => UpdateCenter.Services.LocalizationService.TranslateHistoryDetails(Details) +
-        (LastVerificationMessage.Length == 0 ? "" : Environment.NewLine + LastVerificationMessage);
+        (LastVerificationMessage.Length == 0 ? "" : Environment.NewLine +
+            UpdateCenter.Services.LocalizationService.Translate(LastVerificationMessage));
     public string Diagnostics { get; set; } = "";
     // Optional since the incident fix. Old history is never reconstructed from text.
     public PlanItem? PendingVerificationPlan { get; set; }

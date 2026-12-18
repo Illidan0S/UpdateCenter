@@ -116,7 +116,7 @@ internal static class MsixUpgradeTests
                      Manifest + "\nCapabilities:\n- allowElevation",
                      Manifest.Replace(url, "  Dependencies:\n    PackageDependencies:\n    - PackageIdentifier: Vendor.Extra\n" + url),
                      Manifest.Replace(url, "  ElevationRequirement: elevationRequired\n" + url),
-                     Manifest.Replace("x64\n", "x86\n"),
+                     Manifest.Replace("Architecture: x64", "Architecture: x86", StringComparison.Ordinal),
                      Manifest.Replace("10.0.19041.0", "10.0.30000.0"),
                      Manifest.Replace("  InstallerUrl:", "  UpgradeBehavior: uninstallPrevious\n  InstallerUrl:"),
                      Manifest.Replace("6ecda66ea1d53ef127b85d92148392db0ed94fd8df0e7bda6bdf1b1c43e9f95a", "missing"),
@@ -125,6 +125,7 @@ internal static class MsixUpgradeTests
                      Manifest.Replace($"PackageVersion: {Target}", $"PackageVersion: {Old}")
                  })
         {
+            Check(invalid != Manifest, "The negative MSIX fixture did not change the manifest.");
             var f = new Fixture { ManifestText = invalid };
             Check((await f.Plan()).WinGetBinding is null, "Unverified or competing manifest was accepted: " + invalid);
         }

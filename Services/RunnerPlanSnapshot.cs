@@ -112,7 +112,8 @@ internal sealed class RunnerPlanSnapshot
             string.IsNullOrWhiteSpace(item.Source) || string.IsNullOrWhiteSpace(item.AvailableVersion) ||
             item.PackageOperation is not (PackageOperations.Upgrade or PackageOperations.Install)) throw Invalid();
         var driver = item.Kind == nameof(UpdateKind.Driver);
-        if (driver && item.WinGetClientVersion.Length != 0) throw Invalid();
+        if (driver && (item.WinGetClientVersion.Length != 0 || item.WinGetSourceSha256 is not null ||
+            item.UnboundIdentitySha256 is not null)) throw Invalid();
         if (item.ChosenLocalId != (item.WinGetBinding?.CopySelection is null ? null : item.WinGetBinding.LocalId)) throw Invalid();
         if (item.WinGetVerification is { } verification &&
             (driver || item.WinGetBinding is not null || !WinGetScopeGuard.ValidVerificationBinding(verification))) throw Invalid();
@@ -185,6 +186,8 @@ internal sealed class RunnerPlanItem
         Id = _item.Id, Name = _item.Name, Kind = Enum.Parse<UpdateKind>(_item.Kind), Source = _item.Source,
         InstalledVersion = _item.InstalledVersion, AvailableVersion = _item.AvailableVersion, PackageOperation = _item.PackageOperation,
         WinGetClientVersion = _item.WinGetClientVersion,
+        WinGetSourceSha256 = _item.WinGetSourceSha256,
+        UnboundIdentitySha256 = _item.UnboundIdentitySha256,
         RemovalManifestSha256 = _item.RemovalManifestSha256,
         UnboundManifestSha256 = _item.UnboundManifestSha256,
         WinGetBinding = _item.WinGetBinding,
@@ -206,6 +209,8 @@ internal sealed class RunnerPlanItem
         Id = item.Id, Name = item.Name, Kind = item.Kind, Source = item.Source,
         InstalledVersion = item.InstalledVersion, AvailableVersion = item.AvailableVersion, PackageOperation = item.PackageOperation,
         WinGetClientVersion = item.WinGetClientVersion,
+        WinGetSourceSha256 = item.WinGetSourceSha256,
+        UnboundIdentitySha256 = item.UnboundIdentitySha256,
         RemovalManifestSha256 = item.RemovalManifestSha256,
         UnboundManifestSha256 = item.UnboundManifestSha256,
         ChosenLocalId = item.ChosenLocalId,

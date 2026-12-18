@@ -66,6 +66,7 @@ public sealed class WindowsUpdateService
             }
             catch (Exception ex) when (ex is COMException or InvalidOperationException)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 ScanDiagnostics.Count("wua.source-errors", 1);
                 diagnostics?.Count("search-errors", 1);
                 var warning = $"{source.Label}: ricerca non completata (0x{ex.HResult:X8}).";
@@ -75,6 +76,7 @@ public sealed class WindowsUpdateService
             }
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
         if (checkedSources.Count == 0)
             throw new InvalidOperationException("Nessuna sorgente Microsoft ha completato la ricerca dei driver.");
 
@@ -224,7 +226,8 @@ public sealed class WindowsUpdateService
 
                     var availableVersion = ExtractVersion(title) ??
                         (driverDate.HasValue ? driverDate.Value.ToString("dd/MM/yyyy") : "Versione proposta da Windows Update");
-                    var installed = FindBestMatch(installedDrivers, model, title, publisher, hardwareId);
+                    var installed = FindBestMatch(installedDrivers, model, title, publisher, hardwareId, cancellationToken);
+                    cancellationToken.ThrowIfCancellationRequested();
                     if (installed is not null)
                     {
                         installed.HasUpdate = true;
@@ -752,7 +755,8 @@ public sealed class WindowsUpdateService
         string model,
         string title,
         string manufacturer,
-        string hardwareId)
+        string hardwareId,
+        CancellationToken cancellationToken)
     {
         DriverInventoryItem? best = null;
         var bestScore = 0;
@@ -762,6 +766,7 @@ public sealed class WindowsUpdateService
 
         foreach (var driver in drivers)
         {
+            cancellationToken.ThrowIfCancellationRequested();
             var score = 0;
             var device = Normalize(driver.DeviceName);
             if (device.Length >= 5 && (target.Contains(device, StringComparison.Ordinal) ||

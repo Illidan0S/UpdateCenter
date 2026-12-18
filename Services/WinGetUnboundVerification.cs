@@ -97,6 +97,10 @@ internal sealed partial class WinGetScopeGuard
             await CheckClientAsync(item.WinGetClientVersion, token).ConfigureAwait(false) is not null ||
             !BurnStateMatches(proof, completed: true))
             return Pending(LocalizationService.Text("Le evidenze sono cambiate durante la verifica automatica.", "Evidence changed during automatic verification."));
+        // Unlike the bound verifier this path does not fetch a manifest. The
+        // displayed alias alone cannot attest the source at reconciliation.
+        if (!await WinGetCommunitySource.VerifyAsync(execute, token).ConfigureAwait(false))
+            return Pending(WinGetService.SourceChanged());
         return new() { Verified = true, IsDefinitive = true, Status = UpdateVerificationStatuses.Verified,
             VersionRelation = SoftwareVersionRelation.Equal,
             Message = LocalizationService.Text("Target verificato tramite identità dettagliata WinGet e registrazione locale approvata.", "Target verified using detailed WinGet identity and the approved local registration."),

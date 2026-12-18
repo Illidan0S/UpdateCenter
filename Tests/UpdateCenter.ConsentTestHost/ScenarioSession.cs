@@ -98,23 +98,49 @@ internal sealed class ScenarioSession
     private UpdateRunStatus RunBatch(IRunnerConsent consent)
     {
         var id = Guid.NewGuid().ToString("N");
-        _planPath = Path.Combine(DirectoryPath, $"update-plan-{id}.json");
-        StatusPath = Path.Combine(DirectoryPath, $"update-status-{id}.json");
+        var channelRoot = AppPaths.DataDirectory;
+        _planPath = Path.Combine(channelRoot, $"update-plan-{id}.json");
+        var statusPath = Path.Combine(channelRoot, $"update-status-{id}.json");
+        var pausePath = Path.Combine(channelRoot, $"update-pause-{id}.signal");
+        StatusPath = statusPath;
         _input = new UpdatePlan
         {
             SilentSoftwareInstall = _silent,
             CreateRestorePoint = _scenario == ConsentScenario.Driver,
-            StatusFile = StatusPath,
-            PauseFile = Path.Combine(DirectoryPath, $"update-pause-{id}.signal"),
+            StatusFile = statusPath,
+            PauseFile = pausePath,
             PauseOwnerProcessId = Environment.ProcessId,
             Items = _scenario == ConsentScenario.Driver ? [Driver()] :
                 _scenario is ConsentScenario.Retry or ConsentScenario.ChangedFile ? [Software()] : [Software(), Runtime()]
         };
-        JsonStorage.WriteAtomic(_planPath, _input);
-        ElevatedUpdateRunner.Run(_planPath, _scenario == ConsentScenario.Driver, consent, _effects, _cancel.Token);
-        var status = JsonStorage.Read<UpdateRunStatus>(StatusPath) ?? throw new IOException("Runner status missing");
-        _statuses.Add(status);
-        return status;
+        try
+        {
+            JsonStorage.WriteAtomic(_planPath, _input);
+            ElevatedUpdateRunner.Run(_planPath, _scenario == ConsentScenario.Driver, consent, _effects, _cancel.Token);
+            var status = JsonStorage.Read<UpdateRunStatus>(statusPath) ?? throw new IOException("Runner status missing");
+            _statuses.Add(status);
+            return status;
+        }
+        finally
+        {
+            // The UI can keep polling the final status after the live channel has closed.
+            try { StatusPath = ArchiveChannelFile(statusPath); }
+            finally
+            {
+                try { ArchiveChannelFile(_planPath); }
+                finally { ArchiveChannelFile(pausePath); }
+            }
+        }
+    }
+
+    private string ArchiveChannelFile(string path)
+    {
+        var archivePath = Path.Combine(DirectoryPath, Path.GetFileName(path));
+        return JsonStorage.WithFileLock(path, () => JsonStorage.WithFileLock(archivePath, () =>
+        {
+            if (File.Exists(path)) File.Move(path, archivePath);
+            return archivePath;
+        }));
     }
 
     private bool Confirm(RunnerPlanSnapshot snapshot, CancellationToken token)

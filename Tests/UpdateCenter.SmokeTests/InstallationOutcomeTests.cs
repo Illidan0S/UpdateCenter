@@ -27,8 +27,9 @@ internal static class InstallationOutcomeTests
             try
             {
                 JsonStorage.SaveSettings(new AppSettings { ScanAtStartup = false, AutomaticScanInterval = "Off", CheckAppUpdatesAutomatically = false });
-                var app = new App { ShutdownMode = ShutdownMode.OnExplicitShutdown }; app.InitializeComponent();
-                foreach (var test in new Action[] { MixedBatch, Diagnostics, Preflight, RetryAndFiltering, CancellationAndVerification })
+                var app = VisualQaSafety.CreateApplication(); app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
+                foreach (var test in new Action[] { PersistedOutcomeTranslations, MixedBatch, Diagnostics, Preflight,
+                             RetryAndFiltering, CancellationAndVerification, VerifiedDespiteExit, PendingRestartStatus, VerificationFailureFilter })
                 {
                     try { test(); Console.WriteLine("PASS " + test.Method.Name); }
                     catch (Exception ex) { failures.Add(test.Method.Name + ": " + ex); Console.WriteLine("FAIL " + failures[^1]); }
@@ -73,7 +74,7 @@ internal static class InstallationOutcomeTests
             Check(WinGetApplicabilityStore.ExcludeSuppressed([proposal]).Count == 0, "Known version pair not suppressed");
             var nextPlan = Audacity(); nextPlan.AvailableVersion = "4.1"; var next = Proposal(nextPlan);
             Check(WinGetApplicabilityStore.ExcludeSuppressed([next]).Count == 1 && JsonSerializer.Serialize(audacity) == frozen, "Future suppression changed terminal result or suppressed a new version");
-            var vm = new MainViewModel(); vm.Updates.Add(proposal);
+            var vm = new MainViewModel(ScanServices.Create()); vm.Updates.Add(proposal);
             vm.ApplyRunResults([proposal], [audacity], isFinal: true);
             var failedLabel = language == "it" ? "Non riuscito" : "Failed";
             Check(proposal.Status == failedLabel && !proposal.CanInstall && !proposal.CanRetry && vm.Updates.Contains(proposal), "Item state disagrees with failed but suppressed attempt");
@@ -141,9 +142,7 @@ internal static class InstallationOutcomeTests
             Check(pending.Success && !pending.Verified && pending.VerificationStatus == "PendingRestart" && !MainViewModel.ShouldRemoveCompletedUpdate(pending), "Pending verification promoted or lost");
             var failedVerification = Evaluate(Audacity(), new(0, "", ""));
             Check(!failedVerification.Success && failedVerification.TerminalDisposition == ItemTerminalDisposition.Failed, "Installer exit zero bypassed evidence");
-            var verifiedDespiteExit = Evaluate(Audacity(), new(1, "", ""), _ => Verified());
-            Check(verifiedDespiteExit.Success && verifiedDespiteExit.Verified, "Existing definitive verification policy changed");
-            ShowSummary(new MainViewModel(), new() { Results = [cancelled, pending] }, window =>
+            ShowSummary(new MainViewModel(ScanServices.Create()), new() { Results = [cancelled, pending] }, window =>
             {
                 Check(Text(window, "FailedCountText") == "0" && Text(window, "StateDetailText").Contains(language == "it" ? "1 annullato" : "1 cancelled"), "Cancellation folded into failures");
                 Check(Text(window, "StateDetailText").Contains(language == "it" ? "1 in attesa di riavvio" : "1 awaiting restart"), "Unverified completion lost");
@@ -157,12 +156,127 @@ internal static class InstallationOutcomeTests
         {
             LocalizationService.Initialize(language);
             var plan = Audacity(); var item = Proposal(plan);
-            var vm = new MainViewModel(); vm.Updates.Add(item);
+            var vm = new MainViewModel(ScanServices.Create()); vm.Updates.Add(item);
             var failed = Evaluate(plan, new(1, "Generic WinGet error", ""));
             vm.ApplyRunResults([item], [failed], isFinal: true);
             vm.UpdateTypeFilter = "Errori";
             Check(item.CanRetry && vm.UpdatesView.Cast<UpdateItem>().Single() == item, "Failed label broke retry or error filter");
             Check(MainViewModel.GetHistoryResultLabel(failed) == item.Status, "Generic failure labels disagree");
+        }
+    }
+
+    // Run before any outcome has registered its translations in this process.
+    private static void PersistedOutcomeTranslations()
+    {
+        const string restartIt = "Completato · riavvio richiesto", restartEn = "Completed · restart required";
+        const string unavailableIt = "Verifica automatica non disponibile; nuovo tentativo al prossimo avvio.";
+        const string unavailableEn = "Automatic verification unavailable; retry on the next launch.";
+        const string freeText = "Vendor: add a path to a file.";
+        foreach (var language in new[] { "en", "it" })
+        {
+            LocalizationService.Initialize(language);
+            var en = language == "en";
+            var entry = new HistoryEntry { Result = en ? restartIt : restartEn, LastVerificationMessage = en ? unavailableIt : unavailableEn };
+            Check(entry.DisplayResult == (en ? restartEn : restartIt), "Restart label needs a prior run to translate");
+            Check(entry.DisplayDetails.Trim() == (en ? unavailableEn : unavailableIt), "Deferred verification message stayed in the old language");
+            entry.LastVerificationMessage = freeText;
+            Check(entry.DisplayDetails.Trim() == freeText, "Free-form verification output was rewritten");
+            const string itCode = "WinGet ha restituito il codice -1, ma la versione target risulta installata.";
+            const string enCode = "WinGet returned code -1, but the target version is installed.";
+            var detail = (en ? " Dettaglio tecnico: " + itCode : " Technical detail: " + enCode) + " " + freeText;
+            var localized = LocalizationService.TranslateHistoryDetails(detail);
+            Check(localized.EndsWith((en ? enCode : itCode) + " " + freeText, StringComparison.Ordinal) &&
+                localized.StartsWith(en ? " Technical detail" : " Dettaglio tecnico", StringComparison.Ordinal),
+                "Stored exit code, technical label or provider text lost on language switch.");
+        }
+    }
+
+    private static HistoryEntry SaveOutcome(MainViewModel vm, UpdateItem item, ItemRunResult result)
+    {
+        var status = new UpdateRunStatus { State = "Completed", Results = [result] };
+        var save = typeof(MainViewModel).GetMethod("SaveRunToHistory", BindingFlags.NonPublic | BindingFlags.Instance)!;
+        Check(save.Invoke(vm, [new[] { item }, status]) is true, "Could not save the test outcome");
+        return JsonStorage.LoadHistory().First(x => x.Name == item.Name);
+    }
+
+    private static void VerifiedDespiteExit()
+    {
+        foreach (var language in new[] { "it", "en" })
+        {
+            LocalizationService.Initialize(language);
+            var it = language == "it";
+            var plan = Audacity();
+            var verifiedDespiteExit = Evaluate(plan, new(1, "vendor output", ""), _ => Verified());
+            Check(verifiedDespiteExit.Success && verifiedDespiteExit.Verified, "Existing definitive verification policy changed");
+            Check(!verifiedDespiteExit.InstallerSucceeded && verifiedDespiteExit.ResultCode == 1 &&
+                  verifiedDespiteExit.Diagnostics.Contains("0x00000001") && verifiedDespiteExit.Diagnostics.Contains("vendor output"),
+                "Missing original nonzero installer evidence");
+            var frozen = JsonSerializer.Serialize(verifiedDespiteExit);
+            var vm = new MainViewModel(ScanServices.Create());
+            var item = Proposal(plan);
+            vm.Updates.Add(item);
+            vm.ApplyRunResults([item], [verifiedDespiteExit], isFinal: true);
+            var entry = SaveOutcome(vm, item, verifiedDespiteExit);
+            var code = it ? "codice 1" : "code 1";
+            Check(item.Status == (it ? "Aggiornato" : "Updated") && !item.CanRetry && !vm.Updates.Contains(item) &&
+                  item.ResultDetails.Contains(code, StringComparison.OrdinalIgnoreCase), "Verified result disagrees with row or lacks the original code");
+            Check(entry.DisplayResult == (it ? "Riuscito" : "Succeeded") && entry.Diagnostics == verifiedDespiteExit.Diagnostics &&
+                  entry.DisplayDetails.Contains(code, StringComparison.OrdinalIgnoreCase) &&
+                  !entry.DisplayDetails.Contains(it ? "nuovo tentativo" : "retry", StringComparison.OrdinalIgnoreCase) &&
+                  !entry.DisplayDetails.Contains(it ? "non è riuscito" : "failed", StringComparison.OrdinalIgnoreCase),
+                "History turned a verified result into a failed attempt or lost diagnostics");
+            Check(JsonSerializer.Serialize(verifiedDespiteExit) == frozen, "Presentation changed the terminal result");
+        }
+    }
+
+    private static void PendingRestartStatus()
+    {
+        foreach (var language in new[] { "it", "en" })
+        {
+            LocalizationService.Initialize(language);
+            var plan = Audacity();
+            // The verification provider can require a restart even after installer exit zero.
+            var result = Evaluate(plan, new(0, "", ""), _ => new() { Status = UpdateVerificationStatuses.PendingRestart });
+            var vm = new MainViewModel(ScanServices.Create());
+            var item = Proposal(plan);
+            vm.Updates.Add(item);
+            vm.ApplyRunResults([item], [result], isFinal: true);
+            var entry = SaveOutcome(vm, item, result);
+            var label = language == "it" ? "Completato · riavvio richiesto" : "Completed · restart required";
+            Check(item.Status == label && entry.DisplayResult == label && vm.Updates.Contains(item) && !item.CanRetry,
+                "Restart pending is indistinguishable from ordinary verification pending");
+            Check(!entry.DisplayDetails.Contains(language == "it" ? "Non è richiesto alcun riavvio" : "No restart is required"),
+                "History contradicts the restart requirement");
+        }
+    }
+
+    private static void VerificationFailureFilter()
+    {
+        foreach (var language in new[] { "it", "en" })
+        {
+            LocalizationService.Initialize(language);
+            var vm = new MainViewModel(ScanServices.Create());
+            UpdateItem Add(string id, ProcessResult process, Func<PlanItem, UpdateVerificationResult>? verify = null)
+            {
+                var plan = Audacity();
+                plan.Id = "Fixture." + id;
+                var item = Proposal(plan);
+                vm.Updates.Add(item);
+                vm.ApplyRunResults([item], [Evaluate(plan, process, verify)], isFinal: true);
+                return item;
+            }
+            var failed = Add("Failed", new(0, "", ""));
+            var pending = Add("Pending", new(0, "", ""), _ => new() { Status = UpdateVerificationStatuses.Unavailable });
+            var blocked = Add("Blocked", new(1, "", "Binding changed") { PreflightRejected = true });
+            var cancelled = Add("Cancelled", new(1223, "", ""));
+            var it = language == "it";
+            Check(vm.Updates.Count == 4 && failed.Status == (it ? "Errore di verifica" : "Verification failed") &&
+                  pending.Status == (it ? "Completato · da verificare" : "Completed · verify") &&
+                  blocked.Status == (it ? "Non eseguibile automaticamente" : "Cannot run automatically") && !blocked.CanInstall &&
+                  cancelled.Status == (it ? "Annullato" : "Cancelled") && vm.Updates.All(x => !x.CanRetry),
+                "Verification, preflight or cancellation row mislabeled or made retryable");
+            vm.UpdateTypeFilter = "Errori";
+            Check(vm.UpdatesView.Cast<UpdateItem>().SequenceEqual([failed]), "Error filter must show only the verification failure");
         }
     }
 

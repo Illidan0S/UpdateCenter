@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import struct
 import sys
+import zlib
 
 
 PORTABLE = "UpdateCenter-v2.0.0-Portable.exe"
@@ -18,6 +19,13 @@ PUBLIC = {
     PORTABLE + ".sha256": "21d010957fea3778608e986a6176afda34cba84888b7092f053391e91778ae7c",
     SETUP: "8aa2b4bb7846fb5ce9ee45e4012b6ad920e05f06ceb64710b14b48b77200860f",
     SETUP + ".sha256": "65edad9f146f2e8bfe95b6a0f3e580e780778d48ce18383ce92f17006a2348a1",
+}
+PUBLIC_202 = {
+    "UpdateCenter-v2.0.2-Portable.exe": "3a7484bf9e8acde5f89230b5bcbfb195ee81fe12a45fbd63df02b7d532488191",
+    "UpdateCenter-Setup-v2.0.2.exe": "04818d3958e975f8177c293b24452c7205706460908eaf605cab6d8d473f2aa3",
+    "UpdateCenter-v2.0.2-Portable.exe.sha256": "c03a2564ec58817b80a449e1aa5800bb23ab825170a0cb285591a7b7a0876ec6",
+    "UpdateCenter-Setup-v2.0.2.exe.sha256": "b9379436aef719ed3adf5c737dd71a3ba98c656ed2d328d5d01fa72e5e24aaf7",
+    "UpdateCenter-v2.0.2-update.json": "333e670eae0fafa935efa1353f197e0d58e3d20fe4ecfac38abf9660ef0374ae",
 }
 BUNDLE_SIGNATURE = bytes.fromhex(
     "8b1202b96a612038727b930214d7a03213f5b9e6efae3318ee3b2dce24b36aae"
@@ -36,7 +44,7 @@ def read_string(reader):
     raise ValueError("Invalid bundle string")
 
 
-def read_app_assemblies(portable_bytes, directory):
+def read_app_assemblies(portable_bytes, directory, *, compare=False):
     """Read the v6 .NET HostModel Bundle/Manifest.cs and FileEntry.cs records."""
     signature = portable_bytes.index(BUNDLE_SIGNATURE)
     header, = struct.unpack_from("<q", portable_bytes, signature - 8)
@@ -50,20 +58,29 @@ def read_app_assemblies(portable_bytes, directory):
     for _ in range(count):
         offset, length, compressed, kind = struct.unpack("<qqqB", reader.read(25))
         name = read_string(reader)
-        if name not in {"UpdateCenter.dll", "UpdateCenter.Core.dll", "UpdateCenter.Contracts.dll"}:
+        if name not in {"UpdateCenter.dll", "UpdateCenter.Core.dll", "UpdateCenter.Contracts.dll",
+                        "UpdateCenter.RemoteClient.dll", "System.Security.Cryptography.ProtectedData.dll"}:
             continue
         if name in copied or kind != 1 or compressed or not 0 < length <= header - offset or offset < 0:
             raise ValueError("Unexpected managed assembly entry")
         data = portable_bytes[offset:offset + length]
-        with (directory / name).open("xb") as output:
-            output.write(data)
+        if compare:
+            if (directory / name).read_bytes() != data:
+                raise ValueError(f"Smoke harness DLL differs from shipped candidate: {name}")
+        else:
+            with (directory / name).open("xb") as output:
+                output.write(data)
         print(f"Bundle {name} offset={offset} bytes={length} sha256={hashlib.sha256(data).hexdigest()}")
         copied.add(name)
     if "UpdateCenter.dll" not in copied:
         raise ValueError("Missing shipped app assembly")
+    if compare:
+        if len(copied) != 5:
+            raise ValueError("Missing migration assembly in candidate")
+        print("PASS Candidate210SmokeAssembliesMatchPackagedBytes")
 
 
-def check_installed_payload(setup, portable):
+def check_installed_payload(setup, portable, label="Public200"):
     # This release contains a single solid Inno LZMA2 chunk. Its first file
     # is UpdateCenter.exe. Decode only this pinned installer layout.
     marker = b"zlb\x1a"
@@ -96,21 +113,73 @@ def check_installed_payload(setup, portable):
                 payload[address + 3] ^= 255
     if payload != portable:
         raise ValueError("Shipped Setup payload differs from public Portable")
-    print("PASS Public200SetupContainsExactPublicPortable " + hashlib.sha256(payload).hexdigest())
+    print(f"PASS {label}SetupContainsExactPublicPortable " + hashlib.sha256(payload).hexdigest())
 
 
-def main(public, output):
+def check_setup_identity(setup, version):
+    """Read only the pinned Inno 7.1.1 layout used by both packages, without launching Setup."""
+    header = setup.rindex(b"Inno Setup Setup Data (7.1.1)") + 64 + 53
+    crc, size, compressed = struct.unpack_from("<IQB", setup, header)
+    if crc != zlib.crc32(setup[header + 4:header + 13]) or not 1 <= size <= 1 << 20 or compressed != 1:
+        raise ValueError("Invalid Inno setup header")
+    pos = header + 13
+    end = pos + size
+    stream = bytearray()
+    while pos < end:
+        checksum, = struct.unpack_from("<I", setup, pos)
+        block = setup[pos + 4:min(pos + 4 + 4096, end)]
+        if not block or zlib.crc32(block) != checksum:
+            raise ValueError("Invalid Inno header block")
+        stream.extend(block)
+        pos += 4 + len(block)
+    if stream[:5] != b"\x5d\x00\x00\x20\x00":
+        raise ValueError("Unexpected Inno header compression")
+    decoder = lzma.LZMADecompressor(
+        format=lzma.FORMAT_RAW, filters=[{"id": lzma.FILTER_LZMA1, "dict_size": 2 << 20}]
+    )
+    data = decoder.decompress(stream[5:], max_length=4 << 20)
+    if not decoder.eof or decoder.unused_data:
+        raise ValueError("Incomplete or unexpected Inno setup metadata")
+    # AppName, AppVerName and the escaped AppId are the first three length-prefixed strings.
+    app_id = "{{AA563914-ED53-47F0-A8E6-92232F72D06C}"
+    offset = 0
+    for text in ("Update Center", "Update Center v" + version, app_id):
+        expected = text.encode("utf-16le")
+        if data[offset:offset + 4 + len(expected)] != struct.pack("<I", len(expected)) + expected:
+            raise ValueError("Unexpected product name, version or AppId in compiled Setup")
+        offset += 4 + len(expected)
+    required = [r"{localappdata}\Programs\UpdateCenter", "/SELFUPDATE", PUBLIC[PORTABLE].upper()]
+    if version == "2.1.0":
+        required.append(PUBLIC_202["UpdateCenter-v2.0.2-Portable.exe"].upper())
+    if any(value.encode("utf-16le") not in data for value in required):
+        raise ValueError("Missing destination, self-update switch or predecessor pin in compiled Setup")
+    print(f"PASS CompiledSetupIdentity {version} AppId={app_id[1:]} default={required[0]} pins={len(required)-2}")
+
+
+def main(public, output, candidate=None, smoke=None):
     assets = {}
-    for name, expected in PUBLIC.items():
+    label = "Public202" if candidate else "Public200"
+    for name, expected in (PUBLIC_202 if candidate else PUBLIC).items():
         data = (public / name).read_bytes()
         actual = hashlib.sha256(data).hexdigest()
         if actual != expected:
             raise ValueError(f"Public asset {name} has unexpected SHA-256 {actual}")
         assets[name] = data
-        print(f"PASS Public200Asset {name} {actual}")
-    check_installed_payload(assets[SETUP], assets[PORTABLE])
-    read_app_assemblies(assets[PORTABLE], output)
+        print(f"PASS {label}Asset {name} {actual}")
+    version = "2.0.2" if candidate else "2.0.0"
+    portable = assets[f"UpdateCenter-v{version}-Portable.exe"]
+    check_installed_payload(assets[f"UpdateCenter-Setup-v{version}.exe"], portable, label)
+    read_app_assemblies(portable, output)
+    if candidate:
+        check_setup_identity(assets["UpdateCenter-Setup-v2.0.2.exe"], version)
+        setup = (candidate / "UpdateCenter-Setup-v2.1.0.exe").read_bytes()
+        check_setup_identity(setup, "2.1.0")
+        target = (candidate / "UpdateCenter-v2.1.0-Portable.exe").read_bytes()
+        check_installed_payload(setup, target, "Candidate210")
+        read_app_assemblies(target, smoke, compare=True)
 
 
 if __name__ == "__main__":
-    main(Path(sys.argv[1]), Path(sys.argv[2]))
+    if len(sys.argv) not in (3, 5):
+        raise ValueError("Expected public, output and optionally candidate and smoke directories")
+    main(*map(Path, sys.argv[1:]))

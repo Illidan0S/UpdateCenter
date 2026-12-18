@@ -15,6 +15,7 @@ namespace UpdateCenter.Services;
 internal static class RunnerConsentChannel
 {
     internal const string Prefix = "UpdateCenter.Consent.";
+    internal static readonly TimeSpan ConsentTimeout = TimeSpan.FromMinutes(15);
     private const int MaximumMessageBytes = 8 * 1024 * 1024;
 
     internal static NamedPipeServerStream Create(string name)
@@ -85,7 +86,8 @@ internal static class RunnerConsentChannel
         private readonly SafeProcessHandle _handle;
         internal int Id { get; }
         internal long Created { get; }
-        internal Peer(int id)
+        internal Peer(int id) : this(id, Environment.ProcessPath!) { }
+        internal Peer(int id, string expectedImage)
         {
             Id = id;
             _handle = OpenProcess(0x00101000, false, id); // SYNCHRONIZE | QUERY_LIMITED_INFORMATION
@@ -94,7 +96,7 @@ internal static class RunnerConsentChannel
                 if (_handle.IsInvalid) throw new Win32Exception(Marshal.GetLastWin32Error());
                 var image = new StringBuilder(32768); var length = image.Capacity;
                 if (!QueryFullProcessImageName(_handle, 0, image, ref length) ||
-                    !string.Equals(Path.GetFullPath(image.ToString()), Path.GetFullPath(Environment.ProcessPath!), StringComparison.OrdinalIgnoreCase) ||
+                    !string.Equals(Path.GetFullPath(image.ToString()), Path.GetFullPath(expectedImage), StringComparison.OrdinalIgnoreCase) ||
                     !ProcessIdToSessionId((uint)id, out var session) || session == 0 || session != Process.GetCurrentProcess().SessionId ||
                     !GetProcessTimes(_handle, out var created, out _, out _, out _))
                     throw new UnauthorizedAccessException("Untrusted consent endpoint.");
@@ -152,7 +154,7 @@ internal sealed class PipeRunnerConsent(string pipeName, int ownerId, long owner
         var exact = UnifiedConsentGate.Canonical(plan);
         await RunnerConsentChannel.WriteAsync(pipe, exact, token).ConfigureAwait(false);
         // The human may review the summary; an abandoned session still expires.
-        var answer = await RunnerConsentChannel.ReadAsync(pipe, token, TimeSpan.FromMinutes(15)).ConfigureAwait(false);
+        var answer = await RunnerConsentChannel.ReadAsync(pipe, token, RunnerConsentChannel.ConsentTimeout).ConfigureAwait(false);
         authority.EnsureAlive();
         token.ThrowIfCancellationRequested();
         if (answer != "authorize:" + exact) return false;
@@ -160,6 +162,8 @@ internal sealed class PipeRunnerConsent(string pipeName, int ownerId, long owner
         // frozen snapshot; a replacement file never becomes a new authority.
         if (UnifiedConsentGate.Canonical(RunnerPlanSnapshot.Read(planPath, requireAdministrator)) != exact)
             throw UnifiedConsentGate.RestartRequired();
-        return WpfRunnerConsent.HasInteractiveSession();
+        if (!WpfRunnerConsent.HasInteractiveSession()) return false;
+        authority.EnsureAlive();
+        return true;
     }
 }

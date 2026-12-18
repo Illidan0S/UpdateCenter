@@ -1,3 +1,4 @@
+using System.Security;
 using System.Text.Json;
 using UpdateCenter.Models;
 
@@ -15,12 +16,14 @@ public sealed class WinGetApplicabilitySuppression
 
 public static class WinGetApplicabilityStore
 {
-    private static readonly object Gate = new();
     private static readonly TimeSpan LegacyRetention = TimeSpan.FromDays(180);
 
     internal static IReadOnlyList<WinGetApplicabilitySuppression> ReadForScan()
     {
-        lock (Gate) return LoadCurrent();
+        AppPaths.EnsureCreated();
+        var snapshot = JsonStorage.ReadSnapshot<List<WinGetApplicabilitySuppression>>(
+            AppPaths.WinGetApplicabilityFile, waitForCreation: false);
+        return FilterCurrent(snapshot ?? []);
     }
 
     public static IReadOnlyList<UpdateItem> ExcludeSuppressed(IReadOnlyList<UpdateItem> items)
@@ -40,28 +43,37 @@ public static class WinGetApplicabilityStore
 
     public static bool RecordNotApplicable(PlanItem item)
     {
+        if (AppPaths.UpdateStartupPending) return false;
         // Unbound failures remain in the run history. They cannot establish which local copy was refused.
         var evidence = Fingerprint(item.WinGetBinding, item.WinGetVerification, item.WinGetClientVersion);
         if (evidence is null || string.IsNullOrWhiteSpace(item.Source) || string.IsNullOrWhiteSpace(item.Id) ||
             string.IsNullOrWhiteSpace(item.InstalledVersion) || string.IsNullOrWhiteSpace(item.AvailableVersion)) return false;
-        lock (Gate)
+        var path = AppPaths.WinGetApplicabilityFile;
+        try
         {
-            var entries = LoadCurrent();
-            entries.RemoveAll(entry => SameTarget(entry, item.Source, item.Id, item.InstalledVersion, item.AvailableVersion)
-                && entry.EvidenceSha256 == evidence);
-            entries.Add(new WinGetApplicabilitySuppression
+            return JsonStorage.WithFileLock(path, () =>
             {
-                Source = item.Source,
-                EvidenceSha256 = evidence,
-                PackageId = item.Id.Trim(),
-                InstalledVersion = item.InstalledVersion.Trim(),
-                AvailableVersion = item.AvailableVersion.Trim(),
-                RecordedUtc = DateTime.UtcNow
-            });
-            JsonStorage.WriteAtomic(AppPaths.WinGetApplicabilityFile,
-                entries.OrderByDescending(x => x.RecordedUtc)
+                var entries = FilterCurrent(JsonStorage.ReadPersistent<List<WinGetApplicabilitySuppression>>(path) ?? []);
+                entries.RemoveAll(entry => SameTarget(entry, item.Source, item.Id, item.InstalledVersion, item.AvailableVersion)
+                    && entry.EvidenceSha256 == evidence);
+                entries.Add(new WinGetApplicabilitySuppression
+                {
+                    Source = item.Source,
+                    EvidenceSha256 = evidence,
+                    PackageId = item.Id.Trim(),
+                    InstalledVersion = item.InstalledVersion.Trim(),
+                    AvailableVersion = item.AvailableVersion.Trim(),
+                    RecordedUtc = DateTime.UtcNow
+                });
+                JsonStorage.WriteAtomic(path, entries.OrderByDescending(x => x.RecordedUtc)
                     .Where((entry, index) => index < 512 || !string.IsNullOrEmpty(entry.EvidenceSha256)).ToList());
-            return true;
+                return true;
+            });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SecurityException)
+        {
+            LogService.Write("Impossibile salvare l'esclusione di applicabilità WinGet.", ex);
+            return false;
         }
     }
 
@@ -97,11 +109,10 @@ public static class WinGetApplicabilityStore
         return null;
     }
 
-    private static List<WinGetApplicabilitySuppression> LoadCurrent()
+    private static List<WinGetApplicabilitySuppression> FilterCurrent(IEnumerable<WinGetApplicabilitySuppression> entries)
     {
-        AppPaths.EnsureCreated();
         var limit = DateTime.UtcNow - LegacyRetention;
-        return (JsonStorage.Read<List<WinGetApplicabilitySuppression>>(AppPaths.WinGetApplicabilityFile) ?? [])
+        return entries
             .Where(x => x is not null && (x.RecordedUtc >= limit || !string.IsNullOrEmpty(x.EvidenceSha256)) &&
                         !string.IsNullOrWhiteSpace(x.PackageId) &&
                         !string.IsNullOrWhiteSpace(x.AvailableVersion))

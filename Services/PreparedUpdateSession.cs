@@ -11,12 +11,13 @@ internal sealed class PreparedUpdateSession : IAsyncDisposable
 {
     private readonly List<PreparedRunnerBatch> _batches = [];
     private UnifiedConsentGate? _gate;
+    private Action? _beforeGrant;
 
     internal static async Task<PreparedUpdateSession> PrepareAsync(IReadOnlyList<UpdateItem> items,
         AppSettings settings, UpdatePauseController pause, CancellationToken token,
-        Func<ProcessStartInfo, Process?>? launch = null)
+        Func<ProcessStartInfo, Process?>? launch = null, Action? beforeGrant = null)
     {
-        var session = new PreparedUpdateSession();
+        var session = new PreparedUpdateSession { _beforeGrant = beforeGrant };
         try
         {
             // Freeze both partitions before the first process/UAC yield.
@@ -58,7 +59,7 @@ internal sealed class PreparedUpdateSession : IAsyncDisposable
                 if (UnifiedConsentGate.Canonical(pending.ReadCurrent()) != UnifiedConsentGate.Canonical(pending.Snapshot))
                     throw UnifiedConsentGate.RestartRequired();
             _gate!.Consume(_batches.IndexOf(batch), batch.ReadCurrent());
-            await batch.ReleaseAsync(token, send ?? RunnerConsentChannel.WriteAsync);
+            await batch.ReleaseAsync(token, send ?? RunnerConsentChannel.WriteAsync, _beforeGrant);
         }
         catch (OperationCanceledException)
         {
@@ -177,12 +178,18 @@ internal sealed class PreparedRunnerBatch : IAsyncDisposable
             UnifiedConsentGate.Canonical(ReadCurrent()) == exact;
     }
 
-    internal async Task ReleaseAsync(CancellationToken token, Func<Stream, string, CancellationToken, Task> send)
+    internal async Task ReleaseAsync(CancellationToken token, Func<Stream, string, CancellationToken, Task> send,
+        Action? beforeGrant)
     {
         if (!_ready || _released) throw UnifiedConsentGate.RestartRequired();
+        var message = "authorize:" + UnifiedConsentGate.Canonical(Snapshot);
         _peer!.EnsureAlive();
+        token.ThrowIfCancellationRequested();
+        // A helper can outlive the Agent. Recheck just before each grant,
+        // outside the handler for uncertain delivery of a frame already sent.
+        beforeGrant?.Invoke();
         _released = true;
-        try { await send(_pipe, "authorize:" + UnifiedConsentGate.Canonical(Snapshot), token); }
+        try { await send(_pipe, message, token); }
         catch (Exception ex) when (ex is IOException or ObjectDisposedException or TimeoutException)
         {
             // A complete frame may already have arrived. EOF denies an incomplete
@@ -212,7 +219,7 @@ internal sealed class PreparedRunnerBatch : IAsyncDisposable
             }
         }
         Process?.Dispose();
-        try { File.Delete(PlanPath); } catch { }
-        try { File.Delete(StatusPath); } catch { }
+        JsonStorage.TryDeleteChannel(PlanPath);
+        JsonStorage.TryDeleteChannel(StatusPath);
     }
 }

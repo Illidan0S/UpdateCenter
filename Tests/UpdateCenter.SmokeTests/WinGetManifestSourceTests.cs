@@ -304,9 +304,16 @@ internal static class WinGetManifestSourceTests
             ok.Headers.ETag = new("\"original\"");
             handler.Replies.Enqueue(ok);
             var safety = new WinGetManifestSafetyService(manifestSource: source, readScope: (_, _) => "user", architecture: "x64",
-                createGuard: cmd => new(cmd, source.ReadForScanAsync, () => "", (_, _) => "user", "x64"), isAdministrator: () => false);
-            await safety.ApplyAsync([row], default, (_, _, _) => throw new InvalidOperationException("Unexpected WinGet I/O."));
-            Check(row.CanInstall && row.UnboundManifestSha256 == WinGetScopeGuard.Digest(raw), "Raw scan did not establish consent.");
+                createGuard: cmd => new(cmd, source.ReadForScanAsync, () => "S-1-5-21-1000", (_, _) => "user", "x64"), isAdministrator: () => false);
+            await safety.ApplyAsync([row], default, (args, _, _) => args switch
+            {
+                ["--version"] => Task.FromResult(new ProcessResult(0, row.WinGetClientVersion, "")),
+                ["list", "--id", "Fixture.App", ..] when args.Contains("--details") => Task.FromResult(new ProcessResult(0,
+                    "App [Fixture.App]\nVersion: 1.0\nLocal Identifier: ARP\\User\\X64\\App\nInstalled Scope: user\nInstalled Architecture: x64\nInstaller Type: exe", "")),
+                _ => throw new InvalidOperationException("Unexpected WinGet I/O.")
+            });
+            Check(row.CanInstall && row.UnboundManifestSha256 == WinGetScopeGuard.Digest(raw) &&
+                row.UnboundIdentitySha256 is not null, "Raw scan did not establish consent.");
             present = true;
             WinGetCommand read = (args, _, _) => args is ["--version"] ? Task.FromResult(new ProcessResult(0, row.WinGetClientVersion, "")) :
                 throw new InvalidOperationException("A contradiction reached the installer or inventory.");

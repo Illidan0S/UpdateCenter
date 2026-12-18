@@ -23,6 +23,9 @@ $v = '8.7.6'
 $tag = 'v8.7.6'
 $app = Project $v $v
 Check ((Get-UnsignedReleaseMode $app $tag $tag $repo) -ceq 'approved') 'ExactProjectTagAndRepositoryOptIn'
+$next = Project '2.1.0' '2.1.0'
+Reject { Get-UnsignedReleaseMode $next 'v2.1.0' 'v2.0.2' $repo } 'PreviousReleaseCannotApprove210'
+Check ((Get-UnsignedReleaseMode $next 'v2.1.0' 'v2.1.0' $repo) -ceq 'approved') 'Exact210ApprovalRequired'
 Check ((Get-UnsignedReleaseMode (Project $v '2.0.0') $tag $tag $repo) -ceq 'signed') 'StaleProjectPolicyNeedsSignature'
 Check ((Get-UnsignedReleaseMode (Project '2.0.0' '2.0.0') 'v2.0.0' $tag $repo) -ceq 'historical') 'Corrected200HistoricalFourAssets'
 Check ((Get-UnsignedReleaseMode (Project '2.0.1' '2.0.1') 'v2.0.1' 'v2.0.1' $repo) -ceq 'signed') 'Published201NeverAuthorized'
@@ -90,9 +93,17 @@ Check ([regex]::Matches($workflow, '(?m)^\s+Confirm-ReleaseAssets ').Count -eq 2
     [regex]::Matches($workflow, '(?m)^\s+\$mode = Get-VerifiedArtifactMode ').Count -eq 2) 'IndependentBuildAndPublicationValidation'
 
 $qa = Get-Content -LiteralPath (Join-Path $root '.github/workflows/rc-verify.yml') -Raw
-Check ($qa.Contains('branches: [qa/rc-202-self-update]') -and $qa.Contains('contents: read') -and
+Check ($qa.Contains('branches: [qa/rc-202-self-update, qa/rc-210-self-update]') -and $qa.Contains('contents: read') -and
     !$qa.Contains('contents: write') -and !$qa.Contains('gh release') -and !$qa.Contains('tags:') -and
     $qa.Contains('Verify-ReleaseMigration.ps1')) 'DedicatedQaBranchChecksMigrationWithoutPublishing'
 $gate = $workflow.IndexOf('Verify-ReleaseMigration.ps1')
 Check ($gate -gt $workflow.IndexOf('Confirm-ReleaseAssets $artifacts') -and
     $gate -lt $workflow.IndexOf('actions/upload-artifact')) 'MigrationChecksFinalBytesBeforeUpload'
+Check ($workflow.Contains("if: (steps.version.outputs.value == '2.0.2' || steps.version.outputs.value == '2.1.0') && steps.version.outputs.unsigned_release == 'true'") -and
+    $workflow.Contains('CANDIDATE_DIRECTORY: ${{ steps.package.outputs.directory }}') -and
+    $workflow.Contains('Verify-ReleaseMigration.ps1 -CandidateDirectory $env:CANDIDATE_DIRECTORY')) 'Final202And210MigrationRequired'
+$compare = $workflow.IndexOf('$actual -cne $env:MIGRATED_HASHES')
+Check ($workflow.Contains('migration_hashes: ${{ steps.migration.outputs.hashes }}') -and
+    $workflow.Contains('MIGRATED_HASHES: ${{ needs.build.outputs.migration_hashes }}') -and
+    $compare -gt $workflow.IndexOf('Confirm-ReleaseAssets $env:ASSET_DIRECTORY') -and
+    $compare -lt $workflow.IndexOf('gh release create')) 'PublicationBoundToMigratedAssets'

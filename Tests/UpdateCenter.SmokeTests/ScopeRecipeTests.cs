@@ -6,13 +6,124 @@ using UpdateCenter.Services;
 internal static class ScopeRecipeTests
 {
     private const string Sid = "S-1-5-21-111-222-333-1001";
-    internal static async Task RunAsync()
-    {
-        var failed = 0;
-        var tests = new Func<Task>[] { ExactCopyAndContext, RegisteredExeWithMsiAlternative, WrongCopyOrScope, AmbiguousRecipe,
+    internal static Task RunAsync() =>
+        RunCasesAsync([ExactCopyAndContext, RegisteredExeWithMsiAlternative, WrongCopyOrScope, AmbiguousRecipe,
             TechnologyCannotChange, FrozenConsent, DriftBeforeDispatch, DowngradeAndOpaqueVersion,
             BlockedWithoutDispatch, CancelledBeforeDispatch, PostInstallContinuity, PortableDependenciesStayWithPortable,
-            UnboundRemovalRequiresUnchangedConsent, AlternativeRequiresMatchingRegisteredCopy };
+            UnboundRemovalRequiresUnchangedConsent, AlternativeRequiresMatchingRegisteredCopy]);
+
+    internal static Task RunM3Async() =>
+        RunCasesAsync([DetailsPreserveApprovedCopy, DetailsRejectConflictingBinding,
+            DetailsRejectSourceDriftAfterConsent, DetailsRejectSourceDriftAtVerification,
+            NoUnboundFallbackOnSourceConflict, SameVersionSwapAfterPreflight, SimpleManifestCannotEraseSourceConflict,
+            UnboundCopyContinuity, NoUnboundFallbackOnVersionDrift, MissingUnboundReceipt]);
+
+    private static async Task MissingUnboundReceipt()
+    {
+        var f = UnboundFixture();
+        var item = await f.Scan();
+        item.WinGetClientVersion = WinGetScopeGuard.ReviewedClient;
+        var plan = ElevatedUpdateRunner.ToPlanItem(item);
+        Check(plan.UnboundManifestSha256 is not null && plan.UnboundIdentitySha256 is not null, "Missing control receipts");
+        plan.UnboundIdentitySha256 = null;
+        var preflight = await f.Guard().ValidateAsync(plan);
+        var lastCheck = await f.Guard().SingleDispatchStillCurrentAsync(plan, default);
+        Check(preflight is not null && !lastCheck, $"Missing local receipt accepted, preflightRejected={preflight is not null}, dispatchAllowed={lastCheck}");
+    }
+
+    private static Fixture UnboundFixture()
+    {
+        var f = new Fixture { SourceFields = "Source: winget\n" };
+        f.Manifest = "PackageIdentifier: Fixture.Tool\nPackageVersion: 2.0\nInstallers:\n" +
+            f.Recipe.Replace("ProductCode: Fixture", "ProductCode: NewBundle").Replace("nullsoft", "burn");
+        return f;
+    }
+
+    private static async Task NoUnboundFallbackOnVersionDrift()
+    {
+        var f = UnboundFixture();
+        f.Version = "1.1";
+        var item = await f.Scan();
+        Check(!item.CanInstall && !item.IsSelected && item.UnboundManifestSha256 is null,
+            "The offer for 1.0 was admitted despite observing installed version 1.1");
+    }
+
+    private static async Task UnboundCopyContinuity()
+    {
+        var f = UnboundFixture();
+        var item = await f.Scan();
+        Check(item.CanInstall && item.UnboundManifestSha256 is not null && item.WinGetBinding is null &&
+            item.WinGetVerification is null, $"Expected an eligible unbound upgrade. {item.ResultDetails}");
+        item.WinGetClientVersion = WinGetScopeGuard.ReviewedClient;
+        var snapshot = RunnerPlanSnapshot.Create(new UpdatePlan { Items = [ElevatedUpdateRunner.ToPlanItem(item)] }, false);
+        var gate = new UnifiedConsentGate([snapshot]);
+        Check(gate.Confirm(_ => true, () => { }, () => true), "Unbound consent failed");
+        gate.Consume(0, snapshot);
+        var plan = snapshot.Items.Single().ToPlanItem();
+        Check(await f.Guard().ValidateAsync(plan) is null, "Stable unbound plan rejected at preflight");
+        Task<ProcessResult> Run(IReadOnlyList<string> args, CancellationToken ct, TimeSpan timeout)
+        {
+            if (args is ["source", "export", ..]) return Task.FromResult(new ProcessResult(0, WinGetCommunitySourceTests.Official, ""));
+            if (args is ["list", "--accept-source-agreements", ..])
+                return Task.FromResult(new ProcessResult(0, M3IdentityTests.Table("winget"), ""));
+            return args[0] == "upgrade" ? f.Dispatch(args, ct, timeout) : f.Read(args, ct, timeout);
+        }
+        Task<ProcessResult> Dispatch() => WinGetService.ExecuteWithClientAsync(plan, WinGetService.BuildOperationArguments(plan, true),
+            default, TimeSpan.FromSeconds(1), Run, f.Guard());
+        Check((await Dispatch()).Success && f.Commands.Count == 1, "Stable unbound copy blocked");
+        f.Commands.Clear();
+        f.Key = "Other";
+        var rejected = await f.Guard().ValidateAsync(plan) is not null;
+        var lastCheck = await Dispatch();
+        Check(rejected && lastCheck.PreflightRejected && f.Commands.Count == 0,
+            $"Unbound copy swapped at same version, preflightRejected={rejected}, dispatches={f.Commands.Count}");
+    }
+
+    private static async Task SimpleManifestCannotEraseSourceConflict()
+    {
+        foreach (var conflicting in new[] { false, true })
+        {
+            var f = new Fixture { SourceFields = conflicting ? "Source: other\n" : "Source: winget\n" };
+            f.Manifest = $"PackageIdentifier: Fixture.Tool\nPackageVersion: 2.0\nInstallers:\n{f.Recipe}\n";
+            var item = await f.Scan();
+            Check(conflicting ? !item.CanInstall && !item.IsSelected && item.UnboundManifestSha256 is null : item.CanInstall,
+                $"Single recipe, source conflict={conflicting}, admitted={item.CanInstall}, unbound={item.UnboundManifestSha256 is not null}");
+        }
+    }
+
+    private static async Task NoUnboundFallbackOnSourceConflict()
+    {
+        var f = new Fixture { SourceFields = "Source: other\n" };
+        var item = await f.Scan();
+        Check(!item.CanInstall && !item.IsSelected && item.UnboundManifestSha256 is null,
+            $"Conflicting source still admitted: bound={item.WinGetBinding is not null}, unbound={item.UnboundManifestSha256 is not null}");
+    }
+
+    private static async Task SameVersionSwapAfterPreflight()
+    {
+        foreach (var swap in new[] { false, true })
+        {
+            var f = new Fixture();
+            var plan = await ApproveAsync(f);
+            Check(await f.Guard().ValidateAsync(plan) is null, "Preflight should succeed before the change");
+            if (swap) f.Key = "Other";
+            Task<ProcessResult> Run(IReadOnlyList<string> args, CancellationToken ct, TimeSpan timeout)
+            {
+                if (args is ["source", "export", ..]) return Task.FromResult(new ProcessResult(0, WinGetCommunitySourceTests.Official, ""));
+                if (args is ["list", "--accept-source-agreements", ..])
+                    return Task.FromResult(new ProcessResult(0, M3IdentityTests.Table("winget"), ""));
+                return args[0] == "upgrade" ? f.Dispatch(args, ct, timeout) : f.Read(args, ct, timeout);
+            }
+            var result = await WinGetService.ExecuteWithClientAsync(plan, WinGetService.BuildOperationArguments(plan, true),
+                default, TimeSpan.FromSeconds(1), Run, f.Guard());
+            Check(swap ? result.PreflightRejected && f.Commands.Count == 0 : result.Success && f.Commands.Count == 1,
+                $"Swapped={swap}, last inventory identical, simulated dispatches={f.Commands.Count}");
+        }
+    }
+
+    private static async Task RunCasesAsync(Func<Task>[] tests)
+    {
+        var failed = 0;
         foreach (var test in tests)
         {
             try { await test(); Console.WriteLine("PASS " + test.Method.Name); }
@@ -20,6 +131,82 @@ internal static class ScopeRecipeTests
         }
         Console.WriteLine($"Scope recipes: {tests.Length - failed} PASS, {failed} FAIL; external boundaries simulated; installations=0");
         Environment.ExitCode = failed == 0 ? 0 : 1;
+    }
+
+    private static readonly (string Case, string Fields)[] ConflictingSources =
+    [
+        ("other", "Origin Source: other\n"),
+        ("empty", "Origine: \n"),
+        ("duplicate", "Source: winget\nSource: winget\n"),
+        ("conflicting", "Origin Source: winget\nOrigine: other\n")
+    ];
+
+    private static async Task<PlanItem> ApproveAsync(Fixture f)
+    {
+        var plan = await f.Prepare();
+        var snapshot = RunnerPlanSnapshot.Create(new UpdatePlan { Items = [plan] }, false);
+        var gate = new UnifiedConsentGate([snapshot]);
+        Check(gate.Confirm(_ => true, () => { }, () => true), "Fixture approval failed");
+        gate.Consume(0, snapshot);
+        return snapshot.Items[0].ToPlanItem();
+    }
+
+    private static async Task DetailsPreserveApprovedCopy()
+    {
+        // Older --details output can omit the source on this bound EXE recipe.
+        foreach (var source in new[] { "", "Origin Source: winget\n", "Origine: WinGet\n" })
+        {
+            var f = new Fixture { SourceFields = source };
+            var plan = await ApproveAsync(f);
+            var result = WinGetService.Upgrade(plan, true, f.Dispatch, f.Guard());
+            Check(result.Success && f.Commands.Count == 1, "Expected one simulated upgrade for " + source);
+            f.Version = "2.0"; f.Copy = new("2.0");
+            var verification = await f.Guard().VerifyAsync(plan);
+            Check(verification.Verified && verification.IsDefinitive, "Bound EXE no longer verified for " + source);
+        }
+    }
+
+    private static async Task DetailsRejectConflictingBinding()
+    {
+        var accepted = new List<string>();
+        foreach (var (name, fields) in ConflictingSources)
+        {
+            var f = new Fixture { SourceFields = fields };
+            if (await f.Binding() is not null) accepted.Add(name);
+        }
+        Check(accepted.Count == 0, "Conflicting details bound at scan: " + string.Join(", ", accepted));
+    }
+
+    private static async Task DetailsRejectSourceDriftAfterConsent()
+    {
+        var accepted = new List<string>();
+        foreach (var (name, fields) in ConflictingSources)
+        {
+            var f = new Fixture { SourceFields = "Source: winget\n" };
+            var plan = await ApproveAsync(f);
+            f.SourceFields = fields;
+            var result = WinGetService.Upgrade(plan, true, f.Dispatch, f.Guard());
+            if (!result.PreflightRejected || result.Success || f.Commands.Count != 0)
+                accepted.Add($"{name} (commands={f.Commands.Count})");
+        }
+        Check(accepted.Count == 0, "Source drift escaped preflight: " + string.Join(", ", accepted));
+    }
+
+    private static async Task DetailsRejectSourceDriftAtVerification()
+    {
+        var accepted = new List<string>();
+        foreach (var (name, fields) in ConflictingSources)
+        {
+            var f = new Fixture { SourceFields = "Source: winget\n" };
+            var plan = await ApproveAsync(f);
+            var result = WinGetService.Upgrade(plan, true, f.Dispatch, f.Guard());
+            Check(result.Success && f.Commands.Count == 1, "Expected one simulated upgrade before " + name);
+            f.Version = "2.0"; f.Copy = new("2.0"); f.SourceFields = fields;
+            var verification = await f.Guard().VerifyAsync(plan);
+            if (verification.Verified || verification.IsDefinitive || verification.Status != UpdateVerificationStatuses.Unavailable)
+                accepted.Add($"{name} ({verification.Status})");
+        }
+        Check(accepted.Count == 0, "Conflicting details were conclusive: " + string.Join(", ", accepted));
     }
 
     private static async Task ExactCopyAndContext()
@@ -351,6 +538,7 @@ internal static class ScopeRecipeTests
     private sealed class Fixture
     {
         internal string ObservedScope, Key = "Fixture", Arch = "x64", Category = "exe", Version = "1.0", Target = "2.0", Account = Sid;
+        internal string SourceFields = "";
         internal WinGetCopyEvidence? Copy = new("1.0");
         internal string Local => $"ARP\\{(ObservedScope == "user" ? "User" : "Machine")}\\X64\\{Key}";
         internal string Recipe, Manifest;
@@ -383,7 +571,7 @@ internal static class ScopeRecipeTests
         }
         private Task<ProcessResult> ReadIdentity(IReadOnlyList<string> args, CancellationToken token)
         { token.ThrowIfCancellationRequested(); return Task.FromResult(new ProcessResult(0, args[0] == "--version" ? WinGetScopeGuard.ReviewedClient :
-            $"Fixture [Fixture.Tool]\nVersion: {Version}\nLocal Identifier: {Local}\nInstalled Scope: {ObservedScope}\nInstalled Architecture: {Arch}\nInstaller Type: {Category}\n", "")); }
+            $"Fixture [Fixture.Tool]\nVersion: {Version}\nLocal Identifier: {Local}\nInstalled Scope: {ObservedScope}\nInstalled Architecture: {Arch}\nInstaller Type: {Category}\n{SourceFields}", "")); }
         internal Task<ProcessResult> Dispatch(IReadOnlyList<string> args, CancellationToken token, TimeSpan timeout) { token.ThrowIfCancellationRequested(); Commands.Add(args.ToArray()); return Task.FromResult(new ProcessResult(0, "fixture only", "")); }
     }
 

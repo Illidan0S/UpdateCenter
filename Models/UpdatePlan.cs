@@ -120,6 +120,10 @@ public sealed class PlanItem
     public string AvailableVersion { get; set; } = "";
     public string PackageOperation { get; set; } = PackageOperations.Upgrade;
     public string WinGetClientVersion { get; set; } = "";
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? WinGetSourceSha256 { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? UnboundIdentitySha256 { get; set; }
     public string RemovalManifestSha256 { get; set; } = "";
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? UnboundManifestSha256 { get; set; }

@@ -231,11 +231,27 @@ internal sealed class WindowsServiceControl : IWindowsServiceControl
             $"Timeout attendendo il servizio {serviceName} nello stato {(start ? "Running" : "Stopped")}.");
     }
 
+    // A standard user's helper can query the registered service without
+    // opening the LocalSystem token or requesting start/stop access.
+    internal static bool IsRunningProcess(string serviceName, int processId)
+    {
+        using var manager = NativeMethods.OpenSCManager(null, null, ScManagerConnect);
+        if (manager.IsInvalid || processId <= 0) return false;
+        using var service = NativeMethods.OpenService(manager, serviceName, ServiceQueryStatus);
+        return !service.IsInvalid && TryQueryState(service, out var state, out _, out var pid) &&
+            state == ServiceRunning && pid == processId;
+    }
+
+    private static bool TryQueryState(NativeMethods.SafeServiceHandle service, out uint currentState, out string error) =>
+        TryQueryState(service, out currentState, out error, out _);
+
     private static bool TryQueryState(
         NativeMethods.SafeServiceHandle service,
         out uint currentState,
-        out string error)
+        out string error,
+        out uint processId)
     {
+        processId = 0;
         var size = Marshal.SizeOf<ServiceStatusProcess>();
         var buffer = Marshal.AllocHGlobal(size);
         try
@@ -247,7 +263,9 @@ internal sealed class WindowsServiceControl : IWindowsServiceControl
                 error = $"QueryServiceStatusEx non riuscito: Win32={code} ({new Win32Exception(code).Message}).";
                 return false;
             }
-            currentState = Marshal.PtrToStructure<ServiceStatusProcess>(buffer).CurrentState;
+            var status = Marshal.PtrToStructure<ServiceStatusProcess>(buffer);
+            currentState = status.CurrentState;
+            processId = status.ProcessId;
             error = "";
             return true;
         }

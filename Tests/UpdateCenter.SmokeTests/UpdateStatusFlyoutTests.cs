@@ -31,12 +31,7 @@ internal static class UpdateStatusFlyoutTests
     private static void Verify(bool preview)
     {
         JsonStorage.SaveSettings(new AppSettings { ScanAtStartup = false, AutomaticScanInterval = "Off", CheckAppUpdatesAutomatically = false });
-        var app = new Application();
-        var source = new DirectoryInfo(AppContext.BaseDirectory);
-        while (source is not null && !File.Exists(Path.Combine(source.FullName, "App.xaml"))) source = source.Parent;
-        var root = System.Xml.Linq.XDocument.Load(Path.Combine(source!.FullName, "App.xaml")).Root!;
-        System.Xml.Linq.XNamespace ns = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
-        app.Resources = (ResourceDictionary)System.Windows.Markup.XamlReader.Parse(new System.Xml.Linq.XElement(ns + "ResourceDictionary", root.Attributes().Where(a => a.IsNamespaceDeclaration), root.Element(ns + "Application.Resources")!.Nodes()).ToString());
+        var app = VisualQaSafety.CreateApplication();
         LocalizationService.Initialize("it"); ThemeService.Apply("Chiaro"); TypographyService.Apply("Grande");
         var window = new MainWindow();
         VisualQaSafety.Attach(window, allowUpdateStatusFlyout: true);
@@ -51,6 +46,9 @@ internal static class UpdateStatusFlyoutTests
                 CompatibilityDetail = "Exact package and scope must be verified.",
                 OfficialReleasePageUrl = i == 1 ? "https://example.invalid/source" : ""
             }).ToList();
+            var blocked = new UpdateItem { Id = "QA.Blocked", Name = "Studio Offline", Kind = UpdateKind.Software,
+                CanInstall = false, Source = "QA", Status = "Aggiornamento manuale" };
+            items.Add(blocked);
             typeof(MainViewModel).GetMethod("AddUpdates", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(vm, [items]);
             Invoke(window, "ShowPage", window.FindName("UpdatesPage")!, "Aggiornamenti");
             window.ShowInTaskbar = preview; window.WindowStartupLocation = WindowStartupLocation.Manual;
@@ -122,7 +120,7 @@ internal static class UpdateStatusFlyoutTests
                 close.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); Pump(window);
                 Check(!popup.IsOpen, "Close button did not dismiss flyout.");
                 button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)); Pump(window);
-                grid.ScrollIntoView(items[^1]); Pump(window);
+                grid.ScrollIntoView(items[^2]); Pump(window);
                 Check(!popup.IsOpen, "Scrolling/recycling leaves stale status open.");
                 Check(Visuals<DataGridRow>(grid).Count() < 80 && grid.EnableRowVirtualization && grid.EnableColumnVirtualization && VirtualizingPanel.GetVirtualizationMode(grid) == VirtualizationMode.Recycling, "Flyout regressed virtualization.");
                 grid.ScrollIntoView(items[1], grid.Columns[^1]); Pump(window);
@@ -138,8 +136,60 @@ internal static class UpdateStatusFlyoutTests
                 Check(!popup.IsOpen, "Navigation leaves flyout open.");
                 Invoke(window, "ShowPage", window.FindName("UpdatesPage")!, "Aggiornamenti"); Pump(window);
             }
+            BlockedDetails(window, vm, blocked);
         }
         finally { window.Close(); app.Shutdown(); }
+    }
+
+    private static void BlockedDetails(MainWindow window, MainViewModel vm, UpdateItem blocked)
+    {
+        var grid = (DataGrid)window.FindName("BlockedUpdatesGrid");
+        vm.IsBlockedUpdatesExpanded = true;
+        Pump(window);
+        var popup = (Popup)window.FindName("UpdateStatusPopup");
+        var failures = new List<string>();
+        foreach (var language in new[] { "it", "en" })
+        {
+            var it = language == "it";
+            LocalizationService.Initialize(language);
+            ThemeService.Apply(it ? "Chiaro" : "Scuro");
+            Invoke(window, "UpdateAppearanceTheme"); Invoke(window, "UpdateOperationsLabels"); vm.NotifyLanguageChanged();
+            blocked.ResultDetails = it ? "Il pacchetto richiede privilegi diversi da quelli disponibili."
+                : "This package requires different privileges from those available.";
+            grid.ScrollIntoView(blocked, grid.Columns[^1]); Pump(window);
+            var button = Visuals<Button>(grid).Single(b => b.Name == "UpdateStatusButton" && ReferenceEquals(b.DataContext, blocked));
+            button.BringIntoView(); Pump(window); button.Focus();
+            var peer = new ButtonAutomationPeer(button);
+            ((IInvokeProvider)peer.GetPattern(PatternInterface.Invoke)).Invoke(); Pump(window);
+            Check(popup.IsOpen && ReferenceEquals(((FrameworkElement)popup.Child).DataContext, blocked), "Blocked row details unavailable.");
+            var reason = (TextBox)window.FindName("UpdateStatusReason");
+            Check(reason.IsReadOnly && reason.Text == blocked.ResultDetails && !blocked.IsSelected && !blocked.CanInstall,
+                "The blocked reason or eligibility changed.");
+            Capture((FrameworkElement)popup.Child, language + "-blocked");
+            var name = peer.GetName();
+            Console.WriteLine($"UIA {language} {name} | help={peer.GetHelpText()}");
+            if (!name.Contains(blocked.Name) || !name.Contains(it ? "Aggiornamento manuale" : "Manual update") ||
+                !name.Contains(it ? "Apri" : "Open") || peer.GetHelpText() != blocked.ResultDetails)
+                failures.Add(language + " ambiguous action");
+            if (Visuals<TextBlock>(popup.Child).Any(t => t.IsVisible && t.Text == blocked.PriorityDescription))
+                failures.Add(language + " circular instructions");
+            blocked.ResultDetails = "";
+            Pump(window);
+            Capture((FrameworkElement)popup.Child, language + "-empty");
+            if (!Visuals<TextBlock>(popup.Child).Any(t => t.IsVisible &&
+                t.Text == (it ? "Nessuna motivazione disponibile." : "No reason available.")))
+                failures.Add(language + " missing fallback");
+            var hint = (ToolTip)button.ToolTip;
+            hint.PlacementTarget = button;
+            hint.IsOpen = true;
+            Pump(window);
+            Check(Equals(hint.Content, it ? "Apri dettagli dello stato" : "Open status details"),
+                "Empty reason produced an empty or untranslated tooltip.");
+            hint.IsOpen = false;
+            Press((Button)window.FindName("UpdateStatusCloseButton"), Key.Escape); Pump(window);
+            Check(!popup.IsOpen && ReferenceEquals(Keyboard.FocusedElement, button), "Blocked row lost focus on Escape.");
+        }
+        Check(failures.Count == 0, string.Join(", ", failures));
     }
 
     private static void Press(UIElement target, Key key)
