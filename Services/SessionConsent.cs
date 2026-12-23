@@ -77,7 +77,8 @@ public static class SessionConsent
         try
         {
             CheckOwner();
-            var status = await new UpdateCoordinator().RunAsync(updates, settings, new UpdatePauseController(),
+            using var pause = new UpdatePauseController();
+            var status = await new UpdateCoordinator().RunAsync(updates, settings, pause,
                 progress, token, null, Summary, Begin, launch, () => { CheckOwner(); issued = true; });
             if (status.State == "Cancelled" && status.Results.Count > 0 && status.Results.Count < updates.Count)
                 UpdateCoordinator.CompleteInterruptedSession(status, updates, status.Message);

@@ -6,7 +6,8 @@
     <Nullable>enable</Nullable>
     <!-- The public assembly grants this name access to its existing test seams. -->
     <AssemblyName>UpdateCenter.SmokeTests</AssemblyName>
-    <AssemblyVersion>2.0.0.0</AssemblyVersion>
+    <PublicVersion Condition="'$(PublicVersion)' == ''">2.0.0</PublicVersion>
+    <AssemblyVersion>$(PublicVersion).0</AssemblyVersion>
   </PropertyGroup>
   <ItemGroup>
     <FrameworkReference Include="Microsoft.WindowsDesktop.App" />
@@ -14,11 +15,20 @@
     <Reference Include="UpdateCenter.Core" HintPath="$(PublicAssemblyDirectory)/UpdateCenter.Core.dll" />
     <Reference Include="UpdateCenter.Contracts" HintPath="$(PublicAssemblyDirectory)/UpdateCenter.Contracts.dll" />
   </ItemGroup>
-  <ItemGroup Condition="'$(Public202)' == 'true'">
+  <ItemGroup Condition="'$(MigrationTarget)' == '2.1.0' or '$(MigrationTarget)' == '2.1.1'">
     <Reference Include="UpdateCenter.RemoteClient" HintPath="$(PublicAssemblyDirectory)/UpdateCenter.RemoteClient.dll" />
     <Reference Include="System.Security.Cryptography.ProtectedData" HintPath="$(PublicAssemblyDirectory)/System.Security.Cryptography.ProtectedData.dll" />
   </ItemGroup>
-  <PropertyGroup Condition="'$(Public202)' == 'true'">
+  <PropertyGroup Condition="'$(MigrationTarget)' == '2.1.0' or '$(MigrationTarget)' == '2.1.1'">
+    <DefineConstants>$(DefineConstants);PROFILE</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(PublicVersion)' == '2.0.2'">
     <DefineConstants>$(DefineConstants);PUBLIC202</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(PublicVersion)' == '2.1.0'">
+    <DefineConstants>$(DefineConstants);PUBLIC210</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(MigrationTarget)' == '2.1.1'">
+    <DefineConstants>$(DefineConstants);TARGET211</DefineConstants>
   </PropertyGroup>
 </Project>

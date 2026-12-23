@@ -83,6 +83,8 @@ internal sealed class PreparedRunnerBatch : IAsyncDisposable
 {
     private readonly NamedPipeServerStream _pipe;
     private RunnerConsentChannel.Peer? _peer;
+    private readonly UpdatePauseController _pause;
+    private IDisposable? _pauseChannel;
     private readonly string _pipeName = RunnerConsentChannel.Prefix + Guid.NewGuid().ToString("N");
     private bool _ready;
     private bool _released;
@@ -98,6 +100,7 @@ internal sealed class PreparedRunnerBatch : IAsyncDisposable
         UpdatePauseController pause, bool administrator)
     {
         Administrator = administrator;
+        _pause = pause;
         var id = Guid.NewGuid().ToString("N");
         PlanPath = Path.Combine(AppPaths.DataDirectory, $"update-plan-{id}.json");
         Snapshot = RunnerPlanSnapshot.Create(new UpdatePlan
@@ -130,6 +133,7 @@ internal sealed class PreparedRunnerBatch : IAsyncDisposable
         {
             Process = UpdateCoordinator.LaunchRunner(info, token, launch)
                 ?? throw UnifiedConsentGate.RestartRequired();
+            _pauseChannel = RunnerPauseChannel.Listen(_pause, StatusPath, Process.Id);
         }
         catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
         { throw new OperationCanceledException("Autorizzazione amministratore annullata / Administrator authorization cancelled.", ex); }
@@ -188,6 +192,7 @@ internal sealed class PreparedRunnerBatch : IAsyncDisposable
         // A helper can outlive the Agent. Recheck just before each grant,
         // outside the handler for uncertain delivery of a frame already sent.
         beforeGrant?.Invoke();
+        if (_pause.IsCancelRemainingRequested) throw new RemainingCancelledException();
         _released = true;
         try { await send(_pipe, message, token); }
         catch (Exception ex) when (ex is IOException or ObjectDisposedException or TimeoutException)
@@ -206,6 +211,7 @@ internal sealed class PreparedRunnerBatch : IAsyncDisposable
         _disposed = true;
         _pipe.Dispose(); // Revokes all grants not yet sent; no reconnect is accepted.
         _peer?.Dispose();
+        _pauseChannel?.Dispose();
         // Prepared runners exit on EOF without effects. Do not kill a released installer.
         if (Process is not null && !_released)
         {

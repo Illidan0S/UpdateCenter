@@ -4,6 +4,7 @@ param(
     [string]$Public200Directory,
     [string]$Public115Directory,
     [string]$Public202Directory,
+    [string]$Public210Directory,
     [switch]$ExportVerifiedHashes
 )
 
@@ -13,7 +14,14 @@ $root = Split-Path -Parent $PSScriptRoot
 $candidate = (Resolve-Path -LiteralPath $CandidateDirectory).Path
 [xml]$project = Get-Content -LiteralPath (Join-Path $root 'UpdateCenter.csproj') -Raw
 $version = $project.SelectSingleNode('/Project/PropertyGroup/Version').InnerText
-if ($version -cnotin '2.0.2','2.1.0') { throw 'Unsupported release migration target.' }
+if ($version -cnotin '2.0.2','2.1.0','2.1.1') { throw 'Unsupported release migration target.' }
+if ($version -ceq '2.1.1') {
+    if ($Public115Directory) { throw 'Target 2.1.1 does not accept a 1.x predecessor.' }
+    $sources = [ordered]@{'2.0.0'=$Public200Directory; '2.0.2'=$Public202Directory; '2.1.0'=$Public210Directory}
+    $supplied = @($sources.Values | Where-Object { $_ }).Count
+    if ($supplied -notin 0,3) { throw 'Provide all three local predecessor directories or none.' }
+}
+elseif ($Public210Directory) { throw 'A 2.1.0 predecessor requires target 2.1.1.' }
 if ($version -ceq '2.0.2' -and $Public202Directory) { throw 'A 2.0.2 predecessor requires target 2.1.0.' }
 if ($version -ceq '2.1.0' -and ($Public115Directory -or $Public200Directory)) { throw 'Target 2.1.0 requires the public 2.0.2 files.' }
 $smoke = Join-Path $PSScriptRoot 'UpdateCenter.SmokeTests/bin/Release/net10.0-windows10.0.17763.0/win-x64/UpdateCenter.SmokeTests.exe'
@@ -21,6 +29,13 @@ $windowsPowerShell = Join-Path $env:SystemRoot 'System32/WindowsPowerShell/v1.0/
 $scratch = [IO.Directory]::CreateTempSubdirectory('UpdateCenter.ReleaseMigration.').FullName
 $oldFixtures = $env:UPDATECENTER_FUTURE_FIXTURES
 $oldProfile210 = $env:UPDATECENTER_TEST_PROFILE_210
+
+function Remove-MigrationScratch([string]$Directory) {
+    $temp = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath([IO.Path]::GetTempPath()))
+    if ([IO.Path]::GetDirectoryName($Directory) -eq $temp -and [IO.Path]::GetFileName($Directory).StartsWith('UpdateCenter.ReleaseMigration.')) {
+        Remove-Item -LiteralPath $Directory -Recurse -Force
+    }
+}
 
 function Run-Smoke([string[]]$Options, [string]$FinalPass) {
     $output = @(& $smoke @Options)
@@ -39,28 +54,19 @@ function Get-PublicDirectory([string]$Directory, [string]$Version) {
             Invoke-WebRequest -Uri "https://github.com/Illidan0S/UpdateCenter/releases/download/v$Version/$name" -OutFile (Join-Path $dest $name)
         }
     }
-    if ($Version -ceq '2.0.2') {
+    if ($Version -cin '2.0.2','2.1.0') {
         $name = "UpdateCenter-v$Version-update.json"
         Invoke-WebRequest -Uri "https://github.com/Illidan0S/UpdateCenter/releases/download/v$Version/$name" -OutFile (Join-Path $dest $name)
     }
     return $dest.FullName
 }
 
-function Confirm-Public202([string]$Directory) {
-    Confirm-ReleaseAssets $Directory '2.0.2' approved
-    # Exact published bytes, including the authorization marker and sidecars.
-    $pins = @{
-        'UpdateCenter-v2.0.2-Portable.exe' = '3A7484BF9E8ACDE5F89230B5BCBFB195EE81FE12A45FBD63DF02B7D532488191'
-        'UpdateCenter-Setup-v2.0.2.exe' = '04818D3958E975F8177C293B24452C7205706460908EAF605CAB6D8D473F2AA3'
-        'UpdateCenter-v2.0.2-Portable.exe.sha256' = 'C03A2564EC58817B80A449E1AA5800BB23AB825170A0CB285591A7B7A0876EC6'
-        'UpdateCenter-Setup-v2.0.2.exe.sha256' = 'B9379436AEF719ED3ADF5C737DD71A3BA98C656ED2D328D5D01FA72E5E24AAF7'
-        'UpdateCenter-v2.0.2-update.json' = '333E670EAE0FAFA935EFA1353F197E0D58E3D20FE4ECFAC38ABF9660EF0374AE'
-    }
-    foreach ($name in $pins.Keys) {
-        if ((Get-FileHash -LiteralPath (Join-Path $Directory $name) -Algorithm SHA256).Hash -cne $pins[$name]) {
-            throw "Unexpected published v2.0.2 file: $name"
-        }
-    }
+function Confirm-Public([string]$Directory, [string]$Version) {
+    $mode = if ($Version -ceq '2.0.0') { 'historical' } else { 'approved' }
+    Confirm-ReleaseAssets $Directory $Version $mode
+    # Keep one set of byte pins for both the extraction and the final check.
+    & python -B (Join-Path $PSScriptRoot 'Public200Candidate/read_packages.py') $Directory --version $Version
+    if ($LASTEXITCODE -ne 0) { throw "Published v$Version bytes do not match." }
 }
 
 function Get-CandidateHashes {
@@ -70,10 +76,43 @@ function Get-CandidateHashes {
 
 try {
     Confirm-ReleaseAssets $candidate $version approved
+    if ($version -ceq '2.1.1') {
+        $before = Get-CandidateHashes
+        Run-Smoke @('--app-update-detection') 'PendingOfferSurvivesCooldownAndManualCheck'
+        Run-Smoke @('--unsigned-update-authorization', (Join-Path $candidate "UpdateCenter-v$version-update.json")) 'TamperedMarkerRejectedByProductionReader'
+        foreach ($previous in $sources.Keys) {
+            $public = Get-PublicDirectory $sources[$previous] $previous
+            # A fresh exchange for each writer also isolates the temporary Agent store.
+            $exchange = [IO.Directory]::CreateTempSubdirectory('UpdateCenter.ReleaseMigration.').FullName
+            try {
+                $suffix = $previous.Replace('.', '')
+                $env:UPDATECENTER_TEST_PROFILE_210 = Join-Path $exchange "profile-$suffix"
+                & (Join-Path $PSScriptRoot 'Verify-Public200Candidate.ps1') -PublicDirectory $public -PublicVersion $previous -CandidateDirectory $candidate
+                Run-Smoke @('--migration-211', $public, $candidate, $previous) 'Migration211'
+                $result = @(& $windowsPowerShell -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File (Join-Path $PSScriptRoot 'UnsignedSetupRelease.Tests.ps1') -CandidateDirectory $candidate -PredecessorDirectory $public -PredecessorVersion $previous)
+                $result
+                if ($LASTEXITCODE -ne 0 -or "PASS SetupMigration211_$previous" -cnotin $result) {
+                    throw "Setup $previous to 2.1.1 verification failed."
+                }
+                Confirm-Public $public $previous
+                Confirm-ReleaseAssets $candidate $version approved
+                if ((Get-CandidateHashes) -cne $before) { throw 'Candidate assets changed during migration verification.' }
+                Write-Output "PASS DirectMigration211 $previous Setup Portable"
+            }
+            finally {
+                Remove-MigrationScratch $exchange
+            }
+        }
+        if ($ExportVerifiedHashes) {
+            "hashes=$before" | Out-File -LiteralPath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+        }
+        Write-Output "PASS FinalMigration211 $before"
+        return
+    }
     if ($version -ceq '2.1.0') {
         $before = Get-CandidateHashes
         $public202 = Get-PublicDirectory $Public202Directory '2.0.2'
-        Confirm-Public202 $public202
+        Confirm-Public $public202 '2.0.2'
         $env:UPDATECENTER_TEST_PROFILE_210 = Join-Path $scratch 'profile-202'
         & (Join-Path $PSScriptRoot 'Verify-Public200Candidate.ps1') -PublicDirectory $public202 -CandidateDirectory $candidate
         Run-Smoke @('--app-update-detection') 'PendingOfferSurvivesCooldownAndManualCheck'
@@ -82,7 +121,7 @@ try {
         $result = @(& $windowsPowerShell -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File (Join-Path $PSScriptRoot 'UnsignedSetupRelease.Tests.ps1') -CandidateDirectory $candidate -PredecessorDirectory $public202)
         $result
         if ($LASTEXITCODE -ne 0 -or 'PASS SetupMigration210' -cnotin $result) { throw 'Setup 2.0.2 to 2.1.0 verification failed.' }
-        Confirm-Public202 $public202
+        Confirm-Public $public202 '2.0.2'
         Confirm-ReleaseAssets $candidate $version approved
         if ((Get-CandidateHashes) -cne $before) { throw 'Candidate assets changed during migration verification.' }
         if ($ExportVerifiedHashes) {
@@ -132,8 +171,5 @@ try {
 finally {
     $env:UPDATECENTER_FUTURE_FIXTURES = $oldFixtures
     $env:UPDATECENTER_TEST_PROFILE_210 = $oldProfile210
-    $temp = [IO.Path]::TrimEndingDirectorySeparator([IO.Path]::GetFullPath([IO.Path]::GetTempPath()))
-    if ([IO.Path]::GetDirectoryName($scratch) -eq $temp -and [IO.Path]::GetFileName($scratch).StartsWith('UpdateCenter.ReleaseMigration.')) {
-        Remove-Item -LiteralPath $scratch -Recurse -Force
-    }
+    Remove-MigrationScratch $scratch
 }

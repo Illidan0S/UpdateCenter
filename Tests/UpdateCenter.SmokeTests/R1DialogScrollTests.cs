@@ -20,7 +20,7 @@ internal static class R1DialogScrollTests
         var thread = new Thread(() => { try { Verify(); } catch (Exception ex) { failure = ex; } });
         thread.SetApartmentState(ApartmentState.STA); thread.Start(); thread.Join();
         if (failure is not null) ExceptionDispatchInfo.Capture(failure).Throw();
-        Console.WriteLine("PASS R1 dialog scrolling: wheel over rows/headers/background in both directions, boundary chaining, 500-row virtualization, native keyboard/scrollbars, fixed footer, resize, IT/EN light/dark; no effects.");
+        Console.WriteLine("PASS R1 dialog scrolling: wheel over rows/headers/background in both directions, confirmation boundary chaining, independent progress viewport, 500-row virtualization, native keyboard/scrollbars, fixed footer, resize, IT/EN light/dark; no effects.");
     }
 
     private static void Verify()
@@ -54,20 +54,41 @@ internal static class R1DialogScrollTests
                         items[0].Diagnostics = string.Join('\n', Enumerable.Repeat("Fixture diagnostic", 40));
                     }
                     window.Width = 720; window.Height = 500; window.Show(); Pump(window);
-                    if (window is UpdateProgressWindow) { Visuals<Expander>(window).Single().IsExpanded = true; Pump(window); }
                     var grid = (DataGrid)window.FindName(confirmation ? "ItemsGrid" : "OperationItemsGrid");
-                    var page = Visuals<ScrollViewer>(window).Single(s => s.IsAncestorOf(grid));
+                    var page = confirmation ? Visuals<ScrollViewer>(window).Single(s => s.IsAncestorOf(grid)) : null;
+                    if (!confirmation) Check(!Visuals<ScrollViewer>(window).Any(s => s.IsAncestorOf(grid)),
+                        "Progress table must own its scrolling");
                     var inner = Visuals<ScrollViewer>(grid).First();
                     foreach (var size in new[] { new Size(720, 500), new Size(1240, 790), new Size(720, 500) })
                     {
                         window.Width = size.Width; window.Height = size.Height; Pump(window);
-                        Check(page.ScrollableHeight > 5, "Fixture requires outer overflow");
-                        Check(double.IsFinite(grid.ActualHeight) && grid.ActualHeight <= grid.MaxHeight + 1, "Grid is measured without a bounded viewport");
+                        if (page is not null)
+                        {
+                            Check(page.ScrollableHeight > 5, "Fixture requires outer overflow");
+                            Check(double.IsFinite(grid.ActualHeight) && grid.ActualHeight <= grid.MaxHeight + 1, "Grid is measured without a bounded viewport");
+                        }
+                        else
+                        {
+                            var viewport = grid.TransformToAncestor(window).TransformBounds(new Rect(grid.RenderSize));
+                            Check(inner.ViewportHeight > 0 && viewport.Top >= 0 && viewport.Bottom <= window.ActualHeight + 1,
+                                "Progress grid lost its bounded native viewport");
+                        }
                         if (count == 2) Check(inner.ScrollableHeight == 0, "Small fixture unexpectedly overflows table");
                         if (count == 2) Capture(window, $"{(confirmation ? "summary" : "progress")}-{locale}-{theme}-{size.Width}x{size.Height}");
                         VerifyBoundaryWheel(window, grid, page, inner, count > 2);
                         if (count == 500) VerifyLargeGrid(window, grid, page, inner);
-                        VerifyPageControls(window, page);
+                        if (page is not null) VerifyPageControls(window, page);
+                        else
+                        {
+                            var details = (Expander)window.FindName("OperationItemDetailsExpander");
+                            details.IsExpanded = true; Pump(window);
+                            Check(details.IsVisible && details.ActualHeight > 0, "Progress details cannot be opened");
+                            var actions = (FrameworkElement)window.FindName("DialogActions");
+                            Check(actions.TransformToAncestor(window).Transform(new Point(0, actions.ActualHeight)).Y <= window.ActualHeight + 1,
+                                "Expanded details displaced progress actions");
+                            if (count == 2) Capture(window, $"progress-details-{locale}-{theme}-{size.Width}x{size.Height}");
+                            details.IsExpanded = false; Pump(window);
+                        }
                         var footer = (FrameworkElement)window.FindName("DialogFooter");
                         var bounds = footer.TransformToAncestor(window).TransformBounds(new Rect(footer.RenderSize));
                         Check(bounds.Bottom <= window.ActualHeight + 1 && bounds.Right <= window.ActualWidth + 1, "Footer clipped after scrolling/resizing");
@@ -86,14 +107,25 @@ internal static class R1DialogScrollTests
         finally { app.Shutdown(); }
     }
 
-    private static void VerifyBoundaryWheel(Window window, DataGrid grid, ScrollViewer page, ScrollViewer inner, bool large)
+    private static void VerifyBoundaryWheel(Window window, DataGrid grid, ScrollViewer? page, ScrollViewer inner, bool large)
     {
         foreach (var delta in new[] { -120, 120 })
         {
             if (delta < 0) inner.ScrollToBottom(); else inner.ScrollToTop(); Pump(window);
-            var targets = new UIElement[] { Visuals<DataGridCell>(grid).First(), Visuals<DataGridColumnHeader>(grid).First(h => h.Column is not null), grid };
+            var header = Visuals<DataGridColumnHeader>(grid).First(h => h.Column is not null);
+            var targets = new UIElement[] { Visuals<DataGridCell>(grid).First(), header, grid };
             foreach (var target in targets)
             {
+                if (page is null)
+                {
+                    var beforeOffset = inner.VerticalOffset;
+                    var headerTop = header.TransformToAncestor(window).Transform(new Point()).Y;
+                    Wheel(target, delta); Pump(window);
+                    Check(Math.Abs(inner.VerticalOffset - beforeOffset) < .001 &&
+                        Math.Abs(header.TransformToAncestor(window).Transform(new Point()).Y - headerTop) < 1,
+                        $"Progress boundary wheel moved the viewport over {target.GetType().Name}");
+                    continue;
+                }
                 page.ScrollToVerticalOffset(Math.Max(1, page.ScrollableHeight - 50)); Pump(window);
                 var before = page.VerticalOffset; var beforeInner = inner.VerticalOffset;
                 Wheel(page, delta); Pump(window); var expected = page.VerticalOffset - before;
@@ -107,17 +139,17 @@ internal static class R1DialogScrollTests
         }
     }
 
-    private static void VerifyLargeGrid(Window window, DataGrid grid, ScrollViewer page, ScrollViewer inner)
+    private static void VerifyLargeGrid(Window window, DataGrid grid, ScrollViewer? page, ScrollViewer inner)
     {
         Check(grid.EnableRowVirtualization && ScrollViewer.GetCanContentScroll(grid) && VirtualizingPanel.GetVirtualizationMode(grid) == VirtualizationMode.Recycling, "Grid virtualization changed");
         grid.ScrollIntoView(grid.Items[250]); Pump(window);
         Check(Visuals<DataGridRow>(grid).Count() < 50, "500 rows materialized");
         foreach (var delta in new[] { -120, 120 })
         {
-            var before = inner.VerticalOffset; var beforePage = page.VerticalOffset;
+            var before = inner.VerticalOffset; var beforePage = page?.VerticalOffset ?? 0;
             Wheel(Visuals<DataGridCell>(grid).First(), delta); Pump(window);
             Check(delta < 0 ? inner.VerticalOffset > before : inner.VerticalOffset < before, "Native grid wheel cannot reach remaining rows");
-            Check(Math.Abs(page.VerticalOffset - beforePage) < 1, "Grid and page both scrolled away from boundary");
+            if (page is not null) Check(Math.Abs(page.VerticalOffset - beforePage) < 1, "Grid and page both scrolled away from boundary");
         }
         grid.SelectedIndex = 250; grid.CurrentCell = new DataGridCellInfo(grid.Items[250], grid.Columns[0]);
         grid.ScrollIntoView(grid.Items[250], grid.Columns[0]); Pump(window);

@@ -363,7 +363,7 @@ internal static class R3BurnTests
                 StatusFile = status, PauseFile = Path.Combine(AppPaths.DataDirectory, "update-pause-" + id + ".signal"),
                 PauseOwnerProcessId = Environment.ProcessId };
             JsonStorage.WriteAtomic(path, plan);
-            ElevatedUpdateRunner.Run(path, false, new TestConsent(snapshot => {
+            PauseSafetyTests.RunFixture(path, false, new TestConsent(snapshot => {
                 Check(InstallCalls == 0 && snapshot.Items.Single().ToPlanItem().WinGetBinding == item.WinGetBinding,
                     "Consent did not receive frozen target before effects.");
                 if (MutatePlanFile) { plan.Items[0].AvailableVersion = "9.0"; JsonStorage.WriteAtomic(path, plan); }
@@ -385,7 +385,7 @@ internal static class R3BurnTests
             var node = JsonSerializer.SerializeToNode(plan)!.AsObject();
             node["Items"]![0]!["WinGetBinding"]!["PythonBurnTransition"]!.AsObject().Remove("LauncherStateSha256");
             File.WriteAllText(path, node.ToJsonString());
-            ElevatedUpdateRunner.Run(path, false, new TestConsent(_ => true), new TestEffects(this), CancellationToken.None);
+            PauseSafetyTests.RunFixture(path, false, new TestConsent(_ => true), new TestEffects(this), CancellationToken.None);
         }
 
         private sealed class TestConsent(Func<RunnerPlanSnapshot, bool> confirm) : IRunnerConsent

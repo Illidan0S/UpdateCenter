@@ -150,7 +150,7 @@
                 <Grid x:Name="ContentHost" Grid.Column="1" Margin="18,0,18,18">
                     <!-- HOME -->
                     <ScrollViewer x:Name="HomePage" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,8,0">
-                        <StackPanel x:Name="HomeContent" MaxWidth="1100">
+                        <StackPanel x:Name="HomeContent" VerticalAlignment="Top">
                             <StackPanel.Resources>
                                 <ResourceDictionary Source="Styles/Settings.xaml" />
                             </StackPanel.Resources>
@@ -170,92 +170,292 @@
                                             IsEnabled="{Binding CanViewAppUpdateNotes}" Click="OpenAppUpdate_Click" />
                                 </Grid>
                             </Border>
-                            <Border Style="{DynamicResource SettingsCard}">
-                                <StackPanel>
-                                    <TextBlock Text="Mantieni il PC aggiornato" FontSize="{DynamicResource FontSize27}" FontWeight="SemiBold" />
-                                    <TextBlock Text="Controlla software e driver da fonti ufficiali, poi scegli tu cosa installare."
-                                               Style="{DynamicResource AppearanceDescription}" Margin="0,8,0,18" />
-                                    <WrapPanel>
-                                        <Button x:Name="HomeScanButton" Content="Avvia scansione" Style="{DynamicResource SettingsSaveButton}"
-                                                IsEnabled="{Binding CanScan}" Click="Scan_Click" Margin="0,0,12,0" />
-                                        <Button x:Name="HomeCancelButton" Content="Annulla" IsEnabled="{Binding IsScanRunning}" Click="CancelScan_Click"
-                                                Style="{DynamicResource SettingsButton}"
-                                                Visibility="{Binding IsScanRunning, Converter={StaticResource BooleanToVisibility}}" />
-                                    </WrapPanel>
-                                </StackPanel>
-                            </Border>
-
-                            <Border x:Name="HomeStatusCard" Style="{DynamicResource SettingsCard}">
-                                <StackPanel>
-                                    <Grid>
-                                        <Grid.ColumnDefinitions>
-                                            <ColumnDefinition Width="*" />
-                                            <ColumnDefinition Width="Auto" />
-                                        </Grid.ColumnDefinitions>
-                                        <StackPanel Margin="0,0,16,0">
-                                            <TextBlock x:Name="HomeActivityLabel" Text="Stato" Style="{DynamicResource AppearanceDescription}" />
-                                            <TextBlock x:Name="HomeStatusText" Text="{Binding StatusText}" FontSize="{DynamicResource FontSize18}"
-                                                       FontWeight="SemiBold" Margin="0,4,0,0" AutomationProperties.LiveSetting="Polite" />
-                                        </StackPanel>
-                                        <StackPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right">
-                                            <TextBlock Text="Avanzamento" Style="{DynamicResource AppearanceDescription}" />
-                                            <TextBlock Text="{Binding ProgressText}" FontWeight="SemiBold" HorizontalAlignment="Right" Margin="0,4,0,0" />
-                                        </StackPanel>
-                                    </Grid>
-                                    <ProgressBar x:Name="HomeProgress" Style="{StaticResource ScanProgressBar}" Value="{Binding Progress, Mode=OneWay}" IsIndeterminate="{Binding IsProgressIndeterminate}" Maximum="100" Height="6"
-                                                 Foreground="{DynamicResource AccentBrush}" Margin="0,14,0,12"
-                                                 AutomationProperties.LabeledBy="{Binding ElementName=HomeActivityLabel}" />
-                                    <TextBlock x:Name="HomeCurrentItemText" Text="{Binding CurrentItemText}" Style="{DynamicResource AppearanceDescription}" />
-                                </StackPanel>
-                            </Border>
-
-                            <Grid Margin="0,0,0,14">
+                            <Grid x:Name="HomeBoard">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="12" />
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="12" />
-                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="0" />
+                                    <ColumnDefinition Width="0" />
                                 </Grid.ColumnDefinitions>
-                                <Border Style="{DynamicResource SettingsCard}" Margin="0" Padding="20,16">
-                                    <StackPanel>
-                                        <TextBlock Text="Elementi trovati" Style="{DynamicResource AppearanceDescription}" />
-                                        <TextBlock x:Name="HomeScannedCount" Text="{Binding ScannedCount}" FontSize="{DynamicResource FontSize30}" FontWeight="SemiBold" Margin="0,6,0,0" />
-                                    </StackPanel>
-                                </Border>
-                                <Border Grid.Column="2" Style="{DynamicResource SettingsCard}" Margin="0" Padding="20,16">
-                                    <StackPanel>
-                                        <TextBlock Text="Aggiornamenti" Style="{DynamicResource AppearanceDescription}" />
-                                        <TextBlock x:Name="HomeAvailableCount" Text="{Binding AvailableCount}" FontSize="{DynamicResource FontSize30}" Foreground="{DynamicResource AccentBrush}" FontWeight="SemiBold" Margin="0,6,0,0" />
-                                    </StackPanel>
-                                </Border>
-                                <Border Grid.Column="4" Style="{DynamicResource SettingsCard}" Margin="0" Padding="20,16">
-                                    <StackPanel>
-                                        <TextBlock Text="Selezionati" Style="{DynamicResource AppearanceDescription}" />
-                                        <TextBlock x:Name="HomeSelectedCount" Text="{Binding SelectedCount}" FontSize="{DynamicResource FontSize30}" FontWeight="SemiBold" Margin="0,6,0,0" />
-                                    </StackPanel>
-                                </Border>
-                            </Grid>
-
-                            <Border Style="{DynamicResource SettingsCard}" Margin="0">
-                                <Grid>
-                                    <Grid.RowDefinitions>
-                                        <RowDefinition Height="Auto" />
-                                        <RowDefinition x:Name="HomeLastScanActionsRow" Height="0" />
-                                    </Grid.RowDefinitions>
+                                <Grid x:Name="HomeColumns" VerticalAlignment="Top">
+                                    <Grid.Style>
+                                        <Style TargetType="Grid">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding AvailableCount}" Value="0">
+                                                    <Setter Property="Grid.ColumnSpan" Value="3" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </Grid.Style>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="0" />
+                                        <ColumnDefinition Width="0" />
                                     </Grid.ColumnDefinitions>
-                                    <StackPanel x:Name="HomeLastScanDetails">
-                                        <TextBlock Text="Ultima scansione" Style="{DynamicResource AppearanceDescription}" />
-                                        <TextBlock x:Name="HomeLastScanText" Text="{Binding LastScanLabel}" FontSize="{DynamicResource FontSize17}" FontWeight="SemiBold" Margin="0,6,0,4" />
-                                        <TextBlock Text="{Binding HomeScanSummary}" Style="{DynamicResource AppearanceDescription}" />
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <StackPanel>
+                                        <Border Style="{DynamicResource SettingsCard}" Padding="{DynamicResource HomeCardPadding}">
+                                            <StackPanel>
+                                                <TextBlock Text="Mantieni il PC aggiornato" FontSize="{DynamicResource FontSize27}" FontWeight="SemiBold" />
+                                                <TextBlock Text="Controlla software e driver da fonti ufficiali, poi scegli tu cosa installare."
+                                                           Style="{DynamicResource AppearanceDescription}" Margin="0,8,0,18" />
+                                                <WrapPanel>
+                                                    <Button x:Name="HomeScanButton" Content="Avvia scansione" Style="{DynamicResource SettingsSaveButton}"
+                                                            IsEnabled="{Binding CanScan}" Click="Scan_Click" Margin="0,0,12,0" />
+                                                    <Button x:Name="HomeCancelButton" Content="Annulla" IsEnabled="{Binding IsScanRunning}" Click="CancelScan_Click"
+                                                            Style="{DynamicResource SettingsButton}"
+                                                            Visibility="{Binding IsScanRunning, Converter={StaticResource BooleanToVisibility}}" />
+                                                </WrapPanel>
+                                            </StackPanel>
+                                        </Border>
+
+                                        <Border x:Name="HomeStatusCard" Style="{DynamicResource SettingsCard}" Padding="{DynamicResource HomeCardPadding}">
+                                            <StackPanel>
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="Auto" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <StackPanel Margin="0,0,16,0">
+                                                        <TextBlock x:Name="HomeActivityLabel" Text="Stato" Style="{DynamicResource AppearanceDescription}" />
+                                                        <TextBlock x:Name="HomeStatusText" Text="{Binding StatusText}" FontSize="{DynamicResource FontSize18}"
+                                                                   FontWeight="SemiBold" Margin="0,4,0,0" AutomationProperties.LiveSetting="Polite" />
+                                                    </StackPanel>
+                                                    <StackPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right">
+                                                        <TextBlock Text="Avanzamento" Style="{DynamicResource AppearanceDescription}" />
+                                                        <TextBlock Text="{Binding ProgressText}" FontWeight="SemiBold" HorizontalAlignment="Right" Margin="0,4,0,0" />
+                                                    </StackPanel>
+                                                </Grid>
+                                                <ProgressBar x:Name="HomeProgress" Style="{StaticResource ScanProgressBar}" Value="{Binding Progress, Mode=OneWay}" IsIndeterminate="{Binding IsProgressIndeterminate}" Maximum="100" Height="6"
+                                                             Foreground="{DynamicResource AccentBrush}" Margin="0,14,0,12"
+                                                             AutomationProperties.LabeledBy="{Binding ElementName=HomeActivityLabel}" />
+                                                <TextBlock x:Name="HomeCurrentItemText" Text="{Binding CurrentItemText}" Style="{DynamicResource AppearanceDescription}" />
+                                            </StackPanel>
+                                        </Border>
+
+                                        <Grid x:Name="HomeMetrics" Margin="0,0,0,14">
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                                <RowDefinition Height="Auto" />
+                                            </Grid.RowDefinitions>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="12" />
+                                                <ColumnDefinition Width="*" />
+                                                <ColumnDefinition Width="12" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <Border Style="{DynamicResource SettingsCard}" Margin="0" Padding="{DynamicResource HomeMetricPadding}">
+                                                <StackPanel>
+                                                    <TextBlock Text="Elementi trovati" Style="{DynamicResource AppearanceDescription}" />
+                                                    <TextBlock x:Name="HomeScannedCount" Text="{Binding ScannedCount}" FontSize="{DynamicResource FontSize30}" FontWeight="SemiBold" Margin="0,6,0,0" />
+                                                </StackPanel>
+                                            </Border>
+                                            <Border x:Name="HomeAvailableCard" Grid.Column="2" Style="{DynamicResource SettingsCard}" Margin="0" Padding="{DynamicResource HomeMetricPadding}">
+                                                <StackPanel>
+                                                    <TextBlock Text="Aggiornamenti" Style="{DynamicResource AppearanceDescription}" />
+                                                    <TextBlock x:Name="HomeAvailableCount" Text="{Binding AvailableCount}" FontSize="{DynamicResource FontSize30}" Foreground="{DynamicResource AccentBrush}" FontWeight="SemiBold" Margin="0,6,0,0" />
+                                                    <TextBlock Text="{Binding HomeAvailability}" Style="{DynamicResource AppearanceDescription}"
+                                                               Margin="0,8,0,0" Visibility="{DynamicResource HomeAvailabilityVisibility}" />
+                                                </StackPanel>
+                                            </Border>
+                                            <Border x:Name="HomeSelectedCard" Grid.Column="4" Style="{DynamicResource SettingsCard}" Margin="0" Padding="{DynamicResource HomeMetricPadding}">
+                                                <StackPanel>
+                                                    <TextBlock Text="Selezionati" Style="{DynamicResource AppearanceDescription}" />
+                                                    <TextBlock x:Name="HomeSelectedCount" Text="{Binding SelectedCount}" FontSize="{DynamicResource FontSize30}" FontWeight="SemiBold" Margin="0,6,0,0" />
+                                                    <TextBlock Text="{Binding SelectAllHint}" Style="{DynamicResource AppearanceDescription}"
+                                                               Margin="0,8,0,0" Visibility="{DynamicResource HomeDetailVisibility}" />
+                                                </StackPanel>
+                                            </Border>
+                                        </Grid>
                                     </StackPanel>
-                                    <Button x:Name="HomeViewUpdatesButton" Grid.Column="1" Content="Vedi aggiornamenti" Style="{DynamicResource SettingsButton}"
-                                            VerticalAlignment="Center" Margin="20,0,0,0" Click="OpenUpdates_Click" />
+                                    <StackPanel x:Name="HomeSummary" Grid.Row="1">
+                                        <Border Style="{DynamicResource SettingsCard}" Margin="0" Padding="{DynamicResource HomeCardPadding}">
+                                            <Grid x:Name="HomeLastScanLayout">
+                                                <Grid.RowDefinitions>
+                                                    <RowDefinition Height="Auto" />
+                                                    <RowDefinition x:Name="HomeLastScanActionsRow" Height="0" />
+                                                </Grid.RowDefinitions>
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="*" />
+                                                    <ColumnDefinition Width="Auto" />
+                                                </Grid.ColumnDefinitions>
+                                                <StackPanel x:Name="HomeLastScanDetails">
+                                                    <TextBlock Text="Ultima scansione" Style="{DynamicResource AppearanceDescription}" />
+                                                    <TextBlock x:Name="HomeLastScanText" Text="{Binding LastScanLabel}" FontSize="{DynamicResource FontSize17}" FontWeight="SemiBold" Margin="0,6,0,4" />
+                                                    <TextBlock Text="{Binding HomeScanSummary}" Style="{DynamicResource AppearanceDescription}" />
+                                                </StackPanel>
+                                                <Button x:Name="HomeViewUpdatesButton" Grid.Column="1" Content="Vedi aggiornamenti" Style="{DynamicResource SettingsButton}"
+                                                        VerticalAlignment="Center" Margin="20,0,0,0" Click="OpenUpdates_Click" />
+                                            </Grid>
+                                        </Border>
+                                        <Border x:Name="HomeSelectionCard" Padding="{DynamicResource HomeTablePadding}" Style="{DynamicResource SettingsCard}" Margin="0,14,0,0"
+                                                Visibility="{Binding HasHomeSelection, Converter={StaticResource BooleanToVisibility}}">
+                                            <StackPanel>
+                                                <TextBlock x:Name="HomeSelectionHeading" Text="{Binding HomeSelectionTitle}" FontSize="{DynamicResource FontSize17}"
+                                                           FontWeight="SemiBold" Margin="0,0,0,14" />
+                                                <Border Background="{DynamicResource SurfaceAltBrush}" CornerRadius="7" Padding="12,8">
+                                                    <Grid>
+                                                        <Grid.ColumnDefinitions>
+                                                            <ColumnDefinition Width="2*" />
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="*" />
+                                                            <ColumnDefinition Width="{DynamicResource HomeDetailWidth}" />
+                                                            <ColumnDefinition Width="{DynamicResource HomeDetailWidth}" />
+                                                            <ColumnDefinition Width="{DynamicResource HomeDetailWidth}" />
+                                                        </Grid.ColumnDefinitions>
+                                                        <TextBlock Text="Nome" FontWeight="SemiBold" FontSize="{DynamicResource FontSize12}" />
+                                                        <TextBlock Grid.Column="1" Text="Tipo" FontWeight="SemiBold" FontSize="{DynamicResource FontSize12}" />
+                                                        <TextBlock x:Name="HomeInstalledHeading" Grid.Column="2" Text="Installata" FontWeight="SemiBold" FontSize="{DynamicResource FontSize12}" />
+                                                        <TextBlock x:Name="HomeAvailableHeading" Grid.Column="3" Text="Disponibile" FontWeight="SemiBold" FontSize="{DynamicResource FontSize12}" />
+                                                        <TextBlock x:Name="HomePriorityHeading" Grid.Column="4" Text="Priorità" FontWeight="SemiBold"
+                                                                   FontSize="{DynamicResource FontSize12}" Visibility="{DynamicResource HomeDetailVisibility}" />
+                                                        <TextBlock x:Name="HomeRestartHeading" Grid.Column="5" Text="Riavvio" FontWeight="SemiBold"
+                                                                   FontSize="{DynamicResource FontSize12}" Visibility="{DynamicResource HomeDetailVisibility}" />
+                                                        <TextBlock Grid.Column="6" Text="Stato" FontWeight="SemiBold"
+                                                                   FontSize="{DynamicResource FontSize12}" Visibility="{DynamicResource HomeDetailVisibility}" />
+                                                    </Grid>
+                                                </Border>
+                                                <ItemsControl x:Name="HomeSelectionPreview" ItemsSource="{Binding HomeSelectionPreview}"
+                                                              AutomationProperties.LabeledBy="{Binding ElementName=HomeSelectionHeading}" Focusable="False">
+                                                    <ItemsControl.ItemTemplate>
+                                                        <DataTemplate>
+                                                            <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1" Padding="{DynamicResource HomeRowPadding}">
+                                                                <Grid>
+                                                                    <Grid.RowDefinitions>
+                                                                        <RowDefinition Height="Auto" />
+                                                                        <RowDefinition Height="Auto" />
+                                                                    </Grid.RowDefinitions>
+                                                                    <Grid.ColumnDefinitions>
+                                                                        <ColumnDefinition Width="2*" />
+                                                                        <ColumnDefinition Width="*" />
+                                                                        <ColumnDefinition Width="*" />
+                                                                        <ColumnDefinition Width="*" />
+                                                                        <ColumnDefinition Width="{DynamicResource HomeDetailWidth}" />
+                                                                        <ColumnDefinition Width="{DynamicResource HomeDetailWidth}" />
+                                                                        <ColumnDefinition Width="{DynamicResource HomeDetailWidth}" />
+                                                                    </Grid.ColumnDefinitions>
+                                                                    <StackPanel Margin="0,0,10,0">
+                                                                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap"
+                                                                                   FontSize="{DynamicResource FontSize13}" Foreground="{DynamicResource TextBrush}" />
+                                                                        <StackPanel Visibility="{DynamicResource HomeDetailVisibility}">
+                                                                            <TextBlock Text="{Binding Source}" Margin="0,3,0,0">
+                                                                                <TextBlock.Style>
+                                                                                    <Style TargetType="TextBlock" BasedOn="{StaticResource AppearanceDescription}">
+                                                                                        <Style.Triggers>
+                                                                                            <DataTrigger Binding="{Binding Source}" Value="">
+                                                                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                                                            </DataTrigger>
+                                                                                        </Style.Triggers>
+                                                                                    </Style>
+                                                                                </TextBlock.Style>
+                                                                            </TextBlock>
+                                                                        </StackPanel>
+                                                                    </StackPanel>
+                                                                    <TextBlock Grid.Column="1" Text="{Binding KindLabel}" Margin="0,0,8,0" Style="{DynamicResource AppearanceDescription}" />
+                                                                    <TextBlock Grid.Column="2" Text="{Binding InstalledVersion}" Margin="0,0,8,0" Style="{DynamicResource AppearanceDescription}">
+                                                                        <AutomationProperties.Name>
+                                                                            <MultiBinding StringFormat="{}{0} {1}">
+                                                                                <Binding ElementName="HomeInstalledHeading" Path="Text" />
+                                                                                <Binding Path="InstalledVersion" />
+                                                                            </MultiBinding>
+                                                                        </AutomationProperties.Name>
+                                                                    </TextBlock>
+                                                                    <TextBlock Grid.Column="3" Text="{Binding AvailableVersion}" TextWrapping="Wrap"
+                                                                               FontSize="{DynamicResource FontSize13}" Foreground="{DynamicResource TextBrush}">
+                                                                        <AutomationProperties.Name>
+                                                                            <MultiBinding StringFormat="{}{0} {1}">
+                                                                                <Binding ElementName="HomeAvailableHeading" Path="Text" />
+                                                                                <Binding Path="AvailableVersion" />
+                                                                            </MultiBinding>
+                                                                        </AutomationProperties.Name>
+                                                                    </TextBlock>
+                                                                    <TextBlock Grid.Column="4" Text="{Binding PriorityLabel}" Margin="0,0,8,0"
+                                                                               Visibility="{DynamicResource HomeDetailVisibility}" Style="{DynamicResource AppearanceDescription}">
+                                                                        <AutomationProperties.Name>
+                                                                            <MultiBinding StringFormat="{}{0} {1}">
+                                                                                <Binding ElementName="HomePriorityHeading" Path="Text" />
+                                                                                <Binding Path="PriorityLabel" />
+                                                                            </MultiBinding>
+                                                                        </AutomationProperties.Name>
+                                                                    </TextBlock>
+                                                                    <TextBlock Grid.Column="5" Text="{Binding RestartLabel}" Margin="0,0,8,0"
+                                                                               Visibility="{DynamicResource HomeDetailVisibility}" Style="{DynamicResource AppearanceDescription}">
+                                                                        <AutomationProperties.Name>
+                                                                            <MultiBinding StringFormat="{}{0} {1}">
+                                                                                <Binding ElementName="HomeRestartHeading" Path="Text" />
+                                                                                <Binding Path="RestartLabel" />
+                                                                            </MultiBinding>
+                                                                        </AutomationProperties.Name>
+                                                                    </TextBlock>
+                                                                    <TextBlock Grid.Column="6" Text="{Binding Status}" TextWrapping="Wrap"
+                                                                               Visibility="{DynamicResource HomeDetailVisibility}" Style="{DynamicResource AppearanceDescription}" />
+                                                                    <StackPanel Grid.Row="1" Grid.ColumnSpan="7" Visibility="{DynamicResource HomeDetailVisibility}">
+                                                                        <TextBlock Text="{Binding PriorityDescription}" Margin="0,6,0,0">
+                                                                            <TextBlock.Style>
+                                                                                <Style TargetType="TextBlock" BasedOn="{StaticResource AppearanceDescription}">
+                                                                                    <Style.Triggers>
+                                                                                        <MultiDataTrigger>
+                                                                                            <MultiDataTrigger.Conditions>
+                                                                                                <Condition Binding="{Binding IsSelected}" Value="True" />
+                                                                                                <Condition Binding="{Binding PriorityLabel}" Value="Standard" />
+                                                                                            </MultiDataTrigger.Conditions>
+                                                                                            <Setter Property="Visibility" Value="Collapsed" />
+                                                                                        </MultiDataTrigger>
+                                                                                    </Style.Triggers>
+                                                                                </Style>
+                                                                            </TextBlock.Style>
+                                                                        </TextBlock>
+                                                                    </StackPanel>
+                                                                </Grid>
+                                                            </Border>
+                                                        </DataTemplate>
+                                                    </ItemsControl.ItemTemplate>
+                                                </ItemsControl>
+                                            </StackPanel>
+                                        </Border>
+                                    </StackPanel>
                                 </Grid>
-                            </Border>
+                                <StackPanel x:Name="HomeTables" Grid.Column="2" VerticalAlignment="Top" Visibility="Collapsed">
+                                    <Border x:Name="HomeOtherCard" Padding="{DynamicResource HomeTablePadding}" Style="{DynamicResource SettingsCard}"
+                                            Visibility="{Binding HasHomeOthers, Converter={StaticResource BooleanToVisibility}}">
+                                        <StackPanel>
+                                            <TextBlock x:Name="HomeOtherHeading" Text="{Binding HomeOtherTitle}" FontSize="{DynamicResource FontSize17}"
+                                                       FontWeight="SemiBold" Margin="0,0,0,14" />
+                                            <Border Background="{DynamicResource SurfaceAltBrush}" CornerRadius="7" Padding="12,8">
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="2*" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="{DynamicResource HomeDetailWidth}" />
+                                                        <ColumnDefinition Width="{DynamicResource HomeDetailWidth}" />
+                                                        <ColumnDefinition Width="{DynamicResource HomeDetailWidth}" />
+                                                    </Grid.ColumnDefinitions>
+                                                    <TextBlock Text="Nome" FontWeight="SemiBold" FontSize="{DynamicResource FontSize12}" />
+                                                    <TextBlock Grid.Column="1" Text="Tipo" FontWeight="SemiBold" FontSize="{DynamicResource FontSize12}" />
+                                                    <TextBlock Grid.Column="2" Text="Installata" FontWeight="SemiBold" FontSize="{DynamicResource FontSize12}" />
+                                                    <TextBlock Grid.Column="3" Text="Disponibile" FontWeight="SemiBold" FontSize="{DynamicResource FontSize12}" />
+                                                    <TextBlock Grid.Column="4" Text="Priorità" FontWeight="SemiBold"
+                                                               FontSize="{DynamicResource FontSize12}" Visibility="{DynamicResource HomeDetailVisibility}" />
+                                                    <TextBlock Grid.Column="5" Text="Riavvio" FontWeight="SemiBold"
+                                                               FontSize="{DynamicResource FontSize12}" Visibility="{DynamicResource HomeDetailVisibility}" />
+                                                    <TextBlock Grid.Column="6" Text="Stato" FontWeight="SemiBold"
+                                                               FontSize="{DynamicResource FontSize12}" Visibility="{DynamicResource HomeDetailVisibility}" />
+                                                </Grid>
+                                            </Border>
+                                            <ItemsControl x:Name="HomeOtherPreview" ItemsSource="{Binding HomeOtherPreview}"
+                                                          ItemTemplate="{Binding ElementName=HomeSelectionPreview, Path=ItemTemplate}"
+                                                          AutomationProperties.LabeledBy="{Binding ElementName=HomeOtherHeading}" Focusable="False" />
+                                        </StackPanel>
+                                    </Border>
+                                </StackPanel>
+                            </Grid>
                         </StackPanel>
                     </ScrollViewer>
                     <!-- AGGIORNAMENTI -->

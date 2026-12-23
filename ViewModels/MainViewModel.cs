@@ -51,6 +51,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private bool _startupInventorySuperseded;
     private bool _isAppUpdateCheckBusy;
     private UpdatePauseController? _activePauseController;
+    private bool _confirmingCancelRemaining;
     private bool _isUpdatePaused;
     private bool _isUpdatePauseRequested;
     private (string Italian, string English)? _appUpdateStatus;
@@ -139,6 +140,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
             OnPropertyChanged(nameof(CanScan));
             OnPropertyChanged(nameof(CanUpdate));
             OnPropertyChanged(nameof(CanPauseUpdates));
+            OnPropertyChanged(nameof(CanCancelRemaining));
             OnPropertyChanged(nameof(CanCheckAppUpdates));
             OnPropertyChanged(nameof(CanViewAppUpdateNotes));
         }
@@ -304,6 +306,65 @@ public sealed class MainViewModel : INotifyPropertyChanged
         }
     }
     public IReadOnlyList<UpdateItem> SelectedItems => Updates.Where(x => x.CanInstall && x.IsSelected).ToList();
+    // A read-only preview of the selection. Installation still uses the full
+    // SelectedItems list and the existing per-session confirmation.
+    private const int HomePreviewLimit = 5;
+    private int _homeTableCapacity;
+    public bool HasHomeSelection => HomeSelectionPreview.Count > 0;
+    public IReadOnlyList<UpdateItem> HomeSelectionPreview { get; private set; } = [];
+    public IReadOnlyList<UpdateItem> HomeOtherPreview { get; private set; } = [];
+    public bool HasHomeOthers => HomeOtherPreview.Count > 0;
+    public string HomeAvailability
+    {
+        get
+        {
+            var eligible = Updates.Count(x => x.CanInstall);
+            return T($"Aggiornabili dall’app {eligible} · Solo verifica {AvailableCount - eligible}",
+                $"Updatable in the app {eligible} · Review only {AvailableCount - eligible}");
+        }
+    }
+
+    public string HomeSelectionTitle => HomePreviewTitle(T("Aggiornamenti selezionati", "Selected updates"),
+        HomeSelectionPreview.Count, SelectedCount);
+    public string HomeOtherTitle => HomePreviewTitle(T("Aggiornamenti non selezionati", "Unselected updates"),
+        HomeOtherPreview.Count, AvailableCount - SelectedCount);
+
+    private static string HomePreviewTitle(string title, int shown, int count) =>
+        count > shown ? title + T($" · {shown} di {count}", $" · {shown} of {count}") : title;
+
+    internal void SetHomeTableCapacity(int capacity)
+    {
+        if (_homeTableCapacity == capacity) return;
+        _homeTableCapacity = capacity;
+        RefreshHomePreviews();
+    }
+
+    private void RefreshHomePreviews()
+    {
+        // Reserve room for both groups on panoramic displays. A sparse group
+        // gives its unused rows to the other. The standard preview stays at five.
+        var selectedCount = SelectedCount;
+        int reserve = Math.Min(HomePreviewLimit, AvailableCount - selectedCount);
+        int selectedLimit = Math.Max(HomePreviewLimit, _homeTableCapacity - reserve);
+        int otherLimit = Math.Max(0, _homeTableCapacity - Math.Min(selectedCount, selectedLimit));
+        var selected = Updates.Where(x => x.CanInstall && x.IsSelected).Take(selectedLimit);
+        if (!selected.SequenceEqual(HomeSelectionPreview))
+        {
+            HomeSelectionPreview = selected.ToArray();
+            OnPropertyChanged(nameof(HasHomeSelection));
+            OnPropertyChanged(nameof(HomeSelectionPreview));
+        }
+        var others = Updates.Where(x => !x.CanInstall || !x.IsSelected).Take(otherLimit);
+        if (!others.SequenceEqual(HomeOtherPreview))
+        {
+            HomeOtherPreview = others.ToArray();
+            OnPropertyChanged(nameof(HasHomeOthers));
+            OnPropertyChanged(nameof(HomeOtherPreview));
+        }
+        OnPropertyChanged(nameof(HomeSelectionTitle));
+        OnPropertyChanged(nameof(HomeOtherTitle));
+    }
+
     public bool IsAppUpdateCheckBusy
     {
         get => _isAppUpdateCheckBusy;
@@ -327,8 +388,10 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public string AppUpdateNotice => PendingAppUpdate is { } version
         ? T($"Disponibile Update Center v{version}", $"Update Center v{version} is available")
         : "";
-    public bool CanPauseUpdates => _activePauseController is not null && IsBusy &&
-        (!IsUpdatePaused || IsUpdatePauseRequested);
+    public bool IsCancelRemainingRequested => _activePauseController?.IsCancelRemainingRequested == true;
+    public bool CanCancelRemaining => IsBusy && !_confirmingCancelRemaining &&
+        _activePauseController is { IsStopped: false, IsCancelRemainingRequested: false };
+    public bool CanPauseUpdates => CanCancelRemaining && IsUpdatePaused == IsUpdatePauseRequested;
     internal event Action<UpdateRunStatus>? InstallationProgressChanged;
     public bool IsUpdatePaused
     {
@@ -354,12 +417,15 @@ public sealed class MainViewModel : INotifyPropertyChanged
             OnPropertyChanged(nameof(CanPauseUpdates));
         }
     }
-    public string PauseButtonText => IsUpdatePaused
+    public string PauseButtonText => IsCancelRemainingRequested ? T("Pausa", "Pause") : IsUpdatePaused
         ? IsUpdatePauseRequested ? T("Riprendi", "Resume") : T("Ripresa richiesta", "Resume requested")
         : IsUpdatePauseRequested
-            ? T("Annulla pausa", "Cancel pause")
+            ? T("Pausa richiesta", "Pause requested")
             : T("Pausa dopo questo aggiornamento", "Pause after this update");
-    public string UpdatePauseHint => IsUpdatePaused
+    public string UpdatePauseHint => IsCancelRemainingRequested
+        ? T("Annullamento richiesto. Attendi la conclusione e la verifica dell’eventuale aggiornamento in corso.",
+            "Cancellation requested. Wait for any active update to finish and be verified.")
+        : IsUpdatePaused
         ? T("Batch in pausa tra due aggiornamenti.", "Batch paused between updates.")
         : IsUpdatePauseRequested
             ? T("Pausa richiesta dopo questo aggiornamento.", "Pause requested after this update.")
@@ -891,10 +957,10 @@ public sealed class MainViewModel : INotifyPropertyChanged
         IsBusy = true;
         try
         {
-            _activePauseController = new UpdatePauseController();
+            _activePauseController = new UpdatePauseController(System.Windows.Application.Current.Dispatcher);
             IsUpdatePaused = false;
             IsUpdatePauseRequested = false;
-            OnPropertyChanged(nameof(CanPauseUpdates));
+            NotifyQueueCommands();
             Progress = 0;
             StatusText = T("Aggiornamento in corso", "Update in progress");
             CurrentItemText = T("Conferma la richiesta di Controllo account utente di Windows.", "Confirm the Windows User Account Control prompt if requested.");
@@ -953,7 +1019,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
             IsUpdatePauseRequested = false;
             IsBusy = false;
             Interlocked.Exchange(ref _updateRunActive, 0);
-            OnPropertyChanged(nameof(CanPauseUpdates));
+            NotifyQueueCommands();
             NotifyCounts();
         }
     }
@@ -1040,18 +1106,44 @@ public sealed class MainViewModel : INotifyPropertyChanged
         phase?.Complete();
     }
 
+    public void CancelRemaining(Func<bool> confirm)
+    {
+        if (!CanCancelRemaining || _activePauseController is not { } queue) return;
+        _confirmingCancelRemaining = true;
+        try
+        {
+            NotifyQueueCommands();
+            // The modal dialog can pump completion or even another session.
+            if (!confirm() || !ReferenceEquals(queue, _activePauseController) || !IsBusy || queue.IsStopped) return;
+            queue.CancelRemaining();
+            IsUpdatePauseRequested = false;
+        }
+        finally
+        {
+            _confirmingCancelRemaining = false;
+            NotifyQueueCommands();
+        }
+    }
+
+    private void NotifyQueueCommands()
+    {
+        OnPropertyChanged(nameof(IsCancelRemainingRequested));
+        OnPropertyChanged(nameof(CanCancelRemaining));
+        OnPropertyChanged(nameof(CanPauseUpdates));
+        OnPropertyChanged(nameof(PauseButtonText));
+        OnPropertyChanged(nameof(UpdatePauseHint));
+    }
+
     public void ToggleUpdatePause()
     {
         if (_activePauseController is not { } pause || !CanPauseUpdates) return;
-        if (pause.IsPauseRequested)
+        if (IsUpdatePaused) pause.Resume();
+        else pause.RequestPause();
+        IsUpdatePauseRequested = pause.IsPauseRequested;
+        if (pause.IsStopped)
         {
-            pause.Resume();
-            IsUpdatePauseRequested = false;
-        }
-        else
-        {
-            pause.RequestPause();
-            IsUpdatePauseRequested = true;
+            CurrentItemText = UpdatePauseController.StopMessage;
+            NotifyQueueCommands();
         }
     }
 
@@ -1059,6 +1151,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
     {
         IsUpdatePaused = status.State.Equals("Paused", StringComparison.OrdinalIgnoreCase);
         IsUpdatePauseRequested = _activePauseController?.IsPauseRequested == true;
+        OnPropertyChanged(nameof(CanCancelRemaining));
         var completedPercentage = status.Total > 0 ? status.CurrentIndex * 100d / status.Total : 0;
         Progress = Math.Max(Progress, Math.Min(99, completedPercentage));
         CurrentItemText = LocalizationService.Translate(status.Message);
@@ -1294,7 +1387,9 @@ public sealed class MainViewModel : INotifyPropertyChanged
         OnPropertyChanged(nameof(BlockedUpdatesHeader));
         OnPropertyChanged(nameof(AvailableCount));
         OnPropertyChanged(nameof(UpdateAvailabilityLabel));
+        OnPropertyChanged(nameof(HomeAvailability));
         OnPropertyChanged(nameof(SelectedCount));
+        RefreshHomePreviews();
         OnPropertyChanged(nameof(SelectedCountLabel));
         OnPropertyChanged(nameof(VisibleUpdateCount));
         OnPropertyChanged(nameof(VisibleUpdateCountLabel));

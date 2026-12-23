@@ -45,7 +45,7 @@ internal static class RunnerConsentTests
         JsonStorage.WriteAtomic(path, plan);
         var effects = new Effects();
         var consent = new Consent((_, _) => { Check(effects.Calls.Count == 0, "Effects preceded consent"); return true; });
-        var exit = ElevatedUpdateRunner.Run(path, false, consent, effects, default);
+        var exit = PauseSafetyTests.RunFixture(path, false, consent, effects, default);
         Check(exit == 0 && consent.Calls == 1, "Whole batch was not confirmed exactly once");
         Check(effects.Calls.SequenceEqual(new[] { "restore", "Contoso.Tool|2.0|winget|Upgrade|True|False",
             "Contoso.Second|2.0|winget|Upgrade|True|False" }), "Approved batch changed");
@@ -58,7 +58,7 @@ internal static class RunnerConsentTests
             var (path, plan) = Fixture(); plan.CreateRestorePoint = true;
             JsonStorage.WriteAtomic(path, plan);
             var effects = new Effects();
-            Check(ElevatedUpdateRunner.Run(path, false, consent, effects, default) != 0, "Rejected consent reported success");
+            Check(PauseSafetyTests.RunFixture(path, false, consent, effects, default) != 0, "Rejected consent reported success");
             Check(effects.Calls.Count == 0, "Denied/missing confirmation reached an effect");
         }
     }
@@ -69,7 +69,7 @@ internal static class RunnerConsentTests
         {
             var (path, _) = Fixture(); var effects = new Effects();
             var consent = new Consent((_, _) => throw error);
-            Check(ElevatedUpdateRunner.Run(path, false, consent, effects, default) != 0 && effects.Calls.Count == 0,
+            Check(PauseSafetyTests.RunFixture(path, false, consent, effects, default) != 0 && effects.Calls.Count == 0,
                 "Unavailable/closed confirmation reached effects");
         }
     }
@@ -82,7 +82,7 @@ internal static class RunnerConsentTests
             var (path, _) = Fixture(); var effects = new Effects();
             if (before) cancellation.Cancel();
             var consent = new Consent((_, _) => { cancellation.Cancel(); return true; });
-            Check(ElevatedUpdateRunner.Run(path, false, consent, effects, cancellation.Token) != 0 && effects.Calls.Count == 0,
+            Check(PauseSafetyTests.RunFixture(path, false, consent, effects, cancellation.Token) != 0 && effects.Calls.Count == 0,
                 "Cancellation before/at confirmation reached effects");
         }
     }
@@ -95,7 +95,7 @@ internal static class RunnerConsentTests
         {
             var (path, plan) = Fixture(); mutate(plan); JsonStorage.WriteAtomic(path, plan);
             var effects = new Effects(); var consent = new Consent((_, _) => true);
-            Check(ElevatedUpdateRunner.Run(path, false, consent, effects, default) != 0 && effects.Calls.Count == 0 && consent.Calls == 0,
+            Check(PauseSafetyTests.RunFixture(path, false, consent, effects, default) != 0 && effects.Calls.Count == 0 && consent.Calls == 0,
                 "Invalid/ambiguous plan was offered or executed");
         }
     }
@@ -104,13 +104,13 @@ internal static class RunnerConsentTests
     {
         var (path, plan) = Fixture(); var effects = new Effects();
         var consent = new Consent((_, _) => true);
-        Check(ElevatedUpdateRunner.Run(path, false, consent, effects, default) == 0, "First run failed");
+        Check(PauseSafetyTests.RunFixture(path, false, consent, effects, default) == 0, "First run failed");
         effects.Calls.Clear(); plan.Items[0].AvailableVersion = "9.0"; JsonStorage.WriteAtomic(path, plan);
         var denied = new Consent((_, _) => false);
-        Check(ElevatedUpdateRunner.Run(path, false, denied, effects, default) != 0 && denied.Calls == 1 && effects.Calls.Count == 0,
+        Check(PauseSafetyTests.RunFixture(path, false, denied, effects, default) != 0 && denied.Calls == 1 && effects.Calls.Count == 0,
             "Recreated/altered plan reused old approval");
         plan.Items[0].AvailableVersion = "2.0"; JsonStorage.WriteAtomic(path, plan);
-        Check(ElevatedUpdateRunner.Run(path, false, denied, effects, default) != 0 && denied.Calls == 2 && effects.Calls.Count == 0,
+        Check(PauseSafetyTests.RunFixture(path, false, denied, effects, default) != 0 && denied.Calls == 2 && effects.Calls.Count == 0,
             "Exact replay reused old approval");
     }
 
@@ -124,7 +124,7 @@ internal static class RunnerConsentTests
             plan.Items[0].AvailableVersion = "9.0"; JsonStorage.WriteAtomic(path, plan);
             return true;
         });
-        Check(ElevatedUpdateRunner.Run(path, false, consent, effects, default) == 0 && consent.Calls == 1 &&
+        Check(PauseSafetyTests.RunFixture(path, false, consent, effects, default) == 0 && consent.Calls == 1 &&
             effects.Calls.Single() == "Contoso.Tool|2.0|winget|Upgrade|True|False", "Execution reread the changed JSON");
     }
 
@@ -163,14 +163,14 @@ internal static class RunnerConsentTests
     {
         var (path, plan) = Fixture(); var effects = new Effects();
         var firstConsent = new Consent((_, _) => true);
-        Check(ElevatedUpdateRunner.Run(path, false, firstConsent, effects, default) == 0, "Initial run failed");
+        Check(PauseSafetyTests.RunFixture(path, false, firstConsent, effects, default) == 0, "Initial run failed");
         effects.Calls.Clear();
         var retryConsent = new Consent((_, _) => false);
         var initial = new ItemRunResult { Id = "Contoso.Tool", Kind = "Software", FailureReason = UpdateFailureReasons.FilesInUse };
         var result = WinGetSingleRetryPolicy.ExecuteAsync(SoftwareItem(), initial, () => new(true, "fake blockers cleared"), () =>
         {
             plan.Items.Add(Software("Contoso.Added")); JsonStorage.WriteAtomic(path, plan);
-            ElevatedUpdateRunner.Run(path, false, retryConsent, effects, default);
+            PauseSafetyTests.RunFixture(path, false, retryConsent, effects, default);
             return Task.FromResult(JsonStorage.Read<UpdateRunStatus>(plan.StatusFile)!.Results[0]);
         }).GetAwaiter().GetResult();
         Check(retryConsent.Calls == 1 && effects.Calls.Count == 0 && !result.Success,
@@ -192,14 +192,14 @@ internal static class RunnerConsentTests
                 var shown = received.Items[0].ToPlanItem();
                 Check(shown.WindowsUpdateRevision == 3 && effects.Calls.Count == 0, "Driver metadata/effect order changed"); return approved;
             });
-            Check((ElevatedUpdateRunner.Run(path, true, consent, effects, default) == 0) == approved &&
+            Check((PauseSafetyTests.RunFixture(path, true, consent, effects, default) == 0) == approved &&
                 effects.Calls.Count == (approved ? 2 : 0), "Driver consent failed to control restore/provider");
             if (approved) Check(effects.Calls.SequenceEqual(new[] { "restore", "driver|" + updateId }), "Wrong driver routing");
             effects.Calls.Clear();
-            Check(ElevatedUpdateRunner.Run(path, false, consent, effects, default) != 0 && effects.Calls.Count == 0,
+            Check(PauseSafetyTests.RunFixture(path, false, consent, effects, default) != 0 && effects.Calls.Count == 0,
                 "User runner accepted driver batch");
             effects.Administrator = false;
-            Check(ElevatedUpdateRunner.Run(path, true, consent, effects, default) != 0 && effects.Calls.Count == 0,
+            Check(PauseSafetyTests.RunFixture(path, true, consent, effects, default) != 0 && effects.Calls.Count == 0,
                 "Missing administrator privileges accepted");
         }
     }
@@ -217,7 +217,7 @@ internal static class RunnerConsentTests
             var (path, _) = Fixture(); var json = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
             mutate(json); File.WriteAllText(path, json.ToJsonString());
             var effects = new Effects(); var consent = new Consent((_, _) => true);
-            Check(ElevatedUpdateRunner.Run(path, false, consent, effects, default) != 0 && effects.Calls.Count == 0 && consent.Calls == 0,
+            Check(PauseSafetyTests.RunFixture(path, false, consent, effects, default) != 0 && effects.Calls.Count == 0 && consent.Calls == 0,
                 "Raw missing/null/duplicate/spoofed metadata was accepted");
         }
     }
@@ -241,7 +241,7 @@ internal static class RunnerConsentTests
                 }
                 return false;
             });
-            Check(ElevatedUpdateRunner.Run(path, false, consent, effects, default) != 0 && effects.Calls.Count == 0 && consent.Calls == 1,
+            Check(PauseSafetyTests.RunFixture(path, false, consent, effects, default) != 0 && effects.Calls.Count == 0 && consent.Calls == 1,
                 "Untrusted flags authorized execution");
         }
     }
@@ -275,7 +275,7 @@ internal static class RunnerConsentTests
             Check(UpdateWatchdogPolicy.Evaluate(status, now, UpdateWatchdogThresholds.Default).ShouldTerminate,
                 "Consent wait disabled heartbeat supervision"); return false;
         });
-        Check(ElevatedUpdateRunner.Run(path, false, consent, effects, default) != 0 && consent.Calls == 1, "Waiting status test did not reach gate");
+        Check(PauseSafetyTests.RunFixture(path, false, consent, effects, default) != 0 && consent.Calls == 1, "Waiting status test did not reach gate");
     }
 
     private static void CancelBeforeLaunch()
@@ -291,7 +291,7 @@ internal static class RunnerConsentTests
     private static void CancelledResults()
     {
         var (path, plan) = Fixture(); var effects = new Effects();
-        ElevatedUpdateRunner.Run(path, false, new Consent((_, _) => false), effects, default);
+        PauseSafetyTests.RunFixture(path, false, new Consent((_, _) => false), effects, default);
         var status = JsonStorage.Read<UpdateRunStatus>(plan.StatusFile)!;
         Check(status.State == "Cancelled" && status.Results.Count == 1 && !status.RestorePointCreated, "Cancellation lost batch state/results");
         var state = new ItemExecutionStateMachine(); state.BeginInitialAttempt(); var result = state.Complete(status.Results.Single());
@@ -304,7 +304,7 @@ internal static class RunnerConsentTests
         var (path, plan) = Fixture(); plan.Items[0].AvailableVersion = "9.0"; plan.Items[0].Source = "other-source";
         plan.Items.Add(Software("Contoso.Added")); JsonStorage.WriteAtomic(path, plan);
         var effects = new Effects(); var consent = new Consent((_, _) => true);
-        Check(ElevatedUpdateRunner.Run(path, false, consent, effects, default) == 0, "Changed plan approval failed");
+        Check(PauseSafetyTests.RunFixture(path, false, consent, effects, default) == 0, "Changed plan approval failed");
         var status = JsonStorage.Read<UpdateRunStatus>(plan.StatusFile)!;
         Check(status.ReceivedItems?.Count == 2 && status.Results[0].ReportedTarget?.AvailableVersion == "9.0" &&
             status.Results[0].ReportedTarget?.Source == "other-source" && status.Results[1].ReportedTarget?.Id == "Contoso.Added",
@@ -323,7 +323,7 @@ internal static class RunnerConsentTests
         {
             File.Delete(plan.StatusFile); Directory.CreateDirectory(plan.StatusFile); return true;
         });
-        Check(ElevatedUpdateRunner.Run(path, false, consent, effects, default) == ElevatedUpdateRunner.StatusChannelFailureExitCode &&
+        Check(PauseSafetyTests.RunFixture(path, false, consent, effects, default) == ElevatedUpdateRunner.StatusChannelFailureExitCode &&
             effects.Calls.Count == 0, "Unpublishable authorization transition reached installation effects");
     }
 
@@ -339,7 +339,7 @@ internal static class RunnerConsentTests
                 DriverInstallMode = DriverInstallModes.WindowsUpdate };
             mutate(item); plan.Items = [item]; plan.CreateRestorePoint = true; JsonStorage.WriteAtomic(path, plan);
             var effects = new Effects(); var consent = new Consent((_, _) => true);
-            Check(ElevatedUpdateRunner.Run(path, true, consent, effects, default) != 0 && consent.Calls == 0 && effects.Calls.Count == 0,
+            Check(PauseSafetyTests.RunFixture(path, true, consent, effects, default) != 0 && consent.Calls == 0 && effects.Calls.Count == 0,
                 "Invalid WUA identity/source/operation reached consent or effects");
         }
     }
@@ -420,7 +420,7 @@ internal static class RunnerConsentTests
                 Check(snapshot.Items[0].ToUpdateItem().WinGetBinding == original, "Snapshot lost immutable constraints");
                 return approve;
             });
-            var exit = ElevatedUpdateRunner.Run(path, false, consent, effects, default);
+            var exit = PauseSafetyTests.RunFixture(path, false, consent, effects, default);
             Check((exit == 0) == approve && effects.Calls == (approve ? 1 : 0), "Scoped consent decline/mutation changed execution");
         }
         foreach (var field in new[] { "Scope", "LocalId", "AccountSid", "ClientVersion", "ManifestSha256", "InstallerType", "Architecture", "Safety" })
@@ -430,7 +430,7 @@ internal static class RunnerConsentTests
             json["Items"]![0]!["WinGetBinding"]!.AsObject().Remove(field);
             File.WriteAllText(path, json.ToJsonString());
             var effects = new ScopedEffects(original); var consent = new Consent((_, _) => true);
-            Check(ElevatedUpdateRunner.Run(path, false, consent, effects, default) != 0 && effects.Calls == 0 && consent.Calls == 0,
+            Check(PauseSafetyTests.RunFixture(path, false, consent, effects, default) != 0 && effects.Calls == 0 && consent.Calls == 0,
                 "Missing scoped schema field reached consent/effects: " + field);
         }
         var update = SoftwareItem(); update.WinGetBinding = original;

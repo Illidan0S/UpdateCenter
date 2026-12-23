@@ -40,6 +40,18 @@ if (args.Length == 3 && args[0] == "--self-update-startup-child")
     return;
 }
 
+if (args.Length == 8 && args[0] == "--cancel-child")
+{
+    UnifiedConsentTests.Child(args, path => new CancelRemainingTests.Effects(path));
+    return;
+}
+
+if (args.Length == 8 && args[0] == "--pause-child")
+{
+    UnifiedConsentTests.Child(args, path => new PauseSafetyTests.Effects(path));
+    return;
+}
+
 if (args.Length == 8 && args[0] == "--unified-consent-child")
 {
     UnifiedConsentTests.Child(args);
@@ -57,6 +69,55 @@ if (args.Length == 2 && args[0] == "--title-settings-reopen")
 var isolatedDataRoot = Path.GetFullPath(Path.Combine(
     Path.GetTempPath(), "UpdateCenter.SmokeTests", Guid.NewGuid().ToString("N")));
 AppPaths.InitializeRoot(isolatedDataRoot);
+
+if (args is ["--home-layout"])
+{
+    try { HomeLayoutTests.Run(); }
+    catch (Exception ex) { Console.Error.WriteLine($"FAIL {ex}"); Environment.ExitCode = 1; }
+    return;
+}
+
+if (args is ["--progress-layout"])
+{
+    try { ProgressLayoutTests.Run(); }
+    catch (Exception ex) { Console.Error.WriteLine($"FAIL {ex}"); Environment.ExitCode = 1; }
+    return;
+}
+
+if (args is ["--cancel-input"])
+{
+    try { CancelInputTests.Run(); }
+    catch (Exception ex) { Console.Error.WriteLine($"FAIL {ex}"); Environment.ExitCode = 1; }
+    return;
+}
+
+if (args is ["--cancel-recovery"])
+{
+    try { await CancelRemainingTests.RecoveryAsync(); }
+    catch (Exception ex) { Console.Error.WriteLine($"FAIL {ex}"); Environment.ExitCode = 1; }
+    return;
+}
+
+if (args is ["--cancel-safety"])
+{
+    try { await CancelRemainingTests.RunAsync(); }
+    catch (Exception ex) { Console.Error.WriteLine($"FAIL {ex}"); Environment.ExitCode = 1; }
+    return;
+}
+
+if (args is ["--pause-input"])
+{
+    try { PauseInputTests.Run(); }
+    catch (Exception ex) { Console.Error.WriteLine($"FAIL {ex}"); Environment.ExitCode = 1; }
+    return;
+}
+
+if (args is ["--pause-safety"] or ["--pause-owner"])
+{
+    try { await PauseSafetyTests.RunAsync(args[0] == "--pause-owner"); }
+    catch (Exception ex) { Console.Error.WriteLine($"FAIL {ex}"); Environment.ExitCode = 1; }
+    return;
+}
 
 if (args is ["--m8e-result" or "--m8e-wpf" or "--m8e-consent" or "--m8e-owner-child" or "--m8e-wpf-mixed"])
 {
@@ -80,16 +141,41 @@ if (args.Length != 0 && args[0].StartsWith("--migration-", StringComparison.Ordi
 {
     try
     {
-        if (args is not ["--migration-210", var fromDirectory, var toDirectory] ||
-            !Path.IsPathFullyQualified(fromDirectory) || !Path.IsPathFullyQualified(toDirectory))
-            throw new ArgumentException("Expected --migration-210 <absolute public folder> <absolute candidate folder>.");
         AppPathsHardeningTests.Run(isolatedDataRoot);
-        MigrationData210Tests.Run(() => Migration210Tests.Run(fromDirectory, toDirectory));
-        Console.WriteLine("PASS Migration210");
+        if (args is ["--migration-notes-211", var notes])
+        {
+            MigrationReceiverTests.CheckReleaseNotes(File.ReadAllText(notes));
+            Console.WriteLine("PASS MigrationNotes211");
+        }
+        else if (args is ["--migration-contract-211"])
+        {
+            MigrationReceiverTests.CheckContract211();
+            Console.WriteLine("PASS MigrationContract211");
+        }
+        else if (args is ["--migration-profile-211", var version])
+        {
+            var profile = MigrationReceiverTests.Predecessor(version, "2.1.1");
+            MigrationDataTests.Run(profile, () => { });
+            Console.WriteLine($"PASS MigrationProfile211 {version}");
+        }
+        else
+        {
+            var (from, to, previous, target) = args switch
+            {
+                ["--migration-210", var src, var dst] => (src, dst, "2.0.2", "2.1.0"),
+                ["--migration-211", var src, var dst, var v] => (src, dst, v, "2.1.1"),
+                _ => throw new ArgumentException("Expected a migration command with public and candidate directories.")
+            };
+            if (!Path.IsPathFullyQualified(from) || !Path.IsPathFullyQualified(to))
+                throw new ArgumentException("Migration directories must be absolute.");
+            var profile = MigrationReceiverTests.Predecessor(previous, target);
+            MigrationDataTests.Run(profile, () => MigrationReceiverTests.Run(from, to, profile, target));
+            Console.WriteLine($"PASS Migration{target.Replace(".", "")}");
+        }
     }
     catch (Exception ex)
     {
-        Console.Error.WriteLine($"FAIL Migration210 {ex}");
+        Console.Error.WriteLine($"FAIL Migration {ex}");
         Environment.ExitCode = 1;
     }
     return;
@@ -2272,12 +2358,12 @@ if (UserMessageFormatter.FromException(new TaskCanceledException("The operation 
         "Attendi alcuni secondi.")
     throw new InvalidOperationException("La traduzione degli errori tecnici non è valida.");
 
-var pauseController = new UpdatePauseController(Path.GetTempPath());
+var pauseController = new UpdatePauseController();
 pauseController.RequestPause();
-if (!pauseController.IsPauseRequested)
+if (!pauseController.IsPauseRequested || pauseController.CheckBoundary() != PauseDecision.Paused)
     throw new InvalidOperationException("Il segnale di pausa non è stato creato.");
 pauseController.Resume();
-if (pauseController.IsPauseRequested)
+if (pauseController.IsPauseRequested || pauseController.CheckBoundary() != PauseDecision.Resumed)
     throw new InvalidOperationException("Il segnale di pausa non è stato rimosso.");
 pauseController.Cleanup();
 

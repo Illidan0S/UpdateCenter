@@ -1,16 +1,16 @@
-#if PUBLIC202
+#if PROFILE
 using UpdateCenter.Models;
 using UpdateCenter.RemoteClient;
 using UpdateCenter.Services;
 
-// Use the actual 2.0.2 writers. Only the migration test's private directory crosses processes.
-internal sealed class MigrationProfile202(string exchange, string[] paths)
+// Use the original public writers. Only the migration test's private directory crosses processes.
+internal sealed class MigrationProfile(string exchange, string[] paths)
 {
-    internal static MigrationProfile202 Create()
+    internal static MigrationProfile Create()
     {
         var folder = new DirectoryInfo(Environment.GetEnvironmentVariable("UPDATECENTER_TEST_PROFILE_210")
             ?? throw new InvalidOperationException("Run the release migration gate."));
-        if (folder.Exists || folder.Name != "profile-202" || folder.Parent is not { Exists: true } parent ||
+        if (folder.Exists || folder.Name != "profile-" + AppUpdateService.GetInstalledVersion().ToString().Replace(".", "") || folder.Parent is not { Exists: true } parent ||
             !parent.Name.StartsWith("UpdateCenter.ReleaseMigration.", StringComparison.Ordinal) ||
             !string.Equals(parent.Parent?.FullName, Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.GetTempPath())),
                 StringComparison.OrdinalIgnoreCase) || parent.Attributes.HasFlag(FileAttributes.ReparsePoint))
@@ -43,7 +43,7 @@ internal sealed class MigrationProfile202(string exchange, string[] paths)
         foreach (var name in files)
             File.Copy(Path.Combine(AppPaths.DataDirectory, name), Path.Combine(folder.FullName, name));
         File.WriteAllText(Path.Combine(folder.FullName, "test-thumbprint.txt"), identity.Thumbprint);
-        Console.WriteLine("PASS Public202WroteIsolatedSettingsHistoryAndController");
+        Console.WriteLine($"PASS {PublicUpdateCheck.Source}WroteIsolatedSettingsHistoryAndController");
         return new(folder.FullName, files);
     }
 
@@ -53,7 +53,7 @@ internal sealed class MigrationProfile202(string exchange, string[] paths)
             if (PublicUpdateCheck.Hash(Path.Combine(exchange, path)) !=
                 PublicUpdateCheck.Hash(Path.Combine(AppPaths.DataDirectory, path)))
                 throw new InvalidOperationException("Profile changed during " + mode);
-        Console.WriteLine($"PASS Public202ProfileUnchangedAfter{mode}Handoff");
+        Console.WriteLine($"PASS {PublicUpdateCheck.Source}ProfileUnchangedAfter{mode}Handoff");
     }
 }
 #endif

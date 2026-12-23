@@ -8,6 +8,7 @@ namespace UpdateCenter.Services;
 public static class ElevatedUpdateRunner
 {
     internal const int StatusChannelFailureExitCode = 3;
+    internal const int PauseStoppedExitCode = 5;
 
     public static int Run(string planPath, bool requireAdministrator) =>
         Run(planPath, requireAdministrator, new WpfRunnerConsent(), new NativeRunnerEffects(), CancellationToken.None);
@@ -57,8 +58,10 @@ public static class ElevatedUpdateRunner
             }, markProgress: true, requirePersistence: true);
             cancellationToken.ThrowIfCancellationRequested();
 
+            using var pause = OpenPauseChannel(pausePath, statusPath, plan.PauseOwnerProcessId, cancellationToken);
             if (plan.CreateRestorePoint)
             {
+                WaitWhilePaused(pause, publisher, cancellationToken);
                 publisher.Update(current =>
                 {
                     current.Phase = "restore-point";
@@ -75,7 +78,7 @@ public static class ElevatedUpdateRunner
             for (var index = 0; index < plan.Items.Count; index++)
             {
                 cancellationToken.ThrowIfCancellationRequested();
-                WaitWhilePaused(pausePath, plan.PauseOwnerProcessId, publisher);
+                WaitWhilePaused(pause, publisher, cancellationToken);
                 cancellationToken.ThrowIfCancellationRequested();
                 var item = plan.Items[index].ToPlanItem();
                 publisher.Update(current =>
@@ -96,17 +99,24 @@ public static class ElevatedUpdateRunner
                 ItemRunResult result;
                 if (item.Kind.Equals(nameof(UpdateKind.Driver), StringComparison.OrdinalIgnoreCase))
                 {
+                    CheckDispatch(pause, cancellationToken);
                     result = effects.InstallDriver(item, ReportItemProgress);
                 }
                 else
                 {
-                    void ReportSoftwarePhase(string phase) => publisher.Update(current =>
+                    void ReportSoftwarePhase(string phase)
                     {
-                        current.Phase = phase;
-                        current.Message = SoftwarePhaseMessage(phase);
-                        current.CurrentItemProgress = 0; // WinGet does not report a trustworthy percentage here.
-                        LogService.WriteEvent("update", phase, "started", item.Id);
-                    }, markProgress: true, requirePersistence: true);
+                        publisher.Update(current =>
+                        {
+                            current.Phase = phase;
+                            current.Message = SoftwarePhaseMessage(phase);
+                            current.CurrentItemProgress = 0; // WinGet does not report a trustworthy percentage here.
+                            LogService.WriteEvent("update", phase, phase == "winget-installer" ? "dispatch-pending" : "started", item.Id);
+                        }, markProgress: true, requirePersistence: true);
+                        // WinGet invokes this immediately before dispatch, after identity checks.
+                        // Never interrupt the installer or its subsequent verification.
+                        if (phase == "winget-installer") CheckDispatch(pause, cancellationToken);
+                    }
                     ReportSoftwarePhase("winget-preflight");
                     result = effects.InstallSoftware(item, plan.SilentSoftwareInstall, interactive: false,
                         cancellationToken, ReportSoftwarePhase);
@@ -151,7 +161,7 @@ public static class ElevatedUpdateRunner
             });
             return status.Results.All(x => x.Success) ? 0 : 1;
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException ex)
         {
             if (publisher is not null && plan is not null)
             {
@@ -159,19 +169,35 @@ public static class ElevatedUpdateRunner
                 {
                     publisher.Complete(current =>
                     {
-                    current.State = "Cancelled";
-                    current.Phase = consentGranted ? "cancelled" : "consent-cancelled";
-                    current.CurrentItemStartedUtc = null;
-                    current.Message = consentGranted ? LocalizationService.Text(
-                        "Operazione annullata; nessun elemento successivo sarà avviato. Controlla l'esito dell'elemento corrente.",
-                        "Operation cancelled; no subsequent item will start. Check the current item's outcome.") : ConsentCancelledMessage;
-                    foreach (var item in plan.Items.Skip(current.Results.Count))
-                        current.Results.Add(CancelledResult(item.ToPlanItem(), current.Message, current.Phase));
+                        current.State = "Cancelled";
+                        current.Phase = ex switch
+                        {
+                            RemainingCancelledException => RemainingCancelledException.Phase,
+                            PauseStoppedException => "pause-stopped",
+                            _ => consentGranted ? "cancelled" : "consent-cancelled"
+                        };
+                        current.CurrentItemStartedUtc = null;
+                        current.Message = ex switch
+                        {
+                            RemainingCancelledException => RemainingCancelledException.SummaryMessage,
+                            PauseStoppedException => UpdatePauseController.StopMessage,
+                            _ => consentGranted ? LocalizationService.Text(
+                                "Operazione annullata; nessun elemento successivo sarà avviato. Controlla l'esito dell'elemento corrente.",
+                                "Operation cancelled; no subsequent item will start. Check the current item's outcome.") : ConsentCancelledMessage
+                        };
+                        if (ex is RemainingCancelledException)
+                        {
+                            current.CurrentName = current.CurrentItemId = current.InstallerTool = "";
+                            current.CurrentItemProgress = 0;
+                        }
+                        var message = ex is RemainingCancelledException ? RemainingCancelledException.ItemMessage : current.Message;
+                        foreach (var item in plan.Items.Skip(current.Results.Count))
+                            current.Results.Add(CancelledResult(item.ToPlanItem(), message, current.Phase));
                     });
                 }
                 catch (UpdateStatusChannelException) { return StatusChannelFailureExitCode; }
             }
-            return 4;
+            return ex is PauseStoppedException ? PauseStoppedExitCode : 4;
         }
         catch (Exception ex)
         {
@@ -194,22 +220,38 @@ public static class ElevatedUpdateRunner
         }
     }
 
-    internal static ItemRunResult InstallSoftwareInteractive(UpdateItem item, CancellationToken cancellationToken) =>
-        InstallSoftwareInteractive(item, new WpfRunnerConsent(), new NativeRunnerEffects(), cancellationToken);
+    internal static ItemRunResult InstallSoftwareInteractive(UpdateItem item, CancellationToken cancellationToken,
+        UpdatePauseController? queue = null) =>
+        InstallSoftwareInteractive(item, new WpfRunnerConsent(), new NativeRunnerEffects(), cancellationToken, queue);
 
     internal static ItemRunResult InstallSoftwareInteractive(UpdateItem item, IRunnerConsent? consent,
-        IRunnerEffects effects, CancellationToken cancellationToken)
+        IRunnerEffects effects, CancellationToken cancellationToken, UpdatePauseController? queue = null)
     {
+        void BeforeLaunch()
+        {
+            if (queue is not null) RequireDispatch(queue.CheckBoundary(dispatchOnly: true));
+        }
+
         try
         {
+            BeforeLaunch();
             var snapshot = RunnerPlanSnapshot.Create(new UpdatePlan { Items = [ToPlanItem(item)] },
                 requireAdministrator: false, interactive: true);
-            RequireConsent(snapshot, consent, cancellationToken);
+            try { RequireConsent(snapshot, consent, cancellationToken); }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && queue?.IsCancelRemainingRequested == true)
+            {
+                throw new RemainingCancelledException();
+            }
+            BeforeLaunch(); // Consent may have kept a modal loop running.
             var result = effects.InstallSoftware(snapshot.Items.Single().ToPlanItem(), silent: false, interactive: true,
-                cancellationToken, _ => { });
+                cancellationToken, phase => { if (phase == "winget-installer") BeforeLaunch(); });
             result.ReportedTarget = snapshot.Items.Single().ToPlanItem();
             return result;
         }
+        catch (RemainingCancelledException)
+        { return CancelledResult(ToPlanItem(item), RemainingCancelledException.ItemMessage, RemainingCancelledException.Phase); }
+        catch (PauseStoppedException)
+        { return CancelledResult(ToPlanItem(item), UpdatePauseController.StopMessage, "pause-stopped"); }
         catch (OperationCanceledException) { return CancelledResult(ToPlanItem(item)); }
         catch (Exception ex)
         {
@@ -257,7 +299,7 @@ public static class ElevatedUpdateRunner
         "Conferma finale annullata. Nessuna installazione autorizzata per gli elementi in attesa.",
         "Final confirmation cancelled. No installation authorized for pending items.");
 
-    private static ItemRunResult CancelledResult(PlanItem item, string? message = null, string phase = "consent") => new()
+    internal static ItemRunResult CancelledResult(PlanItem item, string? message = null, string phase = "consent") => new()
     {
         Id = item.Id, Name = item.Name, Kind = item.Kind, Outcome = UpdateOutcomes.Cancelled,
         Phase = phase, Message = message ?? ConsentCancelledMessage, ReportedTarget = new RunnerPlanItem(item).ToPlanItem()
@@ -432,6 +474,8 @@ public static class ElevatedUpdateRunner
                                   : "\n\nVerifica post-installazione:\n" + verification.Diagnostics)
             };
         }
+        catch (RemainingCancelledException) { throw; }
+        catch (PauseStoppedException) { throw; }
         catch (Exception ex)
         {
             LogService.Write($"Errore aggiornamento software {item.Name}.", ex);
@@ -541,54 +585,90 @@ public static class ElevatedUpdateRunner
             : "Windows Update";
     }
 
-    private static void WaitWhilePaused(string pausePath, int pauseOwnerProcessId, RunnerStatusPublisher publisher)
+    private sealed class PauseStoppedException : OperationCanceledException;
+
+    private static RunnerPauseChannel OpenPauseChannel(string signal, string status, int ownerId, CancellationToken token)
     {
-        var wasPaused = false;
-        while (File.Exists(pausePath))
+        try { return new RunnerPauseChannel(signal, status, ownerId, token); }
+        catch (Exception) when (!token.IsCancellationRequested)
         {
-            if (pauseOwnerProcessId > 0 && !IsProcessRunning(pauseOwnerProcessId))
-            {
-                try
-                {
-                    JsonStorage.WithFileLock(pausePath, () =>
-                    {
-                        File.Delete(pausePath);
-                        return true;
-                    });
-                }
-                catch { }
-                break;
-            }
-
-            wasPaused = true;
-            publisher.Update(status =>
-            {
-                status.State = "Paused";
-                status.CurrentName = "";
-                status.Phase = "Pausa";
-                status.CurrentItemProgress = 0;
-                status.Message = "Aggiornamenti in pausa. Premi Riprendi in Update Center per continuare.";
-            });
-            Thread.Sleep(350);
+            LogService.WriteEvent("pause", "connect", "stopped", details: "previous=Running reason=owner-unavailable");
+            throw new PauseStoppedException();
         }
-
-        if (!wasPaused) return;
-        publisher.Update(status =>
-        {
-            status.State = "Running";
-            status.Phase = "Ripresa";
-            status.Message = "Ripresa degli aggiornamenti…";
-        }, markProgress: true);
     }
 
-    private static bool IsProcessRunning(int processId)
+    private static void CheckDispatch(RunnerPauseChannel channel, CancellationToken token)
     {
-        try
+        PauseDecision decision;
+        try { decision = channel.Check(token, dispatchOnly: true); }
+        catch (Exception) when (!token.IsCancellationRequested)
         {
-            using var process = Process.GetProcessById(processId);
-            return !process.HasExited;
+            LogService.WriteEvent("pause", "dispatch", "stopped", details: "previous=Running reason=owner-unavailable");
+            throw new PauseStoppedException();
         }
-        catch { return false; }
+        RequireDispatch(decision);
+    }
+
+    private static void RequireDispatch(PauseDecision decision)
+    {
+        if (decision == PauseDecision.CancelRemaining)
+        {
+            LogService.WriteEvent("pause", "cancel-remaining", "blocked", details: "previous=Running reason=before-dispatch");
+            throw new RemainingCancelledException();
+        }
+        if (decision != PauseDecision.Continue) throw new PauseStoppedException();
+    }
+
+    private static void WaitWhilePaused(RunnerPauseChannel channel, RunnerStatusPublisher publisher, CancellationToken token)
+    {
+        var paused = false;
+        while (true)
+        {
+            token.ThrowIfCancellationRequested();
+            PauseDecision decision;
+            try { decision = channel.Check(token); }
+            catch (Exception) when (!token.IsCancellationRequested)
+            {
+                LogService.WriteEvent("pause", "check", "stopped",
+                    details: $"previous={(paused ? "Paused" : "Running")} reason=owner-unavailable");
+                throw new PauseStoppedException();
+            }
+            switch (decision)
+            {
+                case PauseDecision.CancelRemaining:
+                    LogService.WriteEvent("pause", "cancel-remaining", "blocked",
+                        details: $"previous={(paused ? "Paused" : "Running")} reason=boundary");
+                    throw new RemainingCancelledException();
+                case PauseDecision.Continue when !paused:
+                    return;
+                case PauseDecision.Paused:
+                    if (!paused)
+                    {
+                        publisher.Update(status => SetPauseStatus(status, true), requirePersistence: true);
+                        paused = true;
+                    }
+                    token.WaitHandle.WaitOne(350);
+                    break;
+                case PauseDecision.Resumed when paused:
+                    publisher.Update(status => SetPauseStatus(status, false), markProgress: true, requirePersistence: true);
+                    return;
+                default:
+                    LogService.WriteEvent("pause", "check", "stopped",
+                        details: $"previous={(paused ? "Paused" : "Running")} reason=permission-denied");
+                    throw new PauseStoppedException();
+            }
+        }
+    }
+
+    internal static void SetPauseStatus(UpdateRunStatus status, bool paused)
+    {
+        status.State = paused ? "Paused" : "Running";
+        status.CurrentName = "";
+        status.Phase = paused ? "Pausa" : "Ripresa";
+        status.CurrentItemProgress = 0;
+        status.Message = paused
+            ? LocalizationService.Text("Aggiornamenti in pausa. Premi Riprendi per continuare.", "Updates paused. Select Resume to continue.")
+            : LocalizationService.Text("Ripresa degli aggiornamenti…", "Resuming updates…");
     }
 
     internal sealed class RunnerStatusPublisher : IDisposable
@@ -942,6 +1022,7 @@ public sealed class UpdateCoordinator
                 var softwareTerminalResults = softwareResult.Results.ToDictionary(ResultKey, StringComparer.OrdinalIgnoreCase);
                 foreach (var initialResult in softwareResult.Results)
                 {
+                    if (pauseController.IsStopped || pauseController.IsCancelRemainingRequested || softwareResult.State == "Cancelled") break;
                     var item = FindItem(software, initialResult)
                         ?? throw new InvalidOperationException($"Unreported execution target: {initialResult.Id}.");
                     var finalResult = initialResult;
@@ -949,11 +1030,16 @@ public sealed class UpdateCoordinator
                     if (processRecoveryPrompt is not null &&
                         initialResult.FailureReason.Equals(UpdateFailureReasons.FilesInUse, StringComparison.Ordinal))
                     {
+                        // Recovery runs in the owner, outside the original runner.
+                        // Preserve the initial outcome if the next attempt cannot start.
+                        if (!await WaitForRecoveryAsync(pauseController, aggregate, softwareResult, progress, cancellationToken)) break;
                         finalResult = await WinGetSingleRetryPolicy.ExecuteAsync(
                             item, initialResult,
                             () => ElevatedUpdateRunner.PrepareRecovery(item, settings.SilentSoftwareInstall,
                                 new WpfRunnerConsent(), cancellationToken,
-                                frozen => _processRecovery.PrepareRetry(frozen, initialResult, processRecoveryPrompt)),
+                                frozen => pauseController.IsCancelRemainingRequested
+                                    ? new WinGetRecoveryPreparation(false, "")
+                                    : _processRecovery.PrepareRetry(frozen, initialResult, processRecoveryPrompt)),
                             async () =>
                             {
                                 var retryBatch = await RunBatchAsync(
@@ -969,15 +1055,20 @@ public sealed class UpdateCoordinator
                             (retryResult, preparedContext) => changedRetryBatch is null
                                 ? _processRecovery.DiagnoseFailedRetry(item, retryResult, processRecoveryPrompt, preparedContext)
                                 : new WinGetPostRetryDiagnosis("Newly confirmed batch differs from the retry target; no further recovery.", false),
-                            () => Task.Run(() => ElevatedUpdateRunner.InstallSoftwareInteractive(item, cancellationToken)));
+                            async () => await WaitForRecoveryAsync(pauseController, aggregate, softwareResult, progress, cancellationToken)
+                                ? await Task.Run(() => ElevatedUpdateRunner.InstallSoftwareInteractive(item, cancellationToken, pauseController))
+                                : initialResult,
+                            cancelRemaining: () => pauseController.IsCancelRemainingRequested || pauseController.IsStopped);
+                        softwareResult.RestartRequired |= finalResult.RestartRequired;
                     }
                     if (changedRetryBatch is not null)
                     {
-                        foreach (var result in changedRetryBatch.Results) softwareTerminalResults[ResultKey(result)] = result;
+                        foreach (var result in changedRetryBatch.Results)
+                            RecordAttempt(softwareTerminalResults, result);
                         break; // A changed batch is a new operation, never an automatic extension of recovery.
                     }
                     finalResult.ReportedTarget ??= initialResult.ReportedTarget;
-                    softwareTerminalResults[ResultKey(finalResult)] = finalResult;
+                    RecordAttempt(softwareTerminalResults, finalResult);
                     if (finalResult.Outcome == UpdateOutcomes.Cancelled) break;
                 }
                 softwareResult.Results = softwareTerminalResults.Values.ToList();
@@ -990,6 +1081,21 @@ public sealed class UpdateCoordinator
                 MergeBatchMetadata(aggregate, softwareResult);
                 aggregate.Results = terminalLedger.Results.ToList();
                 progress(aggregate);
+                if (pauseController.IsCancelRemainingRequested &&
+                    (drivers.Count > 0 || softwareResult.Results.Any(x => x.Phase == RemainingCancelledException.Phase)))
+                {
+                    CompleteInterruptedSession(aggregate, prepared?.ConfirmedItems ?? selectedItems,
+                        RemainingCancelledException.ItemMessage, RemainingCancelledException.Phase);
+                    progress(aggregate);
+                    return aggregate;
+                }
+                if (pauseController.IsStopped)
+                {
+                    CompleteInterruptedSession(aggregate, prepared?.ConfirmedItems ?? selectedItems,
+                        UpdatePauseController.StopMessage, "pause-stopped");
+                    progress(aggregate);
+                    return aggregate;
+                }
                 if (softwareResult.Results.Any(result => result.Outcome == UpdateOutcomes.Cancelled))
                 {
                     aggregate.State = "Cancelled";
@@ -1021,10 +1127,16 @@ public sealed class UpdateCoordinator
             }
 
             var summary = UpdateSessionSummary.From(aggregate.Results);
-            aggregate.State = summary.CancelledCount > 0 ? "Cancelled" : "Completed";
+            var cancelledRemaining = pauseController.IsCancelRemainingRequested &&
+                aggregate.Results.Any(x => x.Phase == RemainingCancelledException.Phase);
+            if (cancelledRemaining) aggregate.Phase = RemainingCancelledException.Phase;
+            else if (pauseController.IsStopped) aggregate.Phase = "pause-stopped";
+            aggregate.State = summary.CancelledCount > 0 || pauseController.IsStopped ? "Cancelled" : "Completed";
             aggregate.CurrentIndex = summary.ProcessedTerminalCount;
             aggregate.CurrentName = "";
-            aggregate.Message = summary.ProcessedTerminalCount == 0
+            aggregate.Message = cancelledRemaining ? RemainingCancelledException.SummaryMessage
+                : pauseController.IsStopped ? UpdatePauseController.StopMessage
+                : summary.ProcessedTerminalCount == 0
                 ? LocalizationService.Text("Nessun aggiornamento è stato eseguito.", "No updates were performed.")
                 : summary.HasProblems
                     ? LocalizationService.Text("Operazione terminata: alcuni aggiornamenti richiedono attenzione.", "Operation finished: some updates require attention.")
@@ -1046,7 +1158,45 @@ public sealed class UpdateCoordinator
         }
     }
 
-    internal static void CompleteInterruptedSession(UpdateRunStatus aggregate, IReadOnlyList<UpdateItem> confirmed, string reason)
+    internal static void RecordAttempt(Dictionary<string, ItemRunResult> results, ItemRunResult result)
+    {
+        // An unstarted retry cannot replace the original attempt. A finished
+        // attempt must be retained even if the pause channel failed during it.
+        var key = ResultKey(result);
+        if ((result.Phase is "pause-stopped" or RemainingCancelledException.Phase) && results.ContainsKey(key)) return;
+        results[key] = result;
+    }
+
+    internal static async Task<bool> WaitForRecoveryAsync(UpdatePauseController pause, UpdateRunStatus aggregate,
+        UpdateRunStatus batch, Action<UpdateRunStatus> progress, CancellationToken token)
+    {
+        var waiting = false;
+        while (true)
+        {
+            token.ThrowIfCancellationRequested();
+            var decision = await pause.PollAsync().ConfigureAwait(false);
+            if (decision is PauseDecision.Stop or PauseDecision.CancelRemaining) return false;
+            if (decision == PauseDecision.Continue && !waiting) return true;
+            if ((decision == PauseDecision.Paused && !waiting) || (decision == PauseDecision.Resumed && waiting))
+            {
+                waiting = !waiting;
+                var status = BuildAggregateProgress(aggregate, batch, 0);
+                ElevatedUpdateRunner.SetPauseStatus(status, waiting);
+                progress(status);
+                if (!waiting) return true;
+            }
+            else if (decision != PauseDecision.Paused)
+            {
+                pause.Stop("unexpected-decision");
+                return false;
+            }
+            // The next liveness check must still run if the UI dispatcher hangs.
+            await Task.Delay(350, token).ConfigureAwait(false);
+        }
+    }
+
+    internal static void CompleteInterruptedSession(UpdateRunStatus aggregate, IReadOnlyList<UpdateItem> confirmed,
+        string reason, string phase = "consent")
     {
         foreach (var item in confirmed.Where(item => !aggregate.Results.Any(result =>
                      result.Id.Equals(item.Id, StringComparison.OrdinalIgnoreCase) && result.Kind == item.Kind.ToString())))
@@ -1055,13 +1205,19 @@ public sealed class UpdateCoordinator
             aggregate.Results.Add(state.Complete(new ItemRunResult
             {
                 Id = item.Id, Name = item.Name, Kind = item.Kind.ToString(), Outcome = UpdateOutcomes.Cancelled,
-                Phase = "consent", Message = reason, ReportedTarget = ElevatedUpdateRunner.ToPlanItem(item)
+                Phase = phase, Message = reason, ReportedTarget = ElevatedUpdateRunner.ToPlanItem(item)
             }));
         }
         aggregate.State = "Cancelled";
         aggregate.Total = aggregate.Results.Count;
         aggregate.CurrentIndex = aggregate.Results.Count;
-        aggregate.Message = LocalizationService.Text("Risultati già ottenuti conservati. ", "Existing results retained. ") + reason;
+        if (phase is "pause-stopped" or RemainingCancelledException.Phase) aggregate.Phase = phase;
+        aggregate.Message = phase switch
+        {
+            RemainingCancelledException.Phase => RemainingCancelledException.SummaryMessage,
+            "pause-stopped" => reason,
+            _ => LocalizationService.Text("Risultati già ottenuti conservati. ", "Existing results retained. ") + reason
+        };
     }
 
     internal static void ReportProgressSafely(Action<UpdateRunStatus> observer, UpdateRunStatus status)
@@ -1103,8 +1259,22 @@ public sealed class UpdateCoordinator
             Items = selectedItems.Select(ElevatedUpdateRunner.ToPlanItem).ToList()
         };
 
+        UpdateRunStatus NotStarted()
+        {
+            var targets = prepared?.Snapshot.Items.Select(x => x.ToPlanItem()).ToList() ?? plan.Items;
+            return new UpdateRunStatus
+            {
+                State = "Cancelled", Phase = RemainingCancelledException.Phase,
+                Message = RemainingCancelledException.SummaryMessage, Total = targets.Count,
+                Results = targets.Select(x => ElevatedUpdateRunner.CancelledResult(x,
+                    RemainingCancelledException.ItemMessage, RemainingCancelledException.Phase)).ToList()
+            };
+        }
+
+        if (pauseController.IsCancelRemainingRequested) return NotStarted();
         if (prepared is null) JsonStorage.WriteAtomic(planPath, plan);
         Process? process = null;
+        IDisposable? pauseChannel = null;
         try
         {
             var executable = Environment.ProcessPath
@@ -1125,11 +1295,19 @@ public sealed class UpdateCoordinator
                 if (prepared is not null)
                 {
                     process = prepared.Process;
-                    await preparedSession!.ReleaseAsync(prepared, cancellationToken);
+                    try { await preparedSession!.ReleaseAsync(prepared, cancellationToken); }
+                    catch (RemainingCancelledException) when (!prepared.IsReleased)
+                    {
+                        // Disposal closes the still-unreleased grant pipe. Do not kill the runner.
+                        return NotStarted();
+                    }
                 }
                 else
+                {
                     process = LaunchRunner(startInfo, cancellationToken, Process.Start)
                         ?? throw new InvalidOperationException("Impossibile avviare il processo di aggiornamento.");
+                    pauseChannel = RunnerPauseChannel.Listen(pauseController, statusPath, process.Id);
+                }
             }
             catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
             {
@@ -1193,6 +1371,8 @@ public sealed class UpdateCoordinator
             if (forcedFailureMessage is not null && !process.HasExited)
                 await process.WaitForExitAsync(cancellationToken);
 
+            if (process.ExitCode == ElevatedUpdateRunner.PauseStoppedExitCode)
+                pauseController.Stop("runner-stopped");
             var final = JsonStorage.Read<UpdateRunStatus>(statusPath) ?? latest;
             if (final is null)
             {
@@ -1235,6 +1415,7 @@ public sealed class UpdateCoordinator
         {
             if (prepared is null)
             {
+                pauseChannel?.Dispose();
                 process?.Dispose();
                 TryDelete(planPath);
                 TryDelete(statusPath);
@@ -1413,36 +1594,4 @@ public sealed class UpdateCoordinator
         $"itemDuration={decision.ItemDuration}; reason={reason}";
 
     private static void TryDelete(string path) => JsonStorage.TryDeleteChannel(path);
-}
-
-public sealed class UpdatePauseController
-{
-    public UpdatePauseController() : this(AppPaths.DataDirectory)
-    {
-        AppPaths.EnsureCreated();
-    }
-
-    internal UpdatePauseController(string signalDirectory) =>
-        SignalPath = Path.Combine(signalDirectory, $"update-pause-{Guid.NewGuid():N}.signal");
-
-    public string SignalPath { get; }
-    public bool IsPauseRequested => File.Exists(SignalPath);
-
-    public void RequestPause()
-    {
-        var temporary = SignalPath + ".tmp";
-        File.WriteAllText(temporary, $"{Environment.ProcessId}|{DateTime.UtcNow:O}");
-        File.Move(temporary, SignalPath, true);
-    }
-
-    public void Resume()
-    {
-        try { if (File.Exists(SignalPath)) File.Delete(SignalPath); } catch { }
-    }
-
-    public void Cleanup()
-    {
-        Resume();
-        try { if (File.Exists(SignalPath + ".tmp")) File.Delete(SignalPath + ".tmp"); } catch { }
-    }
 }

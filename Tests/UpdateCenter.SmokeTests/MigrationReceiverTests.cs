@@ -3,22 +3,67 @@ using System.Security.Cryptography;
 using UpdateCenter.Models;
 using UpdateCenter.Services;
 
-// The separate public-assembly driver tests discovery, trust and the 2.0.2 sender.
-// Here the 2.1.0 receiver runs in the smoke host. Neither package is ever launched.
-internal static class Migration210Tests
+// The public-assembly driver tests the sender. Only the smoke host runs the receiver.
+internal static class MigrationReceiverTests
 {
-    private const string SourceHash = "3A7484BF9E8ACDE5F89230B5BCBFB195EE81FE12A45FBD63DF02B7D532488191";
-    private const string Package = "UpdateCenter-v2.1.0-Portable.exe";
-
-    internal static void Run(string originalDirectory, string candidateDirectory)
+    internal sealed record Source(string Version, string Hash)
     {
-        Require(ReleasePublisherVerifier.UnsignedSourceVersion == new SemanticVersion(2, 1, 0),
-            "Expected the approved unsigned 2.1.0 application assembly.");
+        internal string Code => Version.Replace(".", "");
+    }
+
+    internal static Source Predecessor(string version, string target) => (version, target) switch
+    {
+        ("2.0.0", "2.1.1") => new(version, "94C1265B2D53887BC537EAB66B5C04196D87A1EDF013826661A29FDA8201298C"),
+        ("2.0.2", "2.1.0" or "2.1.1") => new(version, "3A7484BF9E8ACDE5F89230B5BCBFB195EE81FE12A45FBD63DF02B7D532488191"),
+        ("2.1.0", "2.1.1") => new(version, "1BFBE3DE40DD171208262729EABFA006DAAA682A6BB61D348CB8374DFF52C483"),
+        _ => throw new ArgumentException("Unsupported direct migration.")
+    };
+
+    internal static void CheckReleaseNotes(string body)
+    {
+        foreach (var language in new[] { "it", "en" })
+        {
+            var text = AppUpdateReleaseNotes.ToPlainText(body, language);
+            var (command, other) = language == "it" ? ("Annulla rimanenti", "Cancel remaining")
+                : ("Cancel remaining", "Annulla rimanenti");
+            string[] required = [command, "2.1.1", "2.1.0", "2.0.2", "2.0.0", "2.0.1", "Setup", "Portable", "SHA-256"];
+            Require(required.All(value => text.Contains(value, StringComparison.Ordinal)) &&
+                !text.Contains(other, StringComparison.Ordinal) && !text.EndsWith('…'),
+                $"Incomplete, mixed or truncated release notes in {language}.");
+        }
+    }
+
+    internal static void CheckContract211()
+    {
+        Require(typeof(AppUpdateService).Assembly.GetName().Version == new Version(2, 1, 1, 0),
+            "Expected application assembly 2.1.1.0.");
+        foreach (var invalid in new[] { "1.1.5", "2.0.1", "2.1.1", "2.1.2", "2.1.0.0", "../210" })
+        {
+            try { Predecessor(invalid, "2.1.1"); }
+            catch (ArgumentException) { continue; }
+            throw new InvalidOperationException($"Unexpected source {invalid}.");
+        }
+        var hashes = new HashSet<string>();
+        foreach (var version in new[] { "2.0.0", "2.0.2", "2.1.0" })
+        {
+            var item = Predecessor(version, "2.1.1");
+            Require(item.Version == version && Convert.FromHexString(item.Hash).Length == 32 && hashes.Add(item.Hash),
+                "Missing or duplicate source digest.");
+        }
+        CheckReceiverArguments(Path.Combine(AppPaths.UpdatesDirectory, "UpdateCenter-v2.1.1-Portable.exe"), "2.1.1");
         SelfUpdateMigrationTests.CheckWindowsAdmission();
-        var original = Path.Combine(originalDirectory, "UpdateCenter-v2.0.2-Portable.exe");
-        var candidate = Path.Combine(candidateDirectory, Package);
-        var download = Path.Combine(AppPaths.UpdatesDirectory, Package);
-        CheckReceiverArguments(download);
+    }
+
+    internal static void Run(string originalDirectory, string candidateDirectory, Source previous, string destination)
+    {
+        Require(ReleasePublisherVerifier.UnsignedSourceVersion?.ToString() == destination,
+            $"Expected the approved unsigned {destination} application assembly.");
+        SelfUpdateMigrationTests.CheckWindowsAdmission();
+        var original = Path.Combine(originalDirectory, $"UpdateCenter-v{previous.Version}-Portable.exe");
+        var package = $"UpdateCenter-v{destination}-Portable.exe";
+        var candidate = Path.Combine(candidateDirectory, package);
+        var download = Path.Combine(AppPaths.UpdatesDirectory, package);
+        CheckReceiverArguments(download, destination);
 
         var directory = Directory.CreateDirectory(Path.Combine(AppPaths.DataDirectory, "Portable with spaces")).FullName;
         var target = Path.Combine(directory, "UpdateCenter.exe");
@@ -28,23 +73,23 @@ internal static class Migration210Tests
         try
         {
             var nextHash = Hash(download);
-            Require(Hash(target) == SourceHash && nextHash != SourceHash &&
-                File.ReadAllText(candidate + ".sha256").TrimEnd('\r', '\n') == $"{nextHash}  {Package}",
+            Require(Hash(target) == previous.Hash && nextHash != previous.Hash &&
+                File.ReadAllText(candidate + ".sha256").TrimEnd('\r', '\n') == $"{nextHash}  {package}",
                 "Unexpected migration payload.");
             using var source = File.OpenRead(download);
             int confirmations = 0;
             void Apply(Action acknowledge) =>
-                AppUpdateService.ReplacePortable(target, download, source, Convert.FromHexString(SourceHash), "2.1.0",
+                AppUpdateService.ReplacePortable(target, download, source, Convert.FromHexString(previous.Hash), destination,
                     (path, old, staged, version) =>
                     {
-                        Require(path == target && old == backup && staged == download && version == "2.1.0" &&
-                            Hash(path) == nextHash && Hash(old) == SourceHash, "Wrong paths or payloads at startup.");
+                        Require(path == target && old == backup && staged == download && version == destination &&
+                            Hash(path) == nextHash && Hash(old) == previous.Hash, "Wrong paths or payloads at startup.");
                         confirmations++;
                         acknowledge();
                     });
             void Restored(int expected)
             {
-                Require(confirmations == expected && !File.Exists(backup) && Hash(target) == SourceHash &&
+                Require(confirmations == expected && !File.Exists(backup) && Hash(target) == previous.Hash &&
                     !Directory.EnumerateFiles(directory, "*.update-new-*").Any(), "Original was not safely restored.");
             }
 
@@ -55,7 +100,7 @@ internal static class Migration210Tests
             }
             catch (InvalidOperationException ex) when (ex.Message.Contains("prima di inizializzare", StringComparison.Ordinal)) { }
             Restored(1);
-            Console.WriteLine("PASS MigrationEarlyChildExitRestoresPublic202");
+            Console.WriteLine($"PASS MigrationEarlyChildExitRestoresPublic{previous.Code}");
 
             try
             {
@@ -64,12 +109,12 @@ internal static class Migration210Tests
             }
             catch (UnauthorizedAccessException ex) when (ex.Message == "Identità del processo di aggiornamento non valida.") { }
             Restored(2);
-            Console.WriteLine("PASS MigrationForeignSupervisorRestoresPublic202");
+            Console.WriteLine($"PASS MigrationForeignSupervisorRestoresPublic{previous.Code}");
 
             Apply(() => SelfUpdateMigrationTests.ConfirmChild(prematureExit: false));
             Require(confirmations == 3 && !File.Exists(backup) && Hash(target) == nextHash,
                 "A successful ready/commit exchange failed to commit the candidate.");
-            Console.WriteLine("PASS MigrationSmokeChildConfirms210OverLocalPipe");
+            Console.WriteLine($"PASS MigrationSmokeChildConfirms{destination.Replace(".", "")}OverLocalPipe");
 
             // Model a failed shutdown without starting or terminating a real product process.
             File.Copy(original, target, overwrite: true);
@@ -79,7 +124,7 @@ internal static class Migration210Tests
                 throw new InvalidOperationException("Accepted an unconfirmed running child.");
             }
             catch (UpdateProcessStillRunningException) { }
-            Require(confirmations == 4 && Hash(target) == nextHash && Hash(backup) == SourceHash,
+            Require(confirmations == 4 && Hash(target) == nextHash && Hash(backup) == previous.Hash,
                 "An active target must keep its recovery copy.");
             Console.WriteLine("PASS MigrationSimulatedRunningChildRetainsBackup");
         }
@@ -92,7 +137,7 @@ internal static class Migration210Tests
         }
     }
 
-    private static void CheckReceiverArguments(string download)
+    private static void CheckReceiverArguments(string download, string destination)
     {
         // GetInstalledVersion uses the entry assembly. Supply the actual application
         // assembly for the synchronous check and restore the smoke host immediately.
@@ -101,9 +146,9 @@ internal static class Migration210Tests
         {
             Assembly.SetEntryAssembly(typeof(AppUpdateService).Assembly);
             string[] args = ["--update-complete", Environment.ProcessPath + ".update-backup", download,
-                "2.1.0", PortableUpdateStartup.CreateName(), Environment.ProcessId.ToString()];
+                destination, PortableUpdateStartup.CreateName(), Environment.ProcessId.ToString()];
             Require(AppUpdateService.IsValidStartupConfirmation(args), "Rejected a valid startup notification.");
-            foreach (var (index, replacement) in new[] { (1, download), (2, args[1]), (3, "2.0.2"), (4, "foreign") })
+            foreach (var (index, replacement) in new[] { (1, download), (2, args[1]), (3, destination == "2.1.1" ? "2.1.0" : "2.0.2"), (4, "foreign") })
             {
                 var other = (string[])args.Clone();
                 other[index] = replacement;

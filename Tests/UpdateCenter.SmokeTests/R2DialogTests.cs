@@ -53,7 +53,9 @@ internal static class R2DialogTests
                     window.ShowCompleted(new UpdateRunStatus { State = "Completed", Results = results });
                     Pump(window);
                     var grid = (DataGrid)window.FindName("OperationItemsGrid");
-                    var page = (ScrollViewer)window.FindName("ContentScrollViewer");
+                    Check(!Visuals<ScrollViewer>(window).Any(s => s.IsAncestorOf(grid)), "Completed grid has nested scrolling");
+                    var compactHeight = grid.ActualHeight;
+                    var compactWindowHeight = window.ActualHeight;
                     var inner = Visuals<ScrollViewer>(grid).First();
                     foreach (var size in new[] { new Size(720, 500), new Size(1240, 790), new Size(720, 500) })
                     {
@@ -62,11 +64,17 @@ internal static class R2DialogTests
                         Check(((TextBlock)window.FindName("SucceededCountText")).Text == count.ToString(), "Table and success count disagree");
                         Check(((TextBlock)window.FindName("FailedCountText")).Text == "0", "Verified fixture counted as failed");
                         Check((string)grid.Items[2].GetType().GetProperty("Name")!.GetValue(grid.Items[2])! == "Antigravity", "Third result identity missing");
-                        Check(double.IsFinite(grid.MaxHeight) && grid.ActualHeight <= grid.MaxHeight + 1, "Grid lost bounded viewport");
+                        var viewport = grid.TransformToAncestor(window).TransformBounds(new Rect(grid.RenderSize));
+                        var header = Visuals<DataGridColumnHeader>(grid).First(h => h.Column is not null);
+                        var headerTop = header.TransformToAncestor(window).Transform(new Point()).Y;
+                        Check(inner.ViewportHeight > 0 && viewport.Top >= 0 && viewport.Bottom <= window.ActualHeight + 1,
+                            "Grid lost bounded viewport");
+                        var addedHeight = window.ActualHeight - compactWindowHeight;
+                        Check(addedHeight > 1 ? grid.ActualHeight >= compactHeight + addedHeight - 1 :
+                            Math.Abs(grid.ActualHeight - compactHeight) <= 1, "Completed grid must grow and shrink with the remaining space");
                         if (count == 3)
                         {
                             grid.ScrollIntoView(grid.Items[0]); Pump(window);
-                            page.ScrollToBottom(); Pump(window);
                             Capture(window, $"three-{locale}-{theme}-{size.Width}x{size.Height}");
                             Check(inner.ScrollableHeight == 0,
                                 $"Third result hidden: items={grid.Items.Count}, gridHeight={grid.ActualHeight}, scrollable={inner.ScrollableHeight}");
@@ -91,19 +99,20 @@ internal static class R2DialogTests
                             ScrollBar.ScrollToBottomCommand.Execute(null, bar); Pump(window);
                             Check(Math.Abs(inner.VerticalOffset - inner.ScrollableHeight) < 1, "Grid scrollbar cannot reach last result");
                         }
-                        if (page.ScrollableHeight > 0)
+                        foreach (var delta in new[] { -120, 120 })
                         {
-                            inner.ScrollToBottom(); page.ScrollToTop(); Pump(window);
-                            Wheel(Visuals<DataGridCell>(grid).First(), -120); Pump(window);
-                            Check(page.VerticalOffset > 0, "Wheel trapped at bottom of completed table");
-                            inner.ScrollToTop(); page.ScrollToBottom(); Pump(window);
-                            var before = page.VerticalOffset;
-                            Wheel(Visuals<DataGridCell>(grid).First(), 120); Pump(window);
-                            Check(page.VerticalOffset < before, "Wheel trapped at top of completed table");
+                            if (delta < 0) inner.ScrollToBottom(); else inner.ScrollToTop();
+                            Pump(window);
+                            var before = inner.VerticalOffset;
+                            Wheel(Visuals<DataGridCell>(grid).First(), delta); Pump(window);
+                            Check(Math.Abs(inner.VerticalOffset - before) < .001 && header.IsVisible &&
+                                Math.Abs(header.TransformToAncestor(window).Transform(new Point()).Y - headerTop) < 1,
+                                "Wheel at completed table boundary displaced rows or headers");
                         }
                         var footer = (FrameworkElement)window.FindName("DialogFooter");
                         var footerBounds = footer.TransformToAncestor(window).TransformBounds(new Rect(footer.RenderSize));
-                        Check(footerBounds.Bottom <= window.ActualHeight + 1, "Footer is clipped");
+                        Check(viewport.Bottom <= footerBounds.Top + 1 && footerBounds.Bottom <= window.ActualHeight + 1,
+                            "Table overlaps the footer or clips the actions");
                     }
                     Console.WriteLine($"PASS R2 {locale}/{theme}/{count}: ledger, rows, viewport, scrolling, resize");
                 }

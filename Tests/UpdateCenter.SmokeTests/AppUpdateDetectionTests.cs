@@ -14,8 +14,37 @@ internal static class AppUpdateDetectionTests
 
     internal static async Task RunAsync()
     {
+        await DirectOffers211Async();
         await AppReleaseChoosesOnlyCompleteMatchingAssets();
         await PendingOfferSurvivesCooldownAndManualCheck();
+    }
+
+    private static async Task DirectOffers211Async()
+    {
+        const string tag = "v2.1.1";
+        const string portable = "UpdateCenter-v2.1.1-Portable.exe";
+        const string setup = "UpdateCenter-Setup-v2.1.1.exe";
+        string[] names = [portable, portable + ".sha256", setup, setup + ".sha256", "UpdateCenter-v2.1.1-update.json"];
+        using var handler = new ReleaseFixture
+        {
+            VersionTag = tag,
+            ReleasePage = ReleaseRoot + "tag/" + tag,
+            Assets = names.Select(name => new ReleaseAsset(name, "uploaded", ReleaseRoot + "download/" + tag + "/" + name, 128, null)).ToArray()
+        };
+        using var http = new HttpClient(handler);
+        var service = new AppUpdateService(http);
+        SemanticVersion[] predecessors = [new(2, 0, 0), new(2, 0, 2), new(2, 1, 0)];
+        foreach (var from in predecessors)
+        foreach (var installed in new[] { true, false })
+        {
+            var offer = await service.CheckForUpdateAsync(from, installed, default);
+            Check(offer is not null && offer.InstalledVersion == from && offer.AvailableVersion == new SemanticVersion(2, 1, 1)
+                && offer.IsInstallerPackage == installed && offer.AssetName == (installed ? setup : portable),
+                $"Unexpected direct offer for {from}, Setup={installed}.");
+            Console.WriteLine($"PASS DirectOffer211 {from} {offer!.AssetName}");
+        }
+        foreach (var newer in new SemanticVersion[] { new(2, 1, 1), new(2, 1, 2) })
+            Check(await service.CheckForUpdateAsync(newer, false, default) is null, "Reinstall or downgrade offered.");
     }
 
     private static async Task AppReleaseChoosesOnlyCompleteMatchingAssets()

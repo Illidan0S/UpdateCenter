@@ -9,20 +9,31 @@ using UpdateCenter.Services;
 
 internal static class PublicUpdateCheck
 {
-#if PUBLIC202
+#if PUBLIC210
+    private const string PublicAssemblyHash = "25A2CDE575AD9226D3A3C2E208F5172AAF87454F8FAE31D9650FAEE787C38F24";
+    private static readonly SemanticVersion Previous = new(2, 1, 0);
+    internal const string Source = "Public210";
+#elif PUBLIC202
     private const string PublicAssemblyHash = "2041D3C6A535B5296CD4AEC49A2313EBD19A9023B1CA1D01696A9BC2E9C15041";
     private static readonly SemanticVersion Previous = new(2, 0, 2);
-    private static readonly SemanticVersion Candidate = new(2, 1, 0);
-    private const string Source = "Public202";
+    internal const string Source = "Public202";
 #else
     private const string PublicAssemblyHash = "691F5FEB84D78EA9A4E1EBC42FEDE8C0391012B910AAF74697354B0CA3991CA9";
     private static readonly SemanticVersion Previous = new(2, 0, 0);
+    internal const string Source = "Public200";
+#endif
+
+#if TARGET211
+    private static readonly SemanticVersion Candidate = new(2, 1, 1);
+#elif PUBLIC202
+    private static readonly SemanticVersion Candidate = new(2, 1, 0);
+#else
     private static readonly SemanticVersion Candidate = new(2, 0, 2);
-    private const string Source = "Public200";
 #endif
 
     private static async Task Main(string[] args)
     {
+        var profileOnly = args is [_, _, "--profile-only"] && Candidate == new SemanticVersion(2, 1, 1);
         if (args.Length != 3) throw new ArgumentException("Expected public directory, candidate directory and new receipt path.");
         string? portableReceipt = null;
         string? setupReceipt = null;
@@ -32,18 +43,18 @@ internal static class PublicUpdateCheck
             !root.Equals(AppPaths.ResolveDefaultRoot(), StringComparison.OrdinalIgnoreCase), "Fresh isolated profile required");
         var assembly = typeof(AppUpdateService).Assembly;
         Require(Hash(assembly.Location) == PublicAssemblyHash && assembly.GetName().Version == Version.Parse(Previous + ".0") &&
-            ReleasePublisherVerifier.UnsignedSourceVersion == Previous, "Loaded assembly must match the pinned public bundle");
+            AppUpdateService.GetInstalledVersion() == Previous && ReleasePublisherVerifier.UnsignedSourceVersion == Previous, "Loaded assembly must match the pinned public bundle");
         Console.WriteLine($"PASS LoadedShipped{Source}Assembly {assembly.ManifestModule.ModuleVersionId} {Hash(assembly.Location)}");
         AppPaths.EnsureCreated();
         try
         {
             var feed = new LocalReleaseFeed(args[0], args[1]);
-            Console.WriteLine($"Candidate Portable {feed.Asset(Candidate, false).Sha256} Setup {feed.Asset(Candidate, true).Sha256}");
+            if (!profileOnly) Console.WriteLine($"Candidate Portable {feed.Asset(Candidate, false).Sha256} Setup {feed.Asset(Candidate, true).Sha256}");
             using var http = new HttpClient(feed);
             var service = new AppUpdateService(http);
             var current = feed.Asset(Previous, false).Path;
-#if PUBLIC202
-            var profile = MigrationProfile202.Create();
+#if PROFILE
+            var profile = MigrationProfile.Create();
 #endif
             foreach (var setup in new[] { false, true })
             {
@@ -54,12 +65,33 @@ internal static class PublicUpdateCheck
                 Console.WriteLine($"PASS {Source}IgnoresWithdrawn201{kind}");
                 feed.Withdrawn = false;
                 var asset = feed.Asset(Candidate, setup);
-                var staged = Path.Combine(AppPaths.UpdatesDirectory, Path.GetFileName(asset.Path));
+                var name = LocalReleaseFeed.AssetName(Candidate, setup);
                 var offer = await service.CheckForUpdateAsync(Previous, setup, default);
                 Require(offer is not null && offer.AvailableVersion == Candidate && offer.InstalledVersion == Previous &&
-                    offer.IsInstallerPackage == setup && offer.AssetName == Path.GetFileName(asset.Path) &&
-                    offer.ApiSha256 == asset.Sha256 && offer.DownloadSize == new FileInfo(asset.Path).Length,
+                    offer.IsInstallerPackage == setup && offer.AssetName == name &&
+                    offer.ApiSha256 == asset.Sha256 && offer.DownloadSize == asset.Length,
                     "Latest did not select the intended RC package");
+                if (profileOnly)
+                {
+                    Console.WriteLine($"PASS {Source}DetectsSynthetic211{kind}");
+                    using var fixture = File.OpenRead(asset.Path);
+                    Task<bool> CheckMarker() => service.CheckUnsignedAuthorizationAsync(Candidate.ToString(), setup, fixture, default);
+                    feed.HideMarker = true;
+                    Require(!await CheckMarker(), "Missing marker accepted");
+                    feed.HideMarker = false;
+                    feed.CorruptMarker = true;
+                    await Reject(CheckMarker);
+                    feed.CorruptMarker = false;
+                    Require(await CheckMarker(), "Shipped reader rejected the synthetic marker");
+                    Console.WriteLine($"PASS {Source}ChecksSynthetic211Marker{kind}");
+                    if (setup)
+                    {
+                        VerifySetupHandoff(Path.Combine(AppPaths.UpdatesDirectory, name));
+                        Console.WriteLine($"PASS {Source}PreparesSynthetic211SetupCommand");
+                    }
+                    continue;
+                }
+                var staged = Path.Combine(AppPaths.UpdatesDirectory, name);
                 Console.WriteLine($"PASS {Source}DetectsRc{Candidate.ToString().Replace(".", "")}{kind}");
                 feed.WrongSidecar = true;
                 // The public download entry point must reject before requesting an EXE.
@@ -86,6 +118,7 @@ internal static class PublicUpdateCheck
                 if (setup)
                 {
                     var request = VerifySetupHandoff(staged);
+                    Console.WriteLine($"PASS {Source}PreparesAuthorizedSetupHandoffWithoutLaunch");
                     setupReceipt = $"Setup {asset.Sha256} {Path.GetFileName(request.FileName)} {request.Verb} {string.Join(" ", request.ArgumentList)}";
                 }
                 else
@@ -93,7 +126,7 @@ internal static class PublicUpdateCheck
                     await VerifyPortableTransaction(feed, service);
                     portableReceipt = $"Portable {asset.Sha256}";
                 }
-#if PUBLIC202
+#if PROFILE
                 profile.Check(kind);
 #endif
             }
@@ -103,6 +136,7 @@ internal static class PublicUpdateCheck
             Directory.Delete(root, recursive: true);
         }
 
+        if (profileOnly) return; // A synthetic offer must never issue a release receipt.
         if (portableReceipt is null || setupReceipt is null)
             throw new InvalidOperationException("Missing a completed package check.");
         using var receipt = new StreamWriter(new FileStream(args[2], FileMode.CreateNew, FileAccess.Write, FileShare.None));
@@ -120,7 +154,6 @@ internal static class PublicUpdateCheck
             request.UseShellExecute && request.Verb == "runas" && request.ArgumentList.SequenceEqual(
                 new[] { "/VERYSILENT", "/NORESTART", "/CLOSEAPPLICATIONS", "/SUPPRESSMSGBOXES", "/SELFUPDATE" }),
             "Setup handoff differs from expected version, package or switches");
-        Console.WriteLine($"PASS {Source}PreparesAuthorizedSetupHandoffWithoutLaunch");
         return request;
     }
 
@@ -186,7 +219,10 @@ internal static class PublicUpdateCheck
         if (!condition) throw new InvalidOperationException(message);
     }
 
-    internal sealed record LocalAsset(string Path, string Sha256);
+    internal sealed record LocalAsset(string Path, string Sha256)
+    {
+        internal long Length => new FileInfo(Path).Length;
+    }
 
     private sealed class LocalReleaseFeed : HttpMessageHandler
     {
@@ -198,7 +234,7 @@ internal static class PublicUpdateCheck
 
         internal LocalReleaseFeed(string published, string candidate)
         {
-            ReadAssets(Previous, published, includeMarker: false);
+            ReadAssets(Previous, published, includeMarker: Previous != new SemanticVersion(2, 0, 0));
             ReadAssets(Candidate, candidate, includeMarker: true);
         }
 
@@ -206,7 +242,7 @@ internal static class PublicUpdateCheck
         {
             var names = new[] { AssetName(version, false), AssetName(version, true) };
             var all = names.Concat(names.Select(name => name + ".sha256"));
-            if (includeMarker) all = all.Append(Marker);
+            if (includeMarker) all = all.Append($"UpdateCenter-v{version}-update.json");
             _assets.Add(version, all.ToDictionary(name => name, name =>
             {
                 var path = Path.Combine(directory, name);
@@ -214,7 +250,7 @@ internal static class PublicUpdateCheck
             }));
         }
 
-        private static string AssetName(SemanticVersion v, bool setup) =>
+        internal static string AssetName(SemanticVersion v, bool setup) =>
             setup ? $"UpdateCenter-Setup-v{v}.exe" : $"UpdateCenter-v{v}-Portable.exe";
 
         internal LocalAsset Asset(SemanticVersion version, bool setup) => _assets[version][AssetName(version, setup)];
@@ -247,7 +283,7 @@ internal static class PublicUpdateCheck
                     {
                         var name = latest && Withdrawn ? item.Key.Replace("v" + Candidate, tag, StringComparison.Ordinal) : item.Key;
                         return new { name, state = "uploaded", digest = "sha256:" + item.Value.Sha256,
-                            size = new FileInfo(item.Value.Path).Length, browser_download_url = prefix + name };
+                            size = item.Value.Length, browser_download_url = prefix + name };
                     });
                     var metadata = JsonSerializer.SerializeToUtf8Bytes(new { tag_name = tag, draft = false, prerelease = false,
                         html_url = Releases + "tag/" + tag, assets });

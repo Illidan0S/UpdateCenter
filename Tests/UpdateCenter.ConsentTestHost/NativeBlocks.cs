@@ -136,7 +136,7 @@ namespace UpdateCenter.Services
         public static Task<ItemRunResult> ExecuteAsync(UpdateItem item, ItemRunResult initialResult,
             Func<WinGetRecoveryPreparation> prepareRetry, Func<Task<ItemRunResult>> retry,
             Func<ItemRunResult, WinGetRecoveryContext?, WinGetPostRetryDiagnosis>? diagnoseFailedRetry = null,
-            Func<Task<ItemRunResult>>? interactiveFallback = null) =>
+            Func<Task<ItemRunResult>>? interactiveFallback = null, Func<bool>? cancelRemaining = null) =>
             NativeBlock.Deny<Task<ItemRunResult>>("native coordinator retry policy; use explicit test scenarios");
     }
 }

@@ -3,13 +3,13 @@ using UpdateCenter.Agent;
 using UpdateCenter.RemoteClient;
 using UpdateCenter.Services;
 
-internal static class MigrationData210Tests
+internal static class MigrationDataTests
 {
-    internal static void Run(Action exercisePortable)
+    internal static void Run(MigrationReceiverTests.Source source, Action exercisePortable)
     {
         var folder = new DirectoryInfo(Environment.GetEnvironmentVariable("UPDATECENTER_TEST_PROFILE_210")
-            ?? throw new InvalidOperationException("Missing the test profile written by 2.0.2."));
-        if (!folder.Exists || folder.Name != "profile-202" || folder.Parent is not { } parent ||
+            ?? throw new InvalidOperationException("Missing the profile written by the public client."));
+        if (!folder.Exists || folder.Name != $"profile-{source.Code}" || folder.Parent is not { } parent ||
             !parent.Name.StartsWith("UpdateCenter.ReleaseMigration.", StringComparison.Ordinal) ||
             !string.Equals(parent.Parent?.FullName, Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.GetTempPath())),
                 StringComparison.OrdinalIgnoreCase) || parent.Attributes.HasFlag(FileAttributes.ReparsePoint) ||
@@ -24,7 +24,7 @@ internal static class MigrationData210Tests
         {
             // Agent is a separate product. Exercise its store under the temporary gate
             // directory only, without starting a service or enumerating network adapters.
-            var agentRoot = Path.Combine(parent.FullName, "test-agent");
+            var agentRoot = Path.Combine(parent.FullName, $"test-agent-{source.Code}");
             var agentPath = Path.Combine(agentRoot, "network-settings.json");
             var agent = new AgentNetworkSettingsStore(agentRoot);
             using (var originalIdentity = new ControllerIdentityStore(controller).GetOrCreateCertificate())
@@ -46,7 +46,7 @@ internal static class MigrationData210Tests
             foreach (var file in files)
                 if (!File.ReadAllBytes(Path.Combine(root, file)).SequenceEqual(File.ReadAllBytes(Path.Combine(folder.FullName, file))))
                     throw new InvalidOperationException("Pending startup changed profile data.");
-            Console.WriteLine("PASS PendingStartupPreservedPublic202ProfileBytes");
+            Console.WriteLine($"PASS PendingStartupPreservedPublic{source.Code}ProfileBytes");
 
             for (var pass = 1; pass <= 2; pass++)
             {
@@ -82,7 +82,7 @@ internal static class MigrationData210Tests
                     JsonStorage.SaveSettings(settings);
                     JsonStorage.SaveHistory(history);
                 }
-                Console.WriteLine($"PASS Public202SettingsHistoryPendingPlanAndControllerRead{pass}");
+                Console.WriteLine($"PASS Public{source.Code}SettingsHistoryPendingPlanAndControllerRead{pass}");
             }
             Console.WriteLine("PASS IsolatedAgentConfigurationAndControllerFingerprintSurviveReopen");
         }

@@ -898,25 +898,41 @@ internal static class WinGetSingleRetryPolicy
         Func<WinGetRecoveryPreparation> prepareRetry,
         Func<Task<ItemRunResult>> retry,
         Func<ItemRunResult, WinGetRecoveryContext?, WinGetPostRetryDiagnosis>? diagnoseFailedRetry = null,
-        Func<Task<ItemRunResult>>? interactiveFallback = null)
+        Func<Task<ItemRunResult>>? interactiveFallback = null,
+        Func<bool>? cancelRemaining = null)
     {
-        if (!initialResult.FailureReason.Equals(UpdateFailureReasons.FilesInUse, StringComparison.Ordinal))
+        if (!initialResult.FailureReason.Equals(UpdateFailureReasons.FilesInUse, StringComparison.Ordinal) ||
+            cancelRemaining?.Invoke() == true)
             return initialResult;
+        bool Skipped(ItemRunResult attempt, string phase)
+        {
+            // The owner returns the existing result when the queue stops while
+            // waiting. A runner that never dispatched returns a cancelled item.
+            var notStarted = ReferenceEquals(attempt, initialResult) ||
+                (attempt.Outcome == UpdateOutcomes.Cancelled &&
+                 attempt.Phase is "consent" or "consent-cancelled" or RemainingCancelledException.Phase or "pause-stopped");
+            if (!notStarted || cancelRemaining?.Invoke() != true) return false;
+            LogService.WriteEvent("winget-recovery", phase, "skipped", item.Id, details: "reason=queue-stopped");
+            return true;
+        }
+
         var preparation = prepareRetry();
-        if (preparation.ConsentCancelled)
-            return new ItemRunResult { Id = item.Id, Name = item.Name, Kind = item.Kind.ToString(),
-                Outcome = UpdateOutcomes.Cancelled, Phase = "consent", Message = preparation.Diagnostics,
-                RestartRequired = initialResult.RestartRequired, Diagnostics = initialResult.Diagnostics };
         ItemRunResult? outcome = null;
         try
         {
+            // A request can arrive while a recovery prompt is open. Retain the
+            // original outcome and always restore any temporary service lease.
+            if (cancelRemaining?.Invoke() == true) return outcome = initialResult;
+            if (preparation.ConsentCancelled)
+                return outcome = new ItemRunResult { Id = item.Id, Name = item.Name, Kind = item.Kind.ToString(),
+                    Outcome = UpdateOutcomes.Cancelled, Phase = "consent", Message = preparation.Diagnostics,
+                    RestartRequired = initialResult.RestartRequired, Diagnostics = initialResult.Diagnostics };
             if (!preparation.ShouldRetry)
             {
                 if (preparation.ShouldRunInteractive && interactiveFallback is not null)
                 {
                     outcome = await RunInteractiveFallback(
-                        item, initialResult, preparation, retryResult: null,
-                        postRetryDiagnostics: "", interactiveFallback);
+                        item, initialResult, preparation, interactiveFallback, Skipped);
                     return outcome;
                 }
                 initialResult.Diagnostics = CombineDiagnostics(
@@ -927,13 +943,14 @@ internal static class WinGetSingleRetryPolicy
             }
 
             LogService.WriteEvent(
-                "winget-recovery", "retry", "started",
+                "winget-recovery", "retry", "pending",
                 item.Id, initialResult.ResultCode,
                 "Unico retry dopo la verifica Restart Manager dei blocker.");
             var retryResult = await retry();
+            if (Skipped(retryResult, "retry")) return outcome = initialResult;
             var diagnosis = new WinGetPostRetryDiagnosis("", false);
             if (retryResult.FailureReason.Equals(UpdateFailureReasons.FilesInUse, StringComparison.Ordinal) &&
-                diagnoseFailedRetry is not null)
+                diagnoseFailedRetry is not null && cancelRemaining?.Invoke() != true)
                 diagnosis = diagnoseFailedRetry(retryResult, preparation.Context);
             retryResult.Diagnostics = CombineDiagnostics(
                 initialResult, preparation.Diagnostics, retryResult, diagnosis.Diagnostics, interactiveResult: null);
@@ -962,21 +979,18 @@ internal static class WinGetSingleRetryPolicy
         UpdateItem item,
         ItemRunResult initialResult,
         WinGetRecoveryPreparation preparation,
-        ItemRunResult? retryResult,
-        string postRetryDiagnostics,
-        Func<Task<ItemRunResult>> interactiveFallback)
+        Func<Task<ItemRunResult>> interactiveFallback,
+        Func<ItemRunResult, string, bool> skipped)
     {
         LogService.WriteEvent(
-            "winget-recovery", "interactive-installer", "started",
-            item.Id, retryResult?.ResultCode ?? initialResult.ResultCode,
-            "Singolo tentativo WinGet interattivo autorizzato dall'utente.");
+            "winget-recovery", "interactive-installer", "pending",
+            item.Id, initialResult.ResultCode,
+            "Tentativo WinGet interattivo in attesa di conferma.");
         var interactiveResult = await interactiveFallback();
+        if (skipped(interactiveResult, "interactive-installer")) return initialResult;
         interactiveResult.Diagnostics = CombineDiagnostics(
-            initialResult,
-            preparation.Diagnostics,
-            retryResult,
-            postRetryDiagnostics,
-            interactiveResult);
+            initialResult, preparation.Diagnostics, retryResult: null,
+            postRetryDiagnostics: "", interactiveResult);
         LogService.WriteEvent(
             "winget-recovery", "interactive-installer",
             interactiveResult.Success ? "success" : "failure",

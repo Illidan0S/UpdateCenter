@@ -263,6 +263,13 @@ public static partial class JsonStorage
         Exception? exception)
     {
         var hresult = exception?.HResult ?? 0;
+        if (Path.GetFileName(path).StartsWith("update-pause-", StringComparison.OrdinalIgnoreCase))
+        {
+            // The controller records transitions. Never include a signal path or raw exception.
+            if (exception is not null)
+                LogService.WriteEvent("pause-storage", stage, outcome, resultCode: hresult);
+            return;
+        }
         LogService.WriteEvent(
             "status-channel",
             stage,

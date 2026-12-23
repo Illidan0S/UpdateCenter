@@ -282,10 +282,11 @@ internal static class RunnerWaitUiTests
             phase.CurrentIndex = 1; phase.CurrentItemId = items[1].Id; phase.CurrentName = items[1].Name;
             phase.Phase = "winget-installer"; Report();
             Check(Cell(0) == verified && Cell(1) == running, "The first result and second running phase were not shown together.");
-            var viewport = (ScrollViewer)window.FindName("ContentScrollViewer");
             var secondStatus = (FrameworkElement)grid.Columns[1].GetCellContent(grid.Items[1]);
-            Check(secondStatus.TransformToAncestor(viewport).Transform(new Point(0, secondStatus.ActualHeight)).Y <=
-                viewport.ActualHeight - viewport.Padding.Bottom + 1, "The second item state is clipped at 720x500.");
+            var bounds = secondStatus.TransformToAncestor(grid).TransformBounds(new Rect(secondStatus.RenderSize));
+            Check(bounds.Height > 0 && bounds.Top >= 0 && bounds.Bottom <= grid.ActualHeight + 1 &&
+                grid.TransformToAncestor(window).Transform(bounds.BottomRight).Y <= window.ActualHeight + 1,
+                "The second item state is clipped at 720x500.");
             Check(aggregate.Results.Count == 0 && items[0].Status == waiting, "Presentation mutated the terminal ledger or proposal.");
             CheckBatchProgress(window, 50, "1", "2");
             phase.Phase = "winget-verification";
@@ -313,6 +314,7 @@ internal static class RunnerWaitUiTests
                 InstallerSucceeded = true, VerificationStatus = UpdateVerificationStatuses.Unavailable,
                 ExecutionState = ItemExecutionState.Terminal, TerminalDisposition = ItemTerminalDisposition.PendingVerification, ReportedTarget = targets[1] };
             phase.CurrentItemId = ""; phase.CurrentItemStartedUtc = null; phase.CurrentIndex = 2;
+            cleanup.ConfirmPause();
             phase.State = "Paused"; Report();
             CheckBatchProgress(window, 50, "1", "2");
             phase.State = "Cancelled";
@@ -441,7 +443,6 @@ internal static class RunnerWaitUiTests
             var compactPng = new PngBitmapEncoder(); compactPng.Frames.Add(BitmapFrame.Create(compact));
             using (var file = File.Create(Path.Combine(output, "compact-" + name))) compactPng.Save(file);
             window.Width = width; window.Height = height; window.UpdateLayout();
-            ((ScrollViewer)window.FindName("ContentScrollViewer")).ScrollToTop();
         }
     }
 
@@ -457,6 +458,7 @@ internal static class RunnerWaitUiTests
             DialogUiFixture.Set(vm, "IsBusy", true);
         }
 
+        internal void ConfirmPause() => Check(_controller.CheckBoundary() == PauseDecision.Paused, "Missing pause request");
         public void Dispose() => _controller.Cleanup();
     }
 }

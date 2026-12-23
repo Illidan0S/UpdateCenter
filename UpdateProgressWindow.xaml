@@ -2,14 +2,14 @@
     <Window.Resources>
         <ResourceDictionary Source="Styles/Dialogs.xaml" />
     </Window.Resources>
-    <Border Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="14">
+    <Border SizeChanged="Frame_SizeChanged" Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="14">
         <Grid>
             <Grid.RowDefinitions>
                 <RowDefinition Height="Auto" />
                 <RowDefinition Height="*" />
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
-            <Grid Margin="18,10,12,10" MinHeight="34">
+            <Grid Margin="16,6,12,6" MinHeight="34">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
@@ -22,105 +22,175 @@
                     <Button x:Name="HeaderCloseButton" Content="×" Style="{DynamicResource DialogButton}" ToolTip="{DynamicResource DialogHideText}" Width="36" Height="34" Padding="0" Margin="8,0,0,0" Click="Close_Click" AutomationProperties.Name="{DynamicResource DialogHideText}" />
                 </StackPanel>
             </Grid>
-            <ScrollViewer x:Name="ContentScrollViewer" Grid.Row="1" VerticalScrollBarVisibility="Auto" Padding="20,8,20,12" HorizontalScrollBarVisibility="Disabled">
-                <StackPanel>
-                    <Border x:Name="CompletionSummary" CornerRadius="12">
-                      <Grid>
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="Auto" />
-                            <ColumnDefinition Width="*" />
-                        </Grid.ColumnDefinitions>
-                    <Border x:Name="StateIcon" Visibility="Collapsed" Width="40" Height="40" CornerRadius="20" HorizontalAlignment="Left" VerticalAlignment="Top" Background="{DynamicResource AccentSoftBrush}" BorderBrush="{DynamicResource AccentSoftBorderBrush}" BorderThickness="1" Margin="0,0,14,0">
-                        <TextBlock x:Name="StateIconText" Text="↻" Foreground="{DynamicResource AccentBrush}" FontSize="{DynamicResource FontSize27}" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" TextWrapping="Wrap" />
-                    </Border>
-                    <StackPanel Grid.Column="1">
-                    <TextBlock x:Name="StateTitleText" Text="Aggiornamento in corso" FontSize="{DynamicResource FontSize20}" FontWeight="SemiBold" TextWrapping="Wrap" />
-                    <TextBox x:Name="StateDetailText" Text="{Binding CurrentItemText, Mode=OneWay}" Foreground="{DynamicResource MutedTextBrush}" Margin="0,4,0,10" TextWrapping="Wrap" Style="{DynamicResource ManagementValue}" />
+            <Grid Grid.Row="1" Margin="16,0,16,6">
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
+                    <RowDefinition Height="*" />
+                </Grid.RowDefinitions>
+                <Border x:Name="CompletionSummary" Margin="0,0,0,8" Padding="12,7" CornerRadius="10" Background="{DynamicResource SurfaceAltBrush}">
+                    <StackPanel>
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="Auto" />
+                            </Grid.ColumnDefinitions>
+                            <Border x:Name="StateIcon" Visibility="Collapsed" Margin="0,0,8,0">
+                                <TextBlock x:Name="StateIconText" FontSize="{DynamicResource FontSize16}" FontWeight="SemiBold" VerticalAlignment="Center" />
+                            </Border>
+                            <TextBlock x:Name="StateTitleText" Grid.Column="1" Text="Aggiornamento in corso"
+                                       FontSize="{DynamicResource FontSize14}" FontWeight="SemiBold" VerticalAlignment="Center"
+                                       TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
+                            <TextBlock x:Name="BatchProgressText" Grid.Column="2" Margin="10,0,0,0" VerticalAlignment="Center"
+                                       FontSize="{DynamicResource FontSize11}" Foreground="{DynamicResource MutedTextBrush}" />
+                            <TextBlock x:Name="PercentageText" Grid.Column="3" Margin="12,0,0,0" VerticalAlignment="Center"
+                                       FontSize="{DynamicResource FontSize13}" FontWeight="SemiBold" />
+                        </Grid>
+                        <ProgressBar x:Name="InstallationProgressBar" Maximum="100" Height="6" Margin="0,5,0,3"
+                                     Style="{DynamicResource UpdateCenterProgressBar}" Background="{DynamicResource BorderBrush}"
+                                     AutomationProperties.Name="{Binding Text, ElementName=BatchProgressText}" />
+                        <!-- Long messages can scroll independently. The table is never inside this viewport. -->
+                        <ScrollViewer x:Name="SummaryMessages" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                                      MaxHeight="96" Padding="0" AutomationProperties.Name="{Binding Text, ElementName=StateTitleText}"
+                                      FocusVisualStyle="{StaticResource AppearanceKeyboardFocus}">
+                            <ScrollViewer.Style>
+                                <Style TargetType="ScrollViewer" BasedOn="{StaticResource {x:Type ScrollViewer}}">
+                                    <Setter Property="Focusable" Value="False" />
+                                    <Style.Triggers>
+                                        <Trigger Property="ComputedVerticalScrollBarVisibility" Value="Visible">
+                                            <Setter Property="Focusable" Value="True" />
+                                            <Setter Property="IsTabStop" Value="True" />
+                                        </Trigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </ScrollViewer.Style>
+                            <StackPanel>
+                                <TextBox x:Name="StateDetailText" Text="{Binding CurrentItemText, Mode=OneWay}" Style="{DynamicResource ManagementValue}"
+                                         FontSize="{DynamicResource FontSize12}" Foreground="{DynamicResource TextBrush}" />
+                                <TextBlock x:Name="PauseHintText" Foreground="{DynamicResource TextBrush}" Text="{Binding UpdatePauseHint, Mode=OneWay}" FontSize="{DynamicResource FontSize11}" TextWrapping="Wrap">
+                                    <TextBlock.Style>
+                                        <Style TargetType="TextBlock">
+                                            <Style.Triggers>
+                                                <Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed" /></Trigger>
+                                                <MultiDataTrigger>
+                                                    <MultiDataTrigger.Conditions>
+                                                        <Condition Binding="{Binding IsUpdatePaused}" Value="True" />
+                                                        <Condition Binding="{Binding IsCancelRemainingRequested}" Value="False" />
+                                                    </MultiDataTrigger.Conditions>
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                </MultiDataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </TextBlock.Style>
+                                </TextBlock>
+                                <Border x:Name="CompletionNotice" Visibility="Collapsed" Margin="0,4,0,0" Background="{DynamicResource WarningSoftBrush}" CornerRadius="6" Padding="8,3">
+                                    <TextBlock x:Name="CompletionNoticeText" Foreground="{DynamicResource TextBrush}" FontSize="{DynamicResource FontSize11}" TextWrapping="Wrap" />
+                                </Border>
+                            </StackPanel>
+                        </ScrollViewer>
                     </StackPanel>
-                      </Grid>
-                    </Border>
-                    <Border x:Name="ActivityContainer" Background="{DynamicResource SurfaceAltBrush}" CornerRadius="14" Padding="12">
-                        <StackPanel>
-                            <Grid x:Name="ActivityHeader">
-                                <Grid.ColumnDefinitions>
-                                    <ColumnDefinition Width="*" />
-                                    <ColumnDefinition Width="Auto" />
-                                </Grid.ColumnDefinitions>
-                                <TextBlock x:Name="ActivityTitleText" FontWeight="SemiBold" TextWrapping="Wrap" />
-                                <TextBlock x:Name="PercentageText" HorizontalAlignment="Right" Foreground="{DynamicResource AccentBrush}" FontWeight="SemiBold" TextWrapping="Wrap" Grid.Column="1" />
-                            </Grid>
-                            <ProgressBar x:Name="InstallationProgressBar" Maximum="100" Height="8" Margin="0,8,0,6" Style="{DynamicResource UpdateCenterProgressBar}" Background="{DynamicResource BorderBrush}" AutomationProperties.Name="{Binding Text, ElementName=ActivityTitleText}" />
-                            <TextBox x:Name="OperationStatusText" Text="{Binding StatusText, Mode=OneWay}" Foreground="{DynamicResource MutedTextBrush}" FontSize="{DynamicResource FontSize11}" TextWrapping="Wrap" Style="{DynamicResource ManagementValue}" />
-                            <TextBlock x:Name="BatchProgressText" Foreground="{DynamicResource MutedTextBrush}" FontSize="{DynamicResource FontSize11}" Margin="0,6,0,0" TextWrapping="Wrap" />
-                            <TextBlock x:Name="PauseHintText" Text="{Binding UpdatePauseHint, Mode=OneWay}" Foreground="{DynamicResource MutedTextBrush}" FontSize="{DynamicResource FontSize11}" Margin="0,6,0,0" TextWrapping="Wrap">
-                                <TextBlock.Style>
-                                    <Style TargetType="TextBlock">
-                                        <Style.Triggers>
-                                            <Trigger Property="Text" Value=""><Setter Property="Visibility" Value="Collapsed" /></Trigger>
-                                        </Style.Triggers>
-                                    </Style>
-                                </TextBlock.Style>
-                            </TextBlock>
-                        </StackPanel>
-                    </Border>
-                    <UniformGrid x:Name="ResultCards" Columns="2" Margin="0,16,0,0" Visibility="Collapsed">
-                        <Border x:Name="VerifiedResultCard" Background="{DynamicResource AccentSoftBrush}" CornerRadius="10" Padding="14" Margin="0,0,6,0">
-                            <StackPanel>
-                                <TextBlock x:Name="VerifiedCountLabel" Foreground="{DynamicResource MutedTextBrush}" FontSize="{DynamicResource FontSize10}" TextWrapping="Wrap" />
-                                <TextBlock x:Name="SucceededCountText" Foreground="{DynamicResource SuccessBrush}" FontSize="{DynamicResource FontSize20}" FontWeight="SemiBold" Margin="0,4,0,0" TextWrapping="Wrap" />
-                            </StackPanel>
-                        </Border>
-                        <Border x:Name="FailedResultCard" Background="{DynamicResource DangerSoftBrush}" CornerRadius="10" Padding="14" Margin="6,0,0,0">
-                            <StackPanel>
-                                <TextBlock Text="NON RIUSCITI" Foreground="{DynamicResource MutedTextBrush}" FontSize="{DynamicResource FontSize10}" TextWrapping="Wrap" />
-                                <TextBlock x:Name="FailedCountText" Foreground="{DynamicResource DangerBrush}" FontSize="{DynamicResource FontSize20}" FontWeight="SemiBold" Margin="0,4,0,0" TextWrapping="Wrap" />
-                            </StackPanel>
-                        </Border>
-                        <Border x:Name="NotApplicableResultCard" Visibility="Collapsed" Background="{DynamicResource SurfaceAltBrush}" CornerRadius="10" Padding="14" Margin="12,0,0,0">
-                            <StackPanel>
-                                <TextBlock x:Name="NotApplicableCountLabel" Foreground="{DynamicResource MutedTextBrush}" FontSize="{DynamicResource FontSize10}" TextWrapping="Wrap" />
-                                <TextBlock x:Name="NotApplicableCountText" Foreground="{DynamicResource TextBrush}" FontSize="{DynamicResource FontSize20}" FontWeight="SemiBold" Margin="0,4,0,0" TextWrapping="Wrap" />
-                            </StackPanel>
-                        </Border>
-                    </UniformGrid>
-                    <Border x:Name="CompletionNotice" Visibility="Collapsed" Margin="0,14,0,0" Background="{DynamicResource WarningSoftBrush}" CornerRadius="10" Padding="14">
-                        <TextBlock x:Name="CompletionNoticeText" Foreground="{DynamicResource WarningBrush}" TextWrapping="Wrap" />
-                    </Border>
-                    <StackPanel x:Name="OperationItemsPanel" Margin="0,12,0,0">
-                        <TextBlock Text="Elementi dell'operazione" FontWeight="SemiBold" Margin="0,0,0,8" />
-                        <DataGrid x:Name="OperationItemsGrid" IsReadOnly="True" MaxHeight="360" MinHeight="80" SelectionMode="Single" Style="{DynamicResource OperationsGrid}" MinRowHeight="48" CanUserSortColumns="False" AutomationProperties.Name="{DynamicResource DialogItemsText}" EnableRowVirtualization="True" EnableColumnVirtualization="True" VirtualizingPanel.VirtualizationMode="Recycling" ScrollViewer.CanContentScroll="True" PreviewMouseWheel="OperationItemsGrid_PreviewMouseWheel">
-                            <DataGrid.Resources>
-                                <Style TargetType="DataGridCell" BasedOn="{StaticResource OperationsCell}" />
-                                <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource OperationsColumnHeader}" />
-                                <Style TargetType="DataGridRow" BasedOn="{StaticResource OperationsRow}" />
-                                <Style TargetType="TextBlock" BasedOn="{StaticResource OperationsText}" />
-                            </DataGrid.Resources>
-                            <DataGrid.Columns>
-                                <DataGridTextColumn Header="Nome" Binding="{Binding Name}" Width="1.5*" ElementStyle="{StaticResource OperationsText}" MinWidth="180" />
-                                <DataGridTextColumn Header="Stato" Binding="{Binding Status}" Width="*" ElementStyle="{StaticResource OperationsText}" MinWidth="120" />
-                            </DataGrid.Columns>
-                        </DataGrid>
-                        <Expander x:Name="OperationItemDetailsExpander" Header="Dettagli dell'elemento selezionato" Margin="0,10,0,0" Style="{DynamicResource DialogExpander}">
-                            <StackPanel Margin="0,8,0,0">
-                                <TextBlock x:Name="ApplicabilityReasonLabel" FontWeight="SemiBold" Margin="0,0,0,4" TextWrapping="Wrap"
-                                           Visibility="{Binding SelectedItem.HasApplicabilityReason, ElementName=OperationItemsGrid, Converter={StaticResource BooleanToVisibility}, FallbackValue=Collapsed}" />
-                                <TextBox x:Name="OperationItemResultDetails" Text="{Binding SelectedItem.ResultDetails, ElementName=OperationItemsGrid, Mode=OneWay}" Style="{DynamicResource DialogDetails}" AutomationProperties.Name="{DynamicResource DialogItemsText}" />
-                                <TextBlock Text="Dettagli tecnici" Foreground="{DynamicResource MutedTextBrush}" Margin="0,10,0,4" />
-                                <TextBox x:Name="OperationItemDiagnostics" Text="{Binding SelectedItem.Diagnostics, ElementName=OperationItemsGrid, Mode=OneWay}" Style="{DynamicResource DialogDetails}" AutomationProperties.Name="{DynamicResource DialogDetailsText}" />
-                            </StackPanel>
-                        </Expander>
-                    </StackPanel>
-                </StackPanel>
-            </ScrollViewer>
-            <Border Grid.Row="2" Background="{DynamicResource SurfaceAltBrush}" CornerRadius="0,0,14,14" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0">
-                <Grid Margin="20,12" x:Name="DialogFooter">
+                </Border>
+                <Grid x:Name="OperationItemsPanel" Grid.Row="1">
                     <Grid.RowDefinitions>
-                        <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="*" />
+                        <RowDefinition>
+                            <RowDefinition.Style>
+                                <Style TargetType="RowDefinition">
+                                    <Setter Property="Height" Value="Auto" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding IsExpanded, ElementName=OperationItemDetailsExpander}" Value="True">
+                                            <Setter Property="Height" Value="*" />
+                                            <Setter Property="MinHeight" Value="64" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </RowDefinition.Style>
+                        </RowDefinition>
                     </Grid.RowDefinitions>
-                    <TextBlock x:Name="FooterText" Visibility="Collapsed" Margin="0,0,0,10" Foreground="{DynamicResource MutedTextBrush}" FontSize="{DynamicResource FontSize11}" VerticalAlignment="Center" TextWrapping="Wrap" />
-                    <WrapPanel Orientation="Horizontal" HorizontalAlignment="Right" Grid.Row="1" x:Name="DialogActions">
-                        <Button x:Name="PauseButton" Content="{Binding PauseButtonText, Mode=OneWay}" Style="{DynamicResource DialogButton}" IsEnabled="{Binding CanPauseUpdates}" Margin="0,0,10,0" Click="Pause_Click" />
+                    <DataGrid x:Name="OperationItemsGrid" ScrollViewer.ScrollChanged="OperationItemsGrid_ScrollChanged" IsReadOnly="True" SelectionMode="Single" Style="{DynamicResource OperationsGrid}"
+                              MinRowHeight="38" CanUserSortColumns="False" CanUserResizeRows="False" AutomationProperties.Name="{DynamicResource DialogItemsText}"
+                              EnableRowVirtualization="True" EnableColumnVirtualization="True" VirtualizingPanel.VirtualizationMode="Recycling"
+                              ScrollViewer.CanContentScroll="True" BorderThickness="1" BorderBrush="{DynamicResource BorderBrush}">
+                        <DataGrid.RowStyle>
+                            <Style TargetType="DataGridRow" BasedOn="{StaticResource OperationsRow}">
+                                <Setter Property="MinHeight" Value="38" />
+                            </Style>
+                        </DataGrid.RowStyle>
+                        <DataGrid.CellStyle>
+                            <Style TargetType="DataGridCell" BasedOn="{StaticResource OperationsCell}">
+                                <Setter Property="Padding" Value="12,3" />
+                            </Style>
+                        </DataGrid.CellStyle>
+                        <DataGrid.ColumnHeaderStyle>
+                            <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource OperationsColumnHeader}">
+                                <Setter Property="Padding" Value="12,5" />
+                            </Style>
+                        </DataGrid.ColumnHeaderStyle>
+                        <DataGrid.Columns>
+                            <DataGridTextColumn Header="Nome" Binding="{Binding Name}" Width="1.5*" ElementStyle="{StaticResource OperationsText}" MinWidth="155" />
+                            <DataGridTextColumn Header="Stato" Binding="{Binding Status}" Width="*" ElementStyle="{StaticResource OperationsText}" MinWidth="135" />
+                        </DataGrid.Columns>
+                    </DataGrid>
+                    <Expander x:Name="OperationItemDetailsExpander" Grid.Row="1" Header="Dettagli dell'elemento selezionato" Margin="0,5,0,0"
+                              Style="{DynamicResource DialogExpander}" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch" Padding="10,2">
+                        <ScrollViewer x:Name="ItemDetailsScroll" FocusVisualStyle="{StaticResource AppearanceKeyboardFocus}" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,1"
+                                      AutomationProperties.Name="{Binding Header, ElementName=OperationItemDetailsExpander}">
+                            <StackPanel>
+                                <TextBox x:Name="SelectedItemName" Text="{Binding SelectedItem.Name, ElementName=OperationItemsGrid, Mode=OneWay}"
+                                         Style="{DynamicResource ManagementValue}" FontWeight="SemiBold" />
+                                <TextBlock x:Name="SelectedItemStatus" Text="{Binding SelectedItem.Status, ElementName=OperationItemsGrid}"
+                                           TextWrapping="Wrap" FontWeight="Normal" FontSize="{DynamicResource FontSize12}" />
+                                <TextBlock x:Name="ApplicabilityReasonLabel" FontWeight="SemiBold" Margin="0,6,0,0" TextWrapping="Wrap"
+                                           Visibility="{Binding SelectedItem.HasApplicabilityReason, ElementName=OperationItemsGrid, Converter={StaticResource BooleanToVisibility}, FallbackValue=Collapsed}" />
+                                <TextBox x:Name="OperationItemResultDetails" Text="{Binding SelectedItem.ResultDetails, ElementName=OperationItemsGrid, Mode=OneWay}"
+                                         Style="{DynamicResource ManagementValue}" FontWeight="Normal" AutomationProperties.Name="{DynamicResource DialogItemsText}" />
+                                <StackPanel>
+                                    <StackPanel.Style>
+                                        <Style TargetType="StackPanel">
+                                            <Style.Triggers>
+                                                <DataTrigger Binding="{Binding Text, ElementName=OperationItemDiagnostics}" Value="">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                </DataTrigger>
+                                            </Style.Triggers>
+                                        </Style>
+                                    </StackPanel.Style>
+                                    <TextBlock Text="{DynamicResource DialogDetailsText}" Margin="0,6,0,2" FontSize="{DynamicResource FontSize12}" />
+                                    <TextBox x:Name="OperationItemDiagnostics" Text="{Binding SelectedItem.Diagnostics, ElementName=OperationItemsGrid, Mode=OneWay}"
+                                             Style="{DynamicResource ManagementValue}" FontWeight="Normal" AutomationProperties.Name="{DynamicResource DialogDetailsText}" />
+                                </StackPanel>
+                            </StackPanel>
+                        </ScrollViewer>
+                    </Expander>
+                </Grid>
+            </Grid>
+            <UniformGrid x:Name="ResultCards" Columns="2" Margin="0,16,0,0" Visibility="Collapsed">
+                <Border x:Name="VerifiedResultCard" Background="{DynamicResource AccentSoftBrush}" CornerRadius="10" Padding="14" Margin="0,0,6,0">
+                    <StackPanel>
+                        <TextBlock x:Name="VerifiedCountLabel" Foreground="{DynamicResource MutedTextBrush}" FontSize="{DynamicResource FontSize10}" TextWrapping="Wrap" />
+                        <TextBlock x:Name="SucceededCountText" Foreground="{DynamicResource SuccessBrush}" FontSize="{DynamicResource FontSize20}" FontWeight="SemiBold" Margin="0,4,0,0" TextWrapping="Wrap" />
+                    </StackPanel>
+                </Border>
+                <Border x:Name="FailedResultCard" Background="{DynamicResource DangerSoftBrush}" CornerRadius="10" Padding="14" Margin="6,0,0,0">
+                    <StackPanel>
+                        <TextBlock Text="NON RIUSCITI" Foreground="{DynamicResource MutedTextBrush}" FontSize="{DynamicResource FontSize10}" TextWrapping="Wrap" />
+                        <TextBlock x:Name="FailedCountText" Foreground="{DynamicResource DangerBrush}" FontSize="{DynamicResource FontSize20}" FontWeight="SemiBold" Margin="0,4,0,0" TextWrapping="Wrap" />
+                    </StackPanel>
+                </Border>
+                <Border x:Name="NotApplicableResultCard" Visibility="Collapsed" Background="{DynamicResource SurfaceAltBrush}" CornerRadius="10" Padding="14" Margin="12,0,0,0">
+                    <StackPanel>
+                        <TextBlock x:Name="NotApplicableCountLabel" Foreground="{DynamicResource MutedTextBrush}" FontSize="{DynamicResource FontSize10}" TextWrapping="Wrap" />
+                        <TextBlock x:Name="NotApplicableCountText" Foreground="{DynamicResource TextBrush}" FontSize="{DynamicResource FontSize20}" FontWeight="SemiBold" Margin="0,4,0,0" TextWrapping="Wrap" />
+                    </StackPanel>
+                </Border>
+            </UniformGrid>
+            <Border Grid.Row="2" Background="{DynamicResource SurfaceAltBrush}" CornerRadius="0,0,14,14" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,1,0,0">
+                <Grid Margin="16,6" x:Name="DialogFooter">
+                    <WrapPanel Orientation="Horizontal" HorizontalAlignment="Right" x:Name="DialogActions">
+                        <Button x:Name="PauseButton" Content="{Binding PauseButtonText, Mode=OneWay}" Style="{DynamicResource DialogButton}" IsEnabled="{Binding CanPauseUpdates}" Padding="10,5" Margin="0,2,8,2" Click="Pause_Click" />
+                        <Button x:Name="CancelRemainingButton" Style="{DynamicResource DialogButton}" Padding="10,5" Margin="0,2"
+                                IsEnabled="{Binding CanCancelRemaining}" Click="CancelRemaining_Click"
+                                AutomationProperties.Name="{Binding Content, RelativeSource={RelativeSource Self}}" />
                         <Button x:Name="CloseButton" Content="Chiudi" Style="{DynamicResource DialogButton}" Visibility="Collapsed" Click="Close_Click" />
                         <Button x:Name="RestartButton" Content="Riavvia ora" Style="{DynamicResource DialogPrimaryButton}" Margin="10,0,0,0" Visibility="Collapsed" Click="Restart_Click" />
                     </WrapPanel>

@@ -134,6 +134,8 @@ internal static class DialogUiTests
                 name==actualItems[0].Name,"Progress does not show the actual operation input");
             var pauseButton=Find<Button>(progress,"PauseButton");Check(pauseButton.IsEnabled,"Existing pause guard lost");
             Click(pauseButton);Check(pause.IsPauseRequested && vm.IsUpdatePauseRequested && !vm.IsUpdatePaused,"Pause is no longer requested at the item boundary");
+            Check(!pauseButton.IsEnabled && pause.CheckBoundary() == PauseDecision.Paused, "Pending pause was reversible");
+            vm.ApplyInstallationProgress(actualItems,new() { State="Paused" });
             Click(pauseButton);Check(!pause.IsPauseRequested && !vm.IsUpdatePauseRequested,"Resume failed");
             Escape(progress);Check(!progress.IsVisible && progress.IsOperationInProgress && vm.IsBusy,"Dismissal cancelled an active operation");
             progress.BringToFront();Check(progress.IsVisible && progress.IsOperationInProgress,"Hidden operation cannot be recalled");
@@ -337,7 +339,15 @@ internal static class DialogUiTests
             Check(bounds.Left>=0 && bounds.Right<=w.ActualWidth+1 && bounds.Bottom<=w.ActualHeight+1,"Sensitive footer action clipped");
             Check(button.FocusVisualStyle is not null,"Action lacks keyboard focus");
         }
-        Check(Visuals<ScrollViewer>(w).Any(x=>x.ViewportHeight>40),"Dialog body not reachable");
+        if (w is UpdateProgressWindow)
+        {
+            var grid = Find<DataGrid>(w, "OperationItemsGrid");
+            // With logical scrolling ViewportHeight counts rows, not display units.
+            var viewport = Visuals<ScrollViewer>(grid).First();
+            Check(viewport.ActualHeight > 40 && viewport.ViewportHeight > 0 &&
+                !Visuals<ScrollViewer>(w).Any(x => x.IsAncestorOf(grid)), "Progress table has no independent viewport");
+        }
+        else Check(Visuals<ScrollViewer>(w).Any(x=>x.ViewportHeight>40),"Dialog body not reachable");
     }
     private static void PumpUntil(Func<bool> done)
     {

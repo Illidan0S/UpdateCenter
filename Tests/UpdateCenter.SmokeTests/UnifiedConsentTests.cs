@@ -189,7 +189,7 @@ internal static class UnifiedConsentTests
         }
     }
 
-    internal static void Child(string[] args)
+    internal static void Child(string[] args, Func<string, IRunnerEffects>? effects = null)
     {
         var full = Path.GetFullPath(args[1]); var info = new DirectoryInfo(full);
         Check(info.Parent?.FullName == Path.GetFullPath(Path.Combine(Path.GetTempPath(), "UpdateCenter.SmokeTests")) &&
@@ -198,7 +198,7 @@ internal static class UnifiedConsentTests
         var path = args[3]; var admin = args[2] == "--update-runner-admin";
         Check(Path.GetDirectoryName(Path.GetFullPath(path)) == full, "Plan outside isolated data root");
         var consent = new PipeRunnerConsent(args[5], int.Parse(args[6]), long.Parse(args[7]), path, admin);
-        Environment.ExitCode = ElevatedUpdateRunner.Run(path, admin, consent, new SimulatedEffects(path), default);
+        Environment.ExitCode = ElevatedUpdateRunner.Run(path, admin, consent, effects?.Invoke(path) ?? new SimulatedEffects(path), default);
         if (Environment.ExitCode == 0)
             ExpectBlocked(() => consent.Confirm(RunnerPlanSnapshot.Read(path, admin), default));
         if (Environment.ExitCode != 0 && JsonStorage.Read<UpdatePlan>(path) is { } rejected)

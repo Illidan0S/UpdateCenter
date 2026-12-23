@@ -29,6 +29,15 @@ function Get-VerifiedArtifactMode([xml]$Project) {
     return $mode
 }
 
+# Compare all five downloaded assets to the receipt produced by the migration gate.
+function Confirm-MigrationReceipt([string]$Directory, [string]$Mode, [string]$Receipt) {
+    $paths = @(Get-ChildItem -LiteralPath $Directory -File -Force | Sort-Object Name).FullName
+    if ($Mode -cne 'approved' -or $paths.Count -ne 5 -or !$Receipt -or
+        ((Get-FileHash -LiteralPath $paths -Algorithm SHA256).Hash -join ',') -cne $Receipt) {
+        throw 'Downloaded release does not match the five migration-tested assets.'
+    }
+}
+
 function Get-UnsignedManifestBytes([string]$Directory, [string]$Version) {
     $content = [ordered]@{
         schema = 1

@@ -20,6 +20,7 @@
     <Compile Include="../../Services/RunnerPlanSnapshot.cs" Link="Production/RunnerPlanSnapshot.cs" />
     <Compile Include="../../Services/RunnerExecutionBoundary.cs" Link="Production/RunnerExecutionBoundary.cs" />
     <Compile Include="../../Services/RunnerReadOnlyWait.cs" Link="Production/RunnerReadOnlyWait.cs" />
+    <Compile Include="../../Services/UpdatePauseController.cs" Link="Production/UpdatePauseController.cs" />
     <Compile Include="../../Services/ElevatedUpdateRunner.cs" Link="Production/ElevatedUpdateRunner.cs" />
     <Compile Include="../../Services/AppPaths.cs" Link="Production/AppPaths.cs" />
     <Compile Include="../../Services/JsonStorage.cs" Link="Production/JsonStorage.cs" />

@@ -183,7 +183,7 @@ internal static class R2EngineTests
                 PauseFile=Path.Combine(AppPaths.DataDirectory,$"update-pause-{id}.signal"),PauseOwnerProcessId=Environment.ProcessId };
             JsonStorage.WriteAtomic(path,plan);
             var consent=new SimulatedConsent(approve); var effects=new SimulatedEffects(consent,manifest,code);
-            ElevatedUpdateRunner.Run(path,false,consent,effects,default);
+            PauseSafetyTests.RunFixture(path,false,consent,effects,default);
             var status=JsonStorage.Read<UpdateRunStatus>(plan.StatusFile)!;
             Check(consent.Calls==1 && status.Results.Count==2,"One summary/complete terminal ledger violated");
             if(!approve) Check(effects.Calls==0 && status.Results.All(x=>x.Outcome=="Cancelled"),"Denied consent reached installer");

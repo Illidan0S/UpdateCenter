@@ -1,12 +1,12 @@
 """Read the shipped app without running the Portable or the Setup. Python stdlib only."""
 
+import argparse
 import hashlib
 import io
 import lzma
 from pathlib import Path
 import re
 import struct
-import sys
 import zlib
 
 
@@ -27,6 +27,14 @@ PUBLIC_202 = {
     "UpdateCenter-Setup-v2.0.2.exe.sha256": "b9379436aef719ed3adf5c737dd71a3ba98c656ed2d328d5d01fa72e5e24aaf7",
     "UpdateCenter-v2.0.2-update.json": "333e670eae0fafa935efa1353f197e0d58e3d20fe4ecfac38abf9660ef0374ae",
 }
+PUBLIC_210 = {
+    "UpdateCenter-v2.1.0-Portable.exe": "1bfbe3de40dd171208262729eabfa006daaa682a6bb61d348cb8374dff52c483",
+    "UpdateCenter-Setup-v2.1.0.exe": "a37f4c2161c70fb508052330f90184b21088d46d2e7a7048a4cf3732b734174a",
+    "UpdateCenter-v2.1.0-Portable.exe.sha256": "b712ad7b79c20eefa8888c3886891c2a7eb6759bf48c79a0283d6f592abd5bbb",
+    "UpdateCenter-Setup-v2.1.0.exe.sha256": "8df01912e95d2a20b62064aa0e2a30e208b07e08383b85ab00f60ff0504ee192",
+    "UpdateCenter-v2.1.0-update.json": "dc0080a787984791e10f130461279cd438d91d890c5bd62c2e37b7d5063a5b96",
+}
+PUBLISHED = {"2.0.0": PUBLIC, "2.0.2": PUBLIC_202, "2.1.0": PUBLIC_210}
 BUNDLE_SIGNATURE = bytes.fromhex(
     "8b1202b96a612038727b930214d7a03213f5b9e6efae3318ee3b2dce24b36aae"
 )
@@ -44,7 +52,7 @@ def read_string(reader):
     raise ValueError("Invalid bundle string")
 
 
-def read_app_assemblies(portable_bytes, directory, *, compare=False):
+def read_app_assemblies(portable_bytes, directory, *, compare=False, label="Candidate210"):
     """Read the v6 .NET HostModel Bundle/Manifest.cs and FileEntry.cs records."""
     signature = portable_bytes.index(BUNDLE_SIGNATURE)
     header, = struct.unpack_from("<q", portable_bytes, signature - 8)
@@ -77,7 +85,7 @@ def read_app_assemblies(portable_bytes, directory, *, compare=False):
     if compare:
         if len(copied) != 5:
             raise ValueError("Missing migration assembly in candidate")
-        print("PASS Candidate210SmokeAssembliesMatchPackagedBytes")
+        print(f"PASS {label}SmokeAssembliesMatchPackagedBytes")
 
 
 def check_installed_payload(setup, portable, label="Public200"):
@@ -148,38 +156,61 @@ def check_setup_identity(setup, version):
         if data[offset:offset + 4 + len(expected)] != struct.pack("<I", len(expected)) + expected:
             raise ValueError("Unexpected product name, version or AppId in compiled Setup")
         offset += 4 + len(expected)
-    required = [r"{localappdata}\Programs\UpdateCenter", "/SELFUPDATE", PUBLIC[PORTABLE].upper()]
-    if version == "2.1.0":
+    required = [r"{localappdata}\Programs\UpdateCenter", "/SELFUPDATE"]
+    if version != "2.0.0":
+        required.append(PUBLIC[PORTABLE].upper())
+    if version in ("2.1.0", "2.1.1"):
         required.append(PUBLIC_202["UpdateCenter-v2.0.2-Portable.exe"].upper())
+    if version == "2.1.1":
+        required.append(PUBLIC_210["UpdateCenter-v2.1.0-Portable.exe"].upper())
     if any(value.encode("utf-16le") not in data for value in required):
         raise ValueError("Missing destination, self-update switch or predecessor pin in compiled Setup")
     print(f"PASS CompiledSetupIdentity {version} AppId={app_id[1:]} default={required[0]} pins={len(required)-2}")
 
 
-def main(public, output, candidate=None, smoke=None):
+def verify_public(public, version):
     assets = {}
-    label = "Public202" if candidate else "Public200"
-    for name, expected in (PUBLIC_202 if candidate else PUBLIC).items():
+    label = "Public" + version.replace(".", "")
+    for name, expected in PUBLISHED[version].items():
         data = (public / name).read_bytes()
         actual = hashlib.sha256(data).hexdigest()
         if actual != expected:
             raise ValueError(f"Public asset {name} has unexpected SHA-256 {actual}")
         assets[name] = data
         print(f"PASS {label}Asset {name} {actual}")
-    version = "2.0.2" if candidate else "2.0.0"
+    return assets
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("public", type=Path)
+    parser.add_argument("--version", required=True, choices=PUBLISHED)
+    parser.add_argument("--output", type=Path)
+    parser.add_argument("--target", choices=("2.1.0", "2.1.1"))
+    parser.add_argument("--candidate", type=Path)
+    parser.add_argument("--smoke", type=Path)
+    args = parser.parse_args()
+    version = args.version
+    assets = verify_public(args.public, version)
+    if not args.output:
+        if args.target or args.candidate or args.smoke:
+            parser.error("Candidate comparison requires public assembly extraction")
+        return
     portable = assets[f"UpdateCenter-v{version}-Portable.exe"]
-    check_installed_payload(assets[f"UpdateCenter-Setup-v{version}.exe"], portable, label)
-    read_app_assemblies(portable, output)
-    if candidate:
-        check_setup_identity(assets["UpdateCenter-Setup-v2.0.2.exe"], version)
-        setup = (candidate / "UpdateCenter-Setup-v2.1.0.exe").read_bytes()
-        check_setup_identity(setup, "2.1.0")
-        target = (candidate / "UpdateCenter-v2.1.0-Portable.exe").read_bytes()
-        check_installed_payload(setup, target, "Candidate210")
-        read_app_assemblies(target, smoke, compare=True)
+    setup = assets[f"UpdateCenter-Setup-v{version}.exe"]
+    check_installed_payload(setup, portable, "Public" + version.replace(".", ""))
+    read_app_assemblies(portable, args.output)
+    check_setup_identity(setup, version)
+    if args.target or args.candidate or args.smoke:
+        if not (args.target and args.candidate and args.smoke):
+            parser.error("Expected target version, candidate and smoke directories")
+        label = "Candidate" + args.target.replace(".", "")
+        setup = (args.candidate / f"UpdateCenter-Setup-v{args.target}.exe").read_bytes()
+        check_setup_identity(setup, args.target)
+        target = (args.candidate / f"UpdateCenter-v{args.target}-Portable.exe").read_bytes()
+        check_installed_payload(setup, target, label)
+        read_app_assemblies(target, args.smoke, compare=True, label=label)
 
 
 if __name__ == "__main__":
-    if len(sys.argv) not in (3, 5):
-        raise ValueError("Expected public, output and optionally candidate and smoke directories")
-    main(*map(Path, sys.argv[1:]))
+    main()

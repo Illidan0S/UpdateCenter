@@ -17,13 +17,13 @@ permissions:
 
 jobs:
   verify-candidate:
-    if: (github.event_name == 'pull_request' && (github.head_ref == 'qa/rc-202-self-update' || github.head_ref == 'qa/rc-210-self-update')) || (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/qa/rc-202-self-update' || github.ref == 'refs/heads/qa/rc-210-self-update') && inputs.release_tag == '')
+    if: (github.event_name == 'pull_request' && (github.head_ref == 'qa/rc-202-self-update' || github.head_ref == 'qa/rc-210-self-update' || github.head_ref == 'qa/rc-211-self-update')) || (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/qa/rc-202-self-update' || github.ref == 'refs/heads/qa/rc-210-self-update' || github.ref == 'refs/heads/qa/rc-211-self-update') && inputs.release_tag == '')
     uses: ./.github/workflows/rc-verify.yml
     permissions:
       contents: read
 
   build:
-    if: ${{ !((github.event_name == 'pull_request' && (github.head_ref == 'qa/rc-202-self-update' || github.head_ref == 'qa/rc-210-self-update')) || (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/qa/rc-202-self-update' || github.ref == 'refs/heads/qa/rc-210-self-update') && inputs.release_tag == '')) }}
+    if: ${{ !((github.event_name == 'pull_request' && (github.head_ref == 'qa/rc-202-self-update' || github.head_ref == 'qa/rc-210-self-update' || github.head_ref == 'qa/rc-211-self-update')) || (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/qa/rc-202-self-update' || github.ref == 'refs/heads/qa/rc-210-self-update' || github.ref == 'refs/heads/qa/rc-211-self-update') && inputs.release_tag == '')) }}
     runs-on: windows-2022
     timeout-minutes: 30
     outputs:
@@ -269,7 +269,7 @@ jobs:
 
       - name: Verify published clients against the final release files
         id: migration
-        if: (steps.version.outputs.value == '2.0.2' || steps.version.outputs.value == '2.1.0') && steps.version.outputs.unsigned_release == 'true'
+        if: (steps.version.outputs.value == '2.0.2' || steps.version.outputs.value == '2.1.0' || steps.version.outputs.value == '2.1.1') && steps.version.outputs.unsigned_release == 'true'
         shell: pwsh
         env:
           CANDIDATE_DIRECTORY: ${{ steps.package.outputs.directory }}
@@ -318,13 +318,8 @@ jobs:
           . .\scripts\ReleaseArtifactPolicy.ps1
           $mode = Get-VerifiedArtifactMode ([xml](Get-Content -LiteralPath '.\UpdateCenter.csproj' -Raw))
           Confirm-ReleaseAssets $env:ASSET_DIRECTORY $env:RELEASE_VERSION $mode
-          if ($env:RELEASE_VERSION -ceq '2.1.0') {
-            # The migration receipt also covers the sidecars and marker, not just the two executables.
-            $paths = @(Get-ChildItem -LiteralPath $env:ASSET_DIRECTORY -File -Force | Sort-Object Name).FullName
-            $actual = (Get-FileHash -LiteralPath $paths -Algorithm SHA256).Hash -join ','
-            if ($mode -cne 'approved' -or $actual -cne $env:MIGRATED_HASHES) {
-              throw 'The downloaded 2.1.0 release does not match the five migration-tested assets.'
-            }
+          if ($env:RELEASE_VERSION -cin @('2.1.0', '2.1.1')) {
+            Confirm-MigrationReceipt $env:ASSET_DIRECTORY $mode $env:MIGRATED_HASHES
           }
           $assets = @(Get-ChildItem -LiteralPath $env:ASSET_DIRECTORY -File | ForEach-Object { $_.FullName })
           foreach ($path in ($assets | Where-Object { $_ -like '*.exe' })) {
@@ -352,7 +347,7 @@ jobs:
               throw "Il file delle note è vuoto: $notesPath"
             }
             $notesArgs = @('--notes-file', $notesPath)
-          } elseif ($env:RELEASE_TAG -cin @('v2.0.0', 'v2.0.1', 'v2.0.2')) {
+          } elseif ($env:RELEASE_TAG -cin @('v2.0.0', 'v2.0.1', 'v2.0.2', 'v2.1.1')) {
             throw "Mancano le note di rilascio: $notesPath"
           } else {
             $notesArgs = @('--generate-notes')

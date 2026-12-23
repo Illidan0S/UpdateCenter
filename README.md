@@ -1,21 +1,19 @@
-# Update Center 2.1.0
+# Update Center 2.1.1
 
 [![Update Center 2.1.0 in tema scuro con cinque aggiornamenti dimostrativi](docs/images/2.1.0/aggiornamenti-scuro.png)](docs/images/2.1.0/aggiornamenti-scuro.png)
 
 Update Center riunisce in un’unica app per Windows gli aggiornamenti di programmi, driver e runtime. Scegli tu cosa installare e confermi il riepilogo prima di iniziare.
 
-[Scarica Setup](https://github.com/Illidan0S/UpdateCenter/releases/download/v2.1.0/UpdateCenter-Setup-v2.1.0.exe) · [Scarica Portable](https://github.com/Illidan0S/UpdateCenter/releases/download/v2.1.0/UpdateCenter-v2.1.0-Portable.exe) · [Note di rilascio e checksum](https://github.com/Illidan0S/UpdateCenter/releases/tag/v2.1.0)
+[Scarica Setup](https://github.com/Illidan0S/UpdateCenter/releases/download/v2.1.1/UpdateCenter-Setup-v2.1.1.exe) · [Scarica Portable](https://github.com/Illidan0S/UpdateCenter/releases/download/v2.1.1/UpdateCenter-v2.1.1-Portable.exe) · [Note di rilascio e checksum](https://github.com/Illidan0S/UpdateCenter/releases/tag/v2.1.1)
 
-## Novità rispetto alla 2.0.2
+## Novità della 2.1.1
 
-1. **Scansioni più rapide.** Update Center evita richieste duplicate a WinGet e gestisce meglio l’annullamento durante il controllo dei driver di Windows Update.
-2. **Motivi dei blocchi più chiari.** Fai clic sulla colonna **Stato** per leggere e copiare il motivo di un blocco.
-3. **Esiti più precisi.** La cronologia distingue gli aggiornamenti riusciti, falliti, bloccati o annullati da quelli in attesa di verifica o di riavvio.
-4. **Più sicurezza quando hai più copie di un’app.** Update Center ricontrolla la sorgente, il pacchetto e la copia scelta. Se cambiano, la conferma precedente perde validità.
-5. **Verifica dopo l’installazione.** Se la nuova versione appartiene a un’altra copia dell’app, l’aggiornamento resta da verificare.
-6. **Conferma sul PC remoto.** Per gli aggiornamenti in rete locale, chi usa il PC gestito può controllare software e driver in un unico riepilogo. Se il collegamento si interrompe, gli aggiornamenti ancora in attesa di autorizzazione restano fermi.
-7. **Dati più protetti.** Se un salvataggio si interrompe, Update Center recupera l’ultima copia valida disponibile di impostazioni e cronologia.
-8. **Novità durante la scansione.** Dalla 2.1.0 puoi aprire **Vedi novità** senza interrompere la ricerca. Per installare l’aggiornamento, riapri le novità a scansione conclusa.
+- **Pausa della coda.** Quando la pausa è confermata, serve un comando esplicito per riprendere. Se il segnale di pausa scompare o il collegamento si interrompe, la coda si ferma e conserva gli esiti.
+- **Annulla rimanenti.** L’aggiornamento in corso termina e viene verificato. Dopo la conferma, gli altri aggiornamenti e i nuovi tentativi restano fermi.
+- **Avanzamento.** La tabella lascia più spazio alle righe e mantiene a portata di mano i comandi e i dettagli.
+- **Home.** Sulle finestre ultrawide il riepilogo è a sinistra e gli aggiornamenti a destra. La disposizione si adatta anche alle dimensioni standard.
+
+[Note in italiano e inglese](docs/RELEASE-2.1.1.md) · [Compatibilità dell’aggiornamento](docs/COMPATIBILITA-UPDATER-2.1.1.md) · [Novità della 2.1.0](docs/RELEASE-2.1.0.md)
 
 ## Prestazioni della scansione WinGet
 
@@ -42,14 +40,16 @@ Temperature, utilizzo e altri dati sono dimostrativi. La schermata LAN usa indir
 
 ## Come aggiornare
 
-Se usi la 2.0.2, attendi la fine di eventuali scansioni, poi apri **Impostazioni → Aggiornamenti di Update Center → Controlla ora** e conferma l’aggiornamento. Puoi passare direttamente alla 2.1.0 sia con Setup sia con Portable. Mantieni la stessa cartella, le impostazioni, la cronologia e le configurazioni di rete.
+Puoi passare direttamente alla 2.1.1 dalla **2.1.0 corretta**, dalla **2.0.2** e dalla **2.0.0 corretta**, sia con Setup sia con Portable. Attendi la fine delle operazioni in corso, poi apri **Impostazioni → Aggiornamenti di Update Center → Controlla ora** e conferma. L’app conserva impostazioni, cronologia e abbinamenti di rete.
+
+Se usi la 2.0.1 ritirata, la prima edizione della 2.0.0 o della 2.1.0, oppure una versione 1.x, segui le [istruzioni per l’aggiornamento manuale](docs/RELEASE-2.1.1.md#come-aggiornare).
 
 ## Prima installazione
 
 - **Setup** installa Update Center nel tuo profilo Windows e aggiunge il collegamento al menu Start.
 - **Portable** si avvia senza installazione. Salva il file in una cartella in cui puoi scrivere e tienilo lì per gli aggiornamenti successivi.
 
-Entrambe le versioni includono .NET 10 e salvano i dati in `%LOCALAPPDATA%\UpdateCenter`. I file della 2.1.0 sono privi di firma digitale Authenticode. Scaricali dalla [pagina ufficiale su GitHub](https://github.com/Illidan0S/UpdateCenter/releases/tag/v2.1.0), dove trovi anche i checksum SHA-256.
+Entrambe le versioni includono .NET 10 e salvano i dati in `%LOCALAPPDATA%\UpdateCenter`. I file della 2.1.1 sono privi di firma digitale Authenticode. Scaricali dalla [pagina ufficiale su GitHub](https://github.com/Illidan0S/UpdateCenter/releases/tag/v2.1.1), dove trovi anche i checksum SHA-256.
 
 ## Come usare Update Center
 

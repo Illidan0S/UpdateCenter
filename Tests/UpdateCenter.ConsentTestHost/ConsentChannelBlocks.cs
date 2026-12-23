@@ -29,6 +29,8 @@ internal sealed class PreparedUpdateSession : IAsyncDisposable
 
 internal sealed class PreparedRunnerBatch
 {
+    internal bool IsReleased => NativeBlock.Deny<bool>("native release state");
+    internal RunnerPlanSnapshot Snapshot => NativeBlock.Deny<RunnerPlanSnapshot>("native plan snapshot");
     internal string PlanPath => NativeBlock.Deny<string>("native plan path");
     internal string StatusPath => NativeBlock.Deny<string>("native status path");
     internal ReadOnlyProcess? Process => NativeBlock.Deny<ReadOnlyProcess>("native prepared process");
@@ -62,3 +64,16 @@ internal static class WinGetDependencyPolicy
 }
 
 public sealed record ReleaseNotesInfo;
+
+// No external endpoints exist in this host. Only its own simulated runner may advance.
+internal sealed class RunnerPauseChannel : IDisposable
+{
+    internal RunnerPauseChannel(string signal, string status, int ownerId, CancellationToken token)
+    {
+        if (ownerId != Environment.ProcessId) NativeBlock.Deny<int>("external pause owner");
+    }
+    internal static IDisposable Listen(UpdatePauseController controller, string status, int runnerId) =>
+        NativeBlock.Deny<IDisposable>("native pause channel");
+    internal PauseDecision Check(CancellationToken token, bool dispatchOnly = false) => PauseDecision.Continue;
+    public void Dispose() { }
+}

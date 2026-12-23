@@ -100,7 +100,7 @@ internal static class RunnerWaitTests
             PauseFile = Path.Combine(AppPaths.DataDirectory, $"update-pause-{id}.signal"), PauseOwnerProcessId = Environment.ProcessId });
         foreach (var cancelled in new[] { false, true })
         {
-            var exit = ElevatedUpdateRunner.Run(path, false, new Consent(), new FailedRead(cancelled), default);
+            var exit = PauseSafetyTests.RunFixture(path, false, new Consent(), new FailedRead(cancelled), default);
             var state = JsonStorage.Read<UpdateRunStatus>(statusPath)!;
             Check(exit != 0 && state.State == (cancelled ? "Cancelled" : "Failed") && !state.Results.Any(x => x.Success),
                 "Runner turned pre-effect timeout/cancellation into completion.");

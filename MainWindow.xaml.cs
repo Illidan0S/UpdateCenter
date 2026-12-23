@@ -33,6 +33,7 @@ public partial class MainWindow : Window
     {
         _updateStartup = updateStartup;
         InitializeComponent();
+        AttachHomeLayout(HomePage);
         InitializeBlockedUpdatesGrid();
         new NativeCaptionBridge(this, () => MaximizeWindowButton).Attach();
         VersionText.Text = $"v{typeof(MainWindow).Assembly.GetName().Version!.ToString(3)}";
@@ -730,6 +731,148 @@ public partial class MainWindow : Window
         }
     }
 
+    internal static void AttachHomeLayout(ScrollViewer page)
+    {
+        var board = (Grid)page.FindName(nameof(HomeBoard));
+        var columns = (Grid)page.FindName(nameof(HomeColumns));
+        var summary = (StackPanel)page.FindName(nameof(HomeSummary));
+        var tables = (StackPanel)page.FindName(nameof(HomeTables));
+        var selection = (Border)page.FindName(nameof(HomeSelectionCard));
+        var metrics = (Grid)page.FindName(nameof(HomeMetrics));
+        var available = (Border)page.FindName(nameof(HomeAvailableCard));
+        var selected = (Border)page.FindName(nameof(HomeSelectedCard));
+        var lastScan = (Grid)page.FindName(nameof(HomeLastScanLayout));
+        var details = (StackPanel)page.FindName(nameof(HomeLastScanDetails));
+        var action = (System.Windows.Controls.Button)page.FindName(nameof(HomeViewUpdatesButton));
+
+        var preview = (ItemsControl)page.FindName(nameof(HomeSelectionPreview));
+        var others = (ItemsControl)page.FindName(nameof(HomeOtherPreview));
+        var otherCard = (Border)page.FindName(nameof(HomeOtherCard));
+        var notice = (Border)page.FindName(nameof(HomeAppUpdateNotice));
+        var content = (StackPanel)page.Content;
+
+        // The outer viewport remains stable when the vertical scrollbar appears.
+        // Move only the read-only preview. All buttons keep their parents and tab order.
+        (bool Panoramic, bool Tall)? mode = null;
+        (int Card, int Group, int Row) extra = default;
+        void SetSpacing(int card, int group, int row)
+        {
+            extra = (card, group, row);
+            int baseRow = mode is { Tall: true } ? 20 : mode is { Panoramic: true } ? 15 : 8;
+            static Thickness Inset(int x, int y) => new(x, y, x, y);
+            board.Resources["HomeCardPadding"] = Inset(24, 24 + card);
+            board.Resources["HomeMetricPadding"] = Inset(20, 16 + card);
+            board.Resources["HomeTablePadding"] = Inset(24, 24 + group);
+            board.Resources["HomeRowPadding"] = Inset(12, baseRow + row);
+        }
+
+        void FitCards(object sender, SizeChangedEventArgs args)
+        {
+            if (mode is not { Panoramic: true } current || !board.IsMeasureValid) return;
+            int rows = preview.Items.Count + others.Items.Count;
+            int groups = (preview.Items.Count > 0 ? 1 : 0) + (others.Items.Count > 0 ? 1 : 0);
+            if (groups == 0)
+            {
+                if (extra != default) SetSpacing(0, 0, 0);
+                return;
+            }
+
+            // Recover each column's natural height before distributing spare space.
+            // Applying the same layout twice must not consume the previous allowance again.
+            int bands = current.Tall ? 6 : 5;
+            double height = page.ActualHeight - notice.DesiredSize.Height - 20;
+            double left = columns.DesiredSize.Height - 2 * bands * extra.Card;
+            // The final table's bottom margin already provides part of the clearance.
+            var lastTable = others.Items.Count > 0 ? otherCard : selection;
+            double right = tables.DesiredSize.Height - lastTable.Margin.Bottom
+                - 2 * (groups * extra.Group + rows * extra.Row);
+            int card = (int)Math.Clamp((height - left) / (2 * bands), 0, 20);
+            // Aim for the bottom of the summary even when a translation wraps to fewer lines.
+            // Allow half a row step for rounding the padding down to whole units.
+            double target = Math.Min(height, left + 2 * bands * card + rows);
+            double share = Math.Clamp((target - right) / (3 * groups + 2 * rows), 0, 12);
+            int group = (int)(1.5 * share);
+            int row = (int)share;
+            if (extra != (card, group, row)) SetSpacing(card, group, row);
+        }
+
+        void UpdateRows()
+        {
+            if (page.DataContext is MainViewModel vm)
+                vm.SetHomeTableCapacity(mode is { Tall: true } ? 11 : mode is { Panoramic: true } ? 8 : 0);
+        }
+
+        void ArrangeHome(Size size)
+        {
+            var expanded = size.Height >= 880 && size.Width >= 1940 && size.Width >= 2 * size.Height;
+            var tall = expanded && size.Height >= 1200;
+            if (mode == (expanded, tall)) return;
+            if (expanded && mode?.Panoramic != true)
+            {
+                summary.Children.Remove(selection);
+                tables.Children.Insert(0, selection);
+            }
+            else if (!expanded && mode?.Panoramic == true)
+            {
+                tables.Children.Remove(selection);
+                summary.Children.Add(selection);
+            }
+            mode = (expanded, tall);
+            board.ColumnDefinitions[0].MaxWidth = expanded ? 1040 : double.PositiveInfinity;
+            board.ColumnDefinitions[1].Width = new GridLength(expanded ? 16 : 0);
+            board.ColumnDefinitions[2].Width = expanded ? new GridLength(2, GridUnitType.Star) : new GridLength(0);
+            tables.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
+            selection.Margin = expanded ? new Thickness(0, 0, 0, 14) : new Thickness(0, 14, 0, 0);
+
+            metrics.ColumnDefinitions[1].Width = new GridLength(tall ? 0 : 12);
+            metrics.ColumnDefinitions[2].Width = tall ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
+            Grid.SetRow(available, tall ? 1 : 0);
+            Grid.SetColumn(available, tall ? 0 : 2);
+            available.Margin = tall ? new Thickness(0, 14, 0, 0) : new Thickness(0);
+            board.Resources["HomeAvailabilityVisibility"] = tall ? Visibility.Visible : Visibility.Collapsed;
+            metrics.ColumnDefinitions[3].Width = new GridLength(expanded ? 0 : 12);
+            metrics.ColumnDefinitions[4].Width = expanded ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
+            Grid.SetRow(selected, tall ? 2 : expanded ? 1 : 0);
+            Grid.SetColumn(selected, expanded ? 0 : 4);
+            Grid.SetColumnSpan(selected, expanded ? 5 : 1);
+            selected.Margin = expanded ? new Thickness(0, 14, 0, 0) : new Thickness(0);
+            SetSpacing(0, 0, 0);
+            board.Resources["HomeDetailWidth"] = expanded ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+            board.Resources["HomeDetailVisibility"] = expanded ? Visibility.Visible : Visibility.Collapsed;
+            UpdateRows();
+        }
+        page.DataContextChanged += (_, _) => UpdateRows();
+        ArrangeHome(page.RenderSize);
+        page.SizeChanged += (_, e) => ArrangeHome(e.NewSize);
+        page.SizeChanged += FitCards;
+        columns.SizeChanged += FitCards;
+        tables.SizeChanged += FitCards;
+        content.SizeChanged += FitCards;
+
+        // Use the arranged content, after the sidebar, margins and scrollbar.
+        // Keep the same controls, bindings, reading order and keyboard focus.
+        columns.SizeChanged += (_, e) =>
+        {
+            if (!e.WidthChanged) return;
+            var wide = e.NewSize.Width >= 1320;
+            columns.ColumnDefinitions[1].Width = new GridLength(wide ? 16 : 0);
+            columns.ColumnDefinitions[2].Width = wide ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+            Grid.SetRow(summary, wide ? 0 : 1);
+            Grid.SetColumn(summary, wide ? 2 : 0);
+        };
+        lastScan.SizeChanged += (_, e) =>
+        {
+            if (!e.WidthChanged) return;
+            var stacked = e.NewSize.Width < 650;
+            lastScan.RowDefinitions[1].Height = stacked ? GridLength.Auto : new GridLength(0);
+            Grid.SetRow(action, stacked ? 1 : 0);
+            Grid.SetColumn(action, stacked ? 0 : 1);
+            Grid.SetColumnSpan(details, stacked ? 2 : 1);
+            action.HorizontalAlignment = HorizontalAlignment.Left;
+            action.Margin = stacked ? new Thickness(0, 12, 0, 0) : new Thickness(20, 0, 0, 0);
+        };
+    }
+
     private void MainWindow_SizeChanged(object sender, SizeChangedEventArgs e) => ApplyResponsiveLayout();
 
     private void ApplyResponsiveLayout()
@@ -767,13 +910,6 @@ public partial class MainWindow : Window
         SidebarColumn.Width = new GridLength(sidebarWidth);
         ContentHost.Margin = iconOnly ? new Thickness(8, 0, 8, 8) :
             narrow ? new Thickness(10, 0, 10, 10) : new Thickness(18, 0, 18, 18);
-        var stackHomeAction = ActualWidth - sidebarWidth - ContentHost.Margin.Left - ContentHost.Margin.Right < 700;
-        HomeLastScanActionsRow.Height = stackHomeAction ? GridLength.Auto : new GridLength(0);
-        Grid.SetRow(HomeViewUpdatesButton, stackHomeAction ? 1 : 0);
-        Grid.SetColumn(HomeViewUpdatesButton, stackHomeAction ? 0 : 1);
-        Grid.SetColumnSpan(HomeLastScanDetails, stackHomeAction ? 2 : 1);
-        HomeViewUpdatesButton.HorizontalAlignment = HorizontalAlignment.Left;
-        HomeViewUpdatesButton.Margin = stackHomeAction ? new Thickness(0, 12, 0, 0) : new Thickness(20, 0, 0, 0);
         NetworkDevicesColumn.Width = new GridLength(1, GridUnitType.Star);
         NetworkTopCardsColumnGap.Width = new GridLength(0);
         NetworkPairingColumn.Width = new GridLength(0);
