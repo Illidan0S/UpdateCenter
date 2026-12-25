@@ -3,7 +3,7 @@ name: Verify UpdateCenter release candidate
 on:
   workflow_call:
   push:
-    branches: [qa/rc-202-self-update, qa/rc-210-self-update, qa/rc-211-self-update]
+    branches: [qa/rc-202-self-update, qa/rc-210-self-update, qa/rc-211-self-update, qa/rc-212-self-update]
 
 permissions:
   contents: read

@@ -30,6 +30,9 @@ public sealed partial class WinGetService
             .ConfigureAwait(false);
         if (prepared is null || prepared.WinGetBinding != choice.ObservedBinding || prepared.Name != choice.Name ||
             prepared.InstalledVersion != choice.InstalledVersion) return null;
+        if (WinGetApplicabilityStore.IsChoiceSuppressed(WinGetApplicabilityStore.ReadForScan(), item, choice) ||
+            await _manifestSafety.RejectConflictAsync(prepared, WinGetInstallerMetadata.Parse(manifest), token).ConfigureAwait(false))
+            return null;
         await CheckSelectionCapabilitiesAsync(prepared, silent, _execute, token).ConfigureAwait(false);
         if (!prepared.CanInstall) return null;
         prepared.CopyChoices = item.CopyChoices;

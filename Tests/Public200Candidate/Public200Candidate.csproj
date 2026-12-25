@@ -15,11 +15,11 @@
     <Reference Include="UpdateCenter.Core" HintPath="$(PublicAssemblyDirectory)/UpdateCenter.Core.dll" />
     <Reference Include="UpdateCenter.Contracts" HintPath="$(PublicAssemblyDirectory)/UpdateCenter.Contracts.dll" />
   </ItemGroup>
-  <ItemGroup Condition="'$(MigrationTarget)' == '2.1.0' or '$(MigrationTarget)' == '2.1.1'">
+  <ItemGroup Condition="'$(MigrationTarget)' == '2.1.0' or '$(MigrationTarget)' == '2.1.1' or '$(MigrationTarget)' == '2.1.2'">
     <Reference Include="UpdateCenter.RemoteClient" HintPath="$(PublicAssemblyDirectory)/UpdateCenter.RemoteClient.dll" />
     <Reference Include="System.Security.Cryptography.ProtectedData" HintPath="$(PublicAssemblyDirectory)/System.Security.Cryptography.ProtectedData.dll" />
   </ItemGroup>
-  <PropertyGroup Condition="'$(MigrationTarget)' == '2.1.0' or '$(MigrationTarget)' == '2.1.1'">
+  <PropertyGroup Condition="'$(MigrationTarget)' == '2.1.0' or '$(MigrationTarget)' == '2.1.1' or '$(MigrationTarget)' == '2.1.2'">
     <DefineConstants>$(DefineConstants);PROFILE</DefineConstants>
   </PropertyGroup>
   <PropertyGroup Condition="'$(PublicVersion)' == '2.0.2'">
@@ -27,6 +27,12 @@
   </PropertyGroup>
   <PropertyGroup Condition="'$(PublicVersion)' == '2.1.0'">
     <DefineConstants>$(DefineConstants);PUBLIC210</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(PublicVersion)' == '2.1.1'">
+    <DefineConstants>$(DefineConstants);PUBLIC211</DefineConstants>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(MigrationTarget)' == '2.1.2'">
+    <DefineConstants>$(DefineConstants);TARGET212</DefineConstants>
   </PropertyGroup>
   <PropertyGroup Condition="'$(MigrationTarget)' == '2.1.1'">
     <DefineConstants>$(DefineConstants);TARGET211</DefineConstants>

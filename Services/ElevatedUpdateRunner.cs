@@ -14,9 +14,11 @@ public static class ElevatedUpdateRunner
         Run(planPath, requireAdministrator, new WpfRunnerConsent(), new NativeRunnerEffects(), CancellationToken.None);
 
     internal static int RunWithConsentChannel(string planPath, bool requireAdministrator,
-        string pipe, int ownerId, long ownerCreated) =>
-        Run(planPath, requireAdministrator, new PipeRunnerConsent(pipe, ownerId, ownerCreated, planPath, requireAdministrator),
-            new NativeRunnerEffects(), CancellationToken.None);
+        string pipe, int ownerId, long ownerCreated)
+    {
+        var channel = new PipeRunnerConsent(pipe, ownerId, ownerCreated, planPath, requireAdministrator);
+        return Run(planPath, requireAdministrator, channel, new NativeRunnerEffects(channel), CancellationToken.None);
+    }
 
     internal static int Run(string planPath, bool requireAdministrator, IRunnerConsent? consent,
         IRunnerEffects effects, CancellationToken cancellationToken)
@@ -48,6 +50,8 @@ public static class ElevatedUpdateRunner
             if (requireAdministrator && !effects.IsAdministrator)
                 throw new UnauthorizedAccessException(LocalizationService.Text("I privilegi di amministratore non sono stati concessi.", "Administrator privileges were not granted."));
 
+            OfficialDriverPackageService.ValidateBeforeConsent(status.ReceivedItems, cancellationToken,
+                requireAdministrator && consent is PipeRunnerConsent);
             RequireConsent(plan, consent, cancellationToken);
             consentGranted = true;
             publisher.Update(current =>
@@ -100,7 +104,8 @@ public static class ElevatedUpdateRunner
                 if (item.Kind.Equals(nameof(UpdateKind.Driver), StringComparison.OrdinalIgnoreCase))
                 {
                     CheckDispatch(pause, cancellationToken);
-                    result = effects.InstallDriver(item, ReportItemProgress);
+                    result = effects.InstallDriver(item, ReportItemProgress, cancellationToken,
+                        () => CheckDispatch(pause, cancellationToken));
                 }
                 else
                 {
@@ -191,6 +196,8 @@ public static class ElevatedUpdateRunner
                             current.CurrentItemProgress = 0;
                         }
                         var message = ex is RemainingCancelledException ? RemainingCancelledException.ItemMessage : current.Message;
+                        if (plan.Items.Count == 1 && ex.Data["IntelDriverStaging"] is string receipt)
+                            current.Message = message = message + " " + receipt;
                         foreach (var item in plan.Items.Skip(current.Results.Count))
                             current.Results.Add(CancelledResult(item.ToPlanItem(), message, current.Phase));
                     });
@@ -305,7 +312,7 @@ public static class ElevatedUpdateRunner
         Phase = phase, Message = message ?? ConsentCancelledMessage, ReportedTarget = new RunnerPlanItem(item).ToPlanItem()
     };
 
-    private sealed class NativeRunnerEffects : IRunnerEffects
+    private sealed class NativeRunnerEffects(PipeRunnerConsent? channel = null) : IRunnerEffects
     {
         public bool IsAdministrator => ElevatedUpdateRunner.IsAdministrator();
         public (bool Created, string Message) CreateRestorePoint()
@@ -319,9 +326,12 @@ public static class ElevatedUpdateRunner
             CancellationToken token, Action<string> phase) =>
             ElevatedUpdateRunner.InstallSoftware(item, silent, interactive, token: token, reportPhase: phase);
         public ItemRunResult InstallDriver(PlanItem item, Action<int, string> progress) =>
-            item.DriverInstallMode.Equals(DriverInstallModes.OfficialInfPackage, StringComparison.Ordinal)
-                ? OfficialDriverPackageService.Install(item, progress)
-                : WindowsUpdateService.InstallDriver(item, progress);
+            WindowsUpdateService.InstallDriver(item, progress);
+        public ItemRunResult InstallDriver(PlanItem item, Action<int, string> progress,
+            CancellationToken token, Action beforeDispatch) =>
+            item.DriverInstallMode == DriverInstallModes.OfficialInfPackage
+                ? OfficialDriverPackageService.Install(item, progress, token, beforeDispatch, channel)
+                : InstallDriver(item, progress);
     }
 
     internal static ItemRunResult EvaluateInteractiveResultForTest(
@@ -387,8 +397,8 @@ public static class ElevatedUpdateRunner
             var restartRequired = WinGetService.RequiresRestart(result);
             var installerSucceeded = installerOutcome.Equals(UpdateOutcomes.Completed, StringComparison.Ordinal) ||
                                      restartRequired;
-            var shouldVerify = installerOutcome.Equals(UpdateOutcomes.Completed, StringComparison.Ordinal) ||
-                               installerOutcome.Equals(UpdateOutcomes.Failed, StringComparison.Ordinal);
+            var shouldVerify = !WinGetService.RejectedBeforeInstall(result) &&
+                installerOutcome is UpdateOutcomes.Completed or UpdateOutcomes.Failed;
             if (shouldVerify) Report("winget-verification");
             var verification = shouldVerify
                 ? RunnerReadOnlyWait.RunAsync(ct => Task.FromResult(verificationOverride?.Invoke(item) ??
@@ -406,8 +416,9 @@ public static class ElevatedUpdateRunner
             // remains a technical cause and can qualify this copy and target for suppression.
             var finalOutcome = decision.Outcome;
 
-            var suppressionRecorded = installerOutcome.Equals(UpdateOutcomes.NotApplicable, StringComparison.Ordinal) &&
-                WinGetApplicabilityStore.RecordNotApplicable(item);
+            var suppressionRecorded = failureReason == UpdateFailureReasons.InstallerHashMismatch
+                ? WinGetApplicabilityStore.RecordHashMismatch(item)
+                : installerOutcome == UpdateOutcomes.NotApplicable && WinGetApplicabilityStore.RecordNotApplicable(item);
             var output = string.Join(" ", (result.StandardOutput + "\n" + result.StandardError)
                 .Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries)
                 .Select(x => x.Trim())
@@ -436,6 +447,8 @@ public static class ElevatedUpdateRunner
                 ? completedMessage
                 : failureReason switch
                 {
+                    UpdateFailureReasons.NoApplicableInstaller => LocalizationService.NoApplicableInstallerMessage,
+                    UpdateFailureReasons.InstallerHashMismatch => LocalizationService.InstallerHashMismatchMessage,
                     UpdateFailureReasons.NotApplicable => LocalizationService.NotApplicableMessage,
                     UpdateFailureReasons.InstallerTechnologyMismatch => LocalizationService.TechnologyMismatchMessage,
                     UpdateFailureReasons.UpgradeNotSupported => LocalizationService.UpgradeNotSupportedMessage,
@@ -581,7 +594,7 @@ public static class ElevatedUpdateRunner
         if (!item.Kind.Equals(nameof(UpdateKind.Driver), StringComparison.OrdinalIgnoreCase))
             return "WinGet";
         return item.DriverInstallMode.Equals(DriverInstallModes.OfficialInfPackage, StringComparison.Ordinal)
-            ? "PnPUtil/INF"
+            ? OfficialExeProfile.IsExe(item.DriverPackageType) ? "EXE" : "SetupAPI/INF"
             : "Windows Update";
     }
 

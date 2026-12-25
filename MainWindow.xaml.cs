@@ -29,7 +29,7 @@ public partial class MainWindow : Window
 
     public MainWindow() : this(null) { }
 
-    internal MainWindow(Task? updateStartup)
+    internal MainWindow(Task? updateStartup, MainViewModel? fixtureModel = null)
     {
         _updateStartup = updateStartup;
         InitializeComponent();
@@ -37,8 +37,14 @@ public partial class MainWindow : Window
         InitializeBlockedUpdatesGrid();
         new NativeCaptionBridge(this, () => MaximizeWindowButton).Attach();
         VersionText.Text = $"v{typeof(MainWindow).Assembly.GetName().Version!.ToString(3)}";
-        _viewModel = new MainViewModel();
+        _viewModel = fixtureModel ?? new MainViewModel();
         DataContext = _viewModel;
+        DriverSafety.BindTrial(_viewModel, ConfirmDriverTrial);
+        NvidiaDisplay.Bind(_viewModel);
+        BoardDevices.Bind(_viewModel, BoardDeviceProfile.VerifyFiles, OpenProfilePage);
+        AmdChipset.Bind(_viewModel, AmdChipsetProfile.VerifyFiles, OpenProfilePage);
+        RadeonDisplay.Bind(_viewModel, AmdDisplayProfile.VerifyFiles, OpenProfilePage);
+        DriverSafety.RecoveryButton.Click += OpenDriverRecovery;
         UpdateOperationsLabels();
         UpdateManagementLabels();
         _hardwareTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(3) };
@@ -179,6 +185,7 @@ public partial class MainWindow : Window
     {
         CloseUpdateStatus();
         CloseHistoryDetail();
+        CloseDriverDetails();
         HomePage.Visibility = Visibility.Collapsed;
         UpdatesPage.Visibility = Visibility.Collapsed;
         SystemInfoPage.Visibility = Visibility.Collapsed;
@@ -709,7 +716,12 @@ public partial class MainWindow : Window
             foreach (var (key, italian) in labels)
                 scope.Resources[key] = LocalizationService.Translate(italian);
         HistoryPage.Resources["OperationsHistoryDetailsHintText"] = LocalizationService.Text("Dettagli: fai clic o premi Invio.", "Details: click or press Enter.");
-        LocalizationService.ApplyTo(DriversContent);
+        RefreshDriverLabels();
+        DriverSafety.Refresh(_viewModel.DriverTrial.Enabled);
+        NvidiaDisplay.Refresh();
+        RadeonDisplay.Refresh();
+        AmdChipset.Refresh();
+        BoardDevices.Refresh();
         RefreshHistoryDetailText();
         UpdatesPage.Resources["OperationsStatusDetailsText"] = LocalizationService.Text("Dettagli dello stato", "Status details");
         UpdatesPage.Resources["OperationsOpenStatusText"] = LocalizationService.Text("Apri dettagli dello stato", "Open status details");
@@ -755,10 +767,11 @@ public partial class MainWindow : Window
         // Move only the read-only preview. All buttons keep their parents and tab order.
         (bool Panoramic, bool Tall)? mode = null;
         (int Card, int Group, int Row) extra = default;
+        bool dense = false;
         void SetSpacing(int card, int group, int row)
         {
             extra = (card, group, row);
-            int baseRow = mode is { Tall: true } ? 20 : mode is { Panoramic: true } ? 15 : 8;
+            int baseRow = dense ? 5 : mode is { Tall: true } ? 20 : mode is { Panoramic: true } ? 15 : 8;
             static Thickness Inset(int x, int y) => new(x, y, x, y);
             board.Resources["HomeCardPadding"] = Inset(24, 24 + card);
             board.Resources["HomeMetricPadding"] = Inset(20, 16 + card);
@@ -790,23 +803,41 @@ public partial class MainWindow : Window
             // Aim for the bottom of the summary even when a translation wraps to fewer lines.
             // Allow half a row step for rounding the padding down to whole units.
             double target = Math.Min(height, left + 2 * bands * card + rows);
-            double share = Math.Clamp((target - right) / (3 * groups + 2 * rows), 0, 12);
-            int group = (int)(1.5 * share);
-            int row = (int)share;
+            double space = Math.Max(0, target - right);
+            int group = (int)Math.Min(12, 1.5 * space / (3 * groups + 2 * rows));
+            int row = (int)Math.Clamp((space - 2 * groups * group) / (2 * rows), 0, 26);
             if (extra != (card, group, row)) SetSpacing(card, group, row);
+        }
+
+        void UpdateDensity()
+        {
+            var compact = mode is { Panoramic: true } && preview.Items.Count + others.Items.Count > 7;
+            if (dense == compact) return;
+            dense = compact;
+            board.Resources["HomeSourceWidth"] = dense ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+            board.Resources["HomeSourceVisibility"] = dense ? Visibility.Visible : Visibility.Collapsed;
+            board.Resources["HomeRowDetailVisibility"] = dense ? Visibility.Collapsed : Visibility.Visible;
+            SetSpacing(0, 0, 0);
         }
 
         void UpdateRows()
         {
+            // Reserve both table headers and margins, then budget one compact line per update.
+            int capacity = mode is { Panoramic: true } ? (int)((page.ActualHeight - 260) / 39) : 0;
             if (page.DataContext is MainViewModel vm)
-                vm.SetHomeTableCapacity(mode is { Tall: true } ? 11 : mode is { Panoramic: true } ? 8 : 0);
+                vm.SetHomeTableCapacity(capacity);
+            UpdateDensity();
         }
 
         void ArrangeHome(Size size)
         {
             var expanded = size.Height >= 880 && size.Width >= 1940 && size.Width >= 2 * size.Height;
             var tall = expanded && size.Height >= 1200;
-            if (mode == (expanded, tall)) return;
+            if (mode == (expanded, tall))
+            {
+                UpdateRows();
+                return;
+            }
             if (expanded && mode?.Panoramic != true)
             {
                 summary.Children.Remove(selection);
@@ -841,6 +872,11 @@ public partial class MainWindow : Window
             board.Resources["HomeDetailVisibility"] = expanded ? Visibility.Visible : Visibility.Collapsed;
             UpdateRows();
         }
+        board.Resources["HomeSourceWidth"] = new GridLength(0);
+        board.Resources["HomeSourceVisibility"] = Visibility.Collapsed;
+        board.Resources["HomeRowDetailVisibility"] = Visibility.Visible;
+        ((System.Collections.Specialized.INotifyCollectionChanged)preview.Items).CollectionChanged += (_, _) => UpdateDensity();
+        ((System.Collections.Specialized.INotifyCollectionChanged)others.Items).CollectionChanged += (_, _) => UpdateDensity();
         page.DataContextChanged += (_, _) => UpdateRows();
         ArrangeHome(page.RenderSize);
         page.SizeChanged += (_, e) => ArrangeHome(e.NewSize);
@@ -881,7 +917,6 @@ public partial class MainWindow : Window
         var iconOnly = ActualWidth < 900;
         var compact = ActualWidth < 1120;
         var narrow = ActualWidth < 1000;
-        var shortDriverLayout = ActualHeight < 680;
         var stackedUpdatesFooter = ActualWidth < 1120;
         var stackedNetworkActions = ActualWidth < 860;
         var stackedNetworkPageHeader = ActualWidth < 1320;
@@ -957,7 +992,6 @@ public partial class MainWindow : Window
         NetworkResultNameColumn.MinWidth = 230;
         NetworkVersionsColumn.MinWidth = 210;
         UpdateFilterColumn.Width = new GridLength(iconOnly ? 130d : narrow ? 145d : 165d);
-        DriverFilterColumn.Width = new GridLength(iconOnly ? 145d : narrow ? 160d : 190d);
         UpdatesFooterSecondRow.Height = stackedUpdatesFooter ? GridLength.Auto : new GridLength(0);
         Grid.SetRow(UpdatesFooterRight, stackedUpdatesFooter ? 1 : 0);
         Grid.SetColumn(UpdatesFooterRight, stackedUpdatesFooter ? 0 : 2);
@@ -969,10 +1003,7 @@ public partial class MainWindow : Window
         SidebarSourceCard.Visibility = iconOnly ? Visibility.Collapsed : Visibility.Visible;
         HistoryHintBadge.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
         NetworkPreviewBadge.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
-        DriverSummaryPanel.Visibility = compact || shortDriverLayout ? Visibility.Collapsed : Visibility.Visible;
-        DriverMachineName.Visibility = shortDriverLayout ? Visibility.Collapsed : Visibility.Visible;
-        DriverSourceDescription.Visibility = shortDriverLayout ? Visibility.Collapsed : Visibility.Visible;
-        DriverHeaderCard.Padding = shortDriverLayout ? new Thickness(14) : new Thickness(18);
+        RefreshDriverColumns();
 
         UpdateNavigationLabels();
     }
@@ -1052,9 +1083,34 @@ public partial class MainWindow : Window
         e.Handled = true;
     }
 
+    private bool ConfirmDriverTrial() => MessageBox.Show(this, LocalizationService.Text(
+        $"Consentire una prova locale con un solo driver {(IntelTrialCatalog.RealtekBuild ? "Realtek Ethernet" : "Intel Wi-Fi o Ethernet")} alla volta? La rete potrebbe interrompersi. Il recupero manuale non è garantito. Servono una nuova scansione e una conferma per installare. La prova termina chiudendo l’app.",
+        $"Allow a local trial of one {(IntelTrialCatalog.RealtekBuild ? "Realtek Ethernet" : "Intel Wi-Fi or Ethernet")} driver at a time? Network access may be interrupted. Manual recovery is not guaranteed. A new scan and confirmation are required to install. The trial ends when you close the app."),
+        LocalizationService.Text("Modalità sperimentale", "Experimental mode"),
+        MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
+
+    private async void OpenDriverRecovery(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel.IsBusy || _driverRepairInProgress) return;
+        try
+        {
+            var recovery = _viewModel.RunDriverRecoveryAsync();
+            DriverSafety.Refresh(_viewModel.DriverTrial.Enabled);
+            await recovery;
+        }
+        catch (Win32Exception ex) when (ex.NativeErrorCode == 1223) { }
+        catch (Exception)
+        {
+            MessageBox.Show(this, LocalizationService.Text(
+                "Impossibile aprire il recupero dei driver. Verifica i privilegi di amministratore.",
+                "Could not open driver recovery. Check administrator privileges."),
+                "Update Center", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
     private async void RepairDriver_Click(object sender, RoutedEventArgs e)
     {
-        if (_driverRepairInProgress || sender is not Button { Tag: DriverProblemItem problem } repairButton ||
+        if (_viewModel.IsBusy || _driverRepairInProgress || sender is not Button { Tag: DriverProblemItem problem } repairButton ||
             !problem.CanManageDriverProblem)
             return;
 
@@ -1203,36 +1259,62 @@ public partial class MainWindow : Window
         }
     }
 
-    private void OpenVendorSupport_Click(object sender, RoutedEventArgs e)
+    private async void OpenProfilePage(string url)
     {
-        if (sender is not FrameworkElement { Tag: string target } element)
-            return;
+        if (DriverEvidenceCard.DataContext is not DriverInventoryItem row) return;
+        await OpenApprovedPageAsync(url, () => ReferenceEquals(DriverEvidenceCard.DataContext,row) &&
+            DriverDetailsPane.Visibility==Visibility.Visible && DriverInventoryGrid.Items.Contains(row));
+    }
 
-        if (element.DataContext is VendorSupportItem { IsInstalledApplication: true } support)
+    private async void OpenVendorSupport_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is Button { DataContext: VendorSupportItem { Tool: not null } app, Tag: string page } button)
         {
-            if (!target.Equals(support.ApplicationPath, StringComparison.OrdinalIgnoreCase) ||
-                !File.Exists(target) ||
-                !Path.GetFileName(target).Equals("NVIDIA App.exe", StringComparison.OrdinalIgnoreCase) ||
-                !Path.GetFullPath(target).Contains(
-                    $"{Path.DirectorySeparatorChar}NVIDIA Corporation{Path.DirectorySeparatorChar}NVIDIA app{Path.DirectorySeparatorChar}",
-                    StringComparison.OrdinalIgnoreCase))
-                return;
-        }
-        else if (!(target.StartsWith("https://", StringComparison.OrdinalIgnoreCase) ||
-                   target.StartsWith("ms-settings:", StringComparison.OrdinalIgnoreCase)))
-        {
+            AdvancedApplicationClick(button,app,page);
             return;
         }
+        if (sender is not FrameworkElement { Tag: string target } element || !element.IsVisible) return;
+        var context = element.DataContext;
+        bool StillCurrent() => element.IsVisible && Equals(element.Tag,target) &&
+            ReferenceEquals(element.DataContext,context) && (context switch
+            {
+                VendorSupportItem support => !support.IsInstalledApplication && support.Url==target &&
+                    _viewModel.VendorTools.Contains(support),
+                UpdateItem update => update.OfficialReleasePageUrl==target && _viewModel.Updates.Contains(update),
+                MainViewModel vm => vm==_viewModel && target=="https://github.com/Illidan0S/UpdateCenter",
+                _ => false
+            });
+        if (!StillCurrent()) return;
+        if ((context is VendorSupportItem && target==DriverSupportPolicy.WindowsOptions) ||
+            context is MainViewModel)
+        {
+            try { using var process = Process.Start(new ProcessStartInfo(target) { UseShellExecute=true }); }
+            catch (Exception) { ShowSupportPageFailure(); }
+            return;
+        }
+        await OpenApprovedPageAsync(target,StillCurrent);
+    }
 
+    private bool _supportPageBusy;
+    private async Task OpenApprovedPageAsync(string target, Func<bool> current)
+    {
+        if (_supportPageBusy || !IsVisible || !current() || !DriverSupportPolicy.Allowed(target)) return;
+        _supportPageBusy=true;
         try
         {
-            Process.Start(new ProcessStartInfo(target) { UseShellExecute = true });
+            bool verified=await DriverSupportPolicy.CheckPageAsync(target,CancellationToken.None);
+            if (!IsVisible || !current()) return;
+            if (!verified) { ShowSupportPageFailure(); return; }
+            using var process=Process.Start(new ProcessStartInfo(target) { UseShellExecute=true });
         }
-        catch (Exception ex)
-        {
-            MessageBox.Show(ex.Message, LocalizationService.Text("Collegamento non aperto", "Link not opened"), MessageBoxButton.OK, MessageBoxImage.Warning);
-        }
+        catch (Exception) { if (IsVisible && current()) ShowSupportPageFailure(); }
+        finally { _supportPageBusy=false; }
     }
+
+    private void ShowSupportPageFailure() => MessageBox.Show(this,LocalizationService.Text(
+        "Pagina non aperta. Non è stato possibile verificare la destinazione.",
+        "Page not opened. The destination could not be verified."),
+        "Update Center",MessageBoxButton.OK,MessageBoxImage.Warning);
 
     private void OpenTaskManager_Click(object sender, RoutedEventArgs e)
     {

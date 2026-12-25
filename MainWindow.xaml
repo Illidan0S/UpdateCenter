@@ -3,6 +3,7 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:shell="clr-namespace:System.Windows.Shell;assembly=PresentationFramework"
         xmlns:ux="clr-namespace:UpdateCenter.Controls"
+        xmlns:local="clr-namespace:UpdateCenter"
         xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         mc:Ignorable="d"
@@ -180,7 +181,7 @@
                                     <Grid.Style>
                                         <Style TargetType="Grid">
                                             <Style.Triggers>
-                                                <DataTrigger Binding="{Binding AvailableCount}" Value="0">
+                                                <DataTrigger Binding="{Binding HomeActionableCount}" Value="0">
                                                     <Setter Property="Grid.ColumnSpan" Value="3" />
                                                 </DataTrigger>
                                             </Style.Triggers>
@@ -256,8 +257,8 @@
                                             </Border>
                                             <Border x:Name="HomeAvailableCard" Grid.Column="2" Style="{DynamicResource SettingsCard}" Margin="0" Padding="{DynamicResource HomeMetricPadding}">
                                                 <StackPanel>
-                                                    <TextBlock Text="Aggiornamenti" Style="{DynamicResource AppearanceDescription}" />
-                                                    <TextBlock x:Name="HomeAvailableCount" Text="{Binding AvailableCount}" FontSize="{DynamicResource FontSize30}" Foreground="{DynamicResource AccentBrush}" FontWeight="SemiBold" Margin="0,6,0,0" />
+                                                    <TextBlock Text="{Binding HomeAvailableLabel}" Style="{DynamicResource AppearanceDescription}" />
+                                                    <TextBlock x:Name="HomeAvailableCount" Text="{Binding HomeAvailableCount}" FontSize="{DynamicResource FontSize30}" Foreground="{DynamicResource AccentBrush}" FontWeight="SemiBold" Margin="0,6,0,0" />
                                                     <TextBlock Text="{Binding HomeAvailability}" Style="{DynamicResource AppearanceDescription}"
                                                                Margin="0,8,0,0" Visibility="{DynamicResource HomeAvailabilityVisibility}" />
                                                 </StackPanel>
@@ -307,6 +308,7 @@
                                                             <ColumnDefinition Width="{DynamicResource HomeDetailWidth}" />
                                                             <ColumnDefinition Width="{DynamicResource HomeDetailWidth}" />
                                                             <ColumnDefinition Width="{DynamicResource HomeDetailWidth}" />
+                                                            <ColumnDefinition Width="{DynamicResource HomeSourceWidth}" />
                                                         </Grid.ColumnDefinitions>
                                                         <TextBlock Text="Nome" FontWeight="SemiBold" FontSize="{DynamicResource FontSize12}" />
                                                         <TextBlock Grid.Column="1" Text="Tipo" FontWeight="SemiBold" FontSize="{DynamicResource FontSize12}" />
@@ -318,6 +320,8 @@
                                                                    FontSize="{DynamicResource FontSize12}" Visibility="{DynamicResource HomeDetailVisibility}" />
                                                         <TextBlock Grid.Column="6" Text="Stato" FontWeight="SemiBold"
                                                                    FontSize="{DynamicResource FontSize12}" Visibility="{DynamicResource HomeDetailVisibility}" />
+                                                        <TextBlock Grid.Column="7" Text="Fonte" FontWeight="SemiBold"
+                                                                   FontSize="{DynamicResource FontSize12}" Visibility="{DynamicResource HomeSourceVisibility}" />
                                                     </Grid>
                                                 </Border>
                                                 <ItemsControl x:Name="HomeSelectionPreview" ItemsSource="{Binding HomeSelectionPreview}"
@@ -338,6 +342,7 @@
                                                                         <ColumnDefinition Width="{DynamicResource HomeDetailWidth}" />
                                                                         <ColumnDefinition Width="{DynamicResource HomeDetailWidth}" />
                                                                         <ColumnDefinition Width="{DynamicResource HomeDetailWidth}" />
+                                                                        <ColumnDefinition Width="{DynamicResource HomeSourceWidth}" />
                                                                     </Grid.ColumnDefinitions>
                                                                     <StackPanel Margin="0,0,10,0">
                                                                         <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextWrapping="Wrap"
@@ -346,6 +351,7 @@
                                                                             <TextBlock Text="{Binding Source}" Margin="0,3,0,0">
                                                                                 <TextBlock.Style>
                                                                                     <Style TargetType="TextBlock" BasedOn="{StaticResource AppearanceDescription}">
+                                                                                        <Setter Property="Visibility" Value="{DynamicResource HomeRowDetailVisibility}" />
                                                                                         <Style.Triggers>
                                                                                             <DataTrigger Binding="{Binding Source}" Value="">
                                                                                                 <Setter Property="Visibility" Value="Collapsed" />
@@ -375,6 +381,7 @@
                                                                         </AutomationProperties.Name>
                                                                     </TextBlock>
                                                                     <TextBlock Grid.Column="4" Text="{Binding PriorityLabel}" Margin="0,0,8,0"
+                                                                               ToolTip="{Binding PriorityDescription}" AutomationProperties.HelpText="{Binding PriorityDescription}"
                                                                                Visibility="{DynamicResource HomeDetailVisibility}" Style="{DynamicResource AppearanceDescription}">
                                                                         <AutomationProperties.Name>
                                                                             <MultiBinding StringFormat="{}{0} {1}">
@@ -392,12 +399,15 @@
                                                                             </MultiBinding>
                                                                         </AutomationProperties.Name>
                                                                     </TextBlock>
-                                                                    <TextBlock Grid.Column="6" Text="{Binding Status}" TextWrapping="Wrap"
+                                                                    <TextBlock Grid.Column="6" Text="{Binding Status}" TextWrapping="Wrap" Margin="0,0,8,0"
                                                                                Visibility="{DynamicResource HomeDetailVisibility}" Style="{DynamicResource AppearanceDescription}" />
-                                                                    <StackPanel Grid.Row="1" Grid.ColumnSpan="7" Visibility="{DynamicResource HomeDetailVisibility}">
+                                                                    <TextBlock Grid.Column="7" Text="{Binding Source}" Visibility="{DynamicResource HomeSourceVisibility}"
+                                                                               Style="{DynamicResource AppearanceDescription}" />
+                                                                    <StackPanel Grid.Row="1" Grid.ColumnSpan="8" Visibility="{DynamicResource HomeDetailVisibility}">
                                                                         <TextBlock Text="{Binding PriorityDescription}" Margin="0,6,0,0">
                                                                             <TextBlock.Style>
                                                                                 <Style TargetType="TextBlock" BasedOn="{StaticResource AppearanceDescription}">
+                                                                                    <Setter Property="Visibility" Value="{DynamicResource HomeRowDetailVisibility}" />
                                                                                     <Style.Triggers>
                                                                                         <MultiDataTrigger>
                                                                                             <MultiDataTrigger.Conditions>
@@ -436,6 +446,7 @@
                                                         <ColumnDefinition Width="{DynamicResource HomeDetailWidth}" />
                                                         <ColumnDefinition Width="{DynamicResource HomeDetailWidth}" />
                                                         <ColumnDefinition Width="{DynamicResource HomeDetailWidth}" />
+                                                        <ColumnDefinition Width="{DynamicResource HomeSourceWidth}" />
                                                     </Grid.ColumnDefinitions>
                                                     <TextBlock Text="Nome" FontWeight="SemiBold" FontSize="{DynamicResource FontSize12}" />
                                                     <TextBlock Grid.Column="1" Text="Tipo" FontWeight="SemiBold" FontSize="{DynamicResource FontSize12}" />
@@ -447,6 +458,8 @@
                                                                FontSize="{DynamicResource FontSize12}" Visibility="{DynamicResource HomeDetailVisibility}" />
                                                     <TextBlock Grid.Column="6" Text="Stato" FontWeight="SemiBold"
                                                                FontSize="{DynamicResource FontSize12}" Visibility="{DynamicResource HomeDetailVisibility}" />
+                                                    <TextBlock Grid.Column="7" Text="Fonte" FontWeight="SemiBold"
+                                                               FontSize="{DynamicResource FontSize12}" Visibility="{DynamicResource HomeSourceVisibility}" />
                                                 </Grid>
                                             </Border>
                                             <ItemsControl x:Name="HomeOtherPreview" ItemsSource="{Binding HomeOtherPreview}"
@@ -1127,390 +1140,444 @@
 
                     <!-- DRIVER E CHIPSET -->
                     <Grid x:Name="HardwarePage" Visibility="Collapsed">
-                        <Grid.Resources><ResourceDictionary Source="Styles/Operations.xaml" /></Grid.Resources>
-                        <DataGrid Style="{DynamicResource OperationsGrid}" x:Name="DriverInventoryGrid" AutomationProperties.Name="{DynamicResource OperationsInventoryText}"
-                                          ItemsSource="{Binding DriverInventoryView, Mode=OneWay}" IsReadOnly="True"
-                                          SelectionUnit="FullRow" VerticalContentAlignment="Center"
-                                          ScrollViewer.VerticalScrollBarVisibility="Auto"
-                                          HeadersVisibility="Column" ColumnHeaderHeight="44" ScrollViewer.CanContentScroll="True" VirtualizingPanel.IsVirtualizingWhenGrouping="True"
-                                          VirtualizingPanel.ScrollUnit="Pixel"
-                                          >
-                                    <DataGrid.Resources>
-                                    <Style TargetType="DataGridCell" BasedOn="{StaticResource OperationsCell}" />
-                                    <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource OperationsColumnHeader}" />
-                                    <Style TargetType="DataGridRow" BasedOn="{StaticResource OperationsRow}" />
-                                        <Style TargetType="TextBlock" BasedOn="{StaticResource OperationsText}" />
-                                    </DataGrid.Resources>
-
-                                    <!-- One explicit native group keeps the page header visible even for an empty filter.
-                                         Pixel scrolling + grouping virtualization retain bounded/recycled driver rows. -->
-                                    <DataGrid.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></DataGrid.ItemsPanel>
-                                    <DataGrid.Tag>
-                                        <StackPanel x:Name="DriversContent">
-                        <Border x:Name="DriverHeaderCard" Style="{DynamicResource OperationsCard}" Padding="18" Margin="0,0,0,10">
-                            <Grid>
+                        <Grid.Resources>
+                            <ResourceDictionary>
+                                <ResourceDictionary.MergedDictionaries>
+                                    <ResourceDictionary Source="Styles/Operations.xaml" />
+                                </ResourceDictionary.MergedDictionaries>
+                                <Style x:Key="InventoryLabel" TargetType="TextBlock" BasedOn="{StaticResource OperationsText}">
+                                    <Setter Property="Foreground" Value="{DynamicResource MutedTextBrush}" />
+                                </Style>
+                                <Style x:Key="InventoryNumber" TargetType="TextBlock" BasedOn="{StaticResource OperationsText}">
+                                    <Setter Property="FontWeight" Value="SemiBold" />
+                                    <Setter Property="FontSize" Value="{DynamicResource FontSize16}" />
+                                    <Setter Property="Margin" Value="0,0,6,0" />
+                                </Style>
+                                <Style x:Key="InventoryRule" TargetType="Border">
+                                    <Setter Property="Background" Value="{DynamicResource BorderBrush}" />
+                                    <Setter Property="Width" Value="1" />
+                                    <Setter Property="Height" Value="18" />
+                                    <Setter Property="Margin" Value="14,0" />
+                                </Style>
+                                <Style x:Key="InventoryDetailText" TargetType="TextBlock">
+                                    <Setter Property="Foreground" Value="{DynamicResource TextBrush}" />
+                                    <Setter Property="FontSize" Value="{DynamicResource FontSize12}" />
+                                    <Setter Property="Margin" Value="0,3" />
+                                    <Setter Property="TextWrapping" Value="Wrap" />
+                                </Style>
+                                <Style x:Key="InventorySupportButton" TargetType="Button" BasedOn="{StaticResource SettingsButton}">
+                                    <Setter Property="Margin" Value="0,4,8,6" />
+                                    <Setter Property="MinHeight" Value="36" />
+                                    <Setter Property="FontSize" Value="{DynamicResource FontSize12}" />
+                                    <Setter Property="FocusVisualStyle" Value="{StaticResource AppearanceKeyboardFocus}" />
+                                    <Setter Property="MaxWidth" Value="340" />
+                                    <Setter Property="Padding" Value="12,7" />
+                                    <Setter Property="Cursor" Value="Hand" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Path=(ItemsControl.AlternationIndex), RelativeSource={RelativeSource AncestorType={x:Type ContentPresenter}}}" Value="0">
+                                            <Setter Property="BorderBrush" Value="{DynamicResource AccentBrush}" />
+                                            <Setter Property="FontWeight" Value="SemiBold" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </ResourceDictionary>
+                        </Grid.Resources>
+                        <Grid x:Name="DriversContent">
+                            <Grid.RowDefinitions>
+                                <RowDefinition Height="Auto" />
+                                <RowDefinition Height="*" />
+                            </Grid.RowDefinitions>
+                            <Grid x:Name="DriverHeaderCard" Margin="2,4,2,14">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
                                     <ColumnDefinition Width="Auto" />
                                 </Grid.ColumnDefinitions>
-                                <StackPanel>
-                                    <TextBlock Text="Driver e chipset" FontSize="{DynamicResource FontSize24}" FontWeight="SemiBold" />
-                                    <TextBlock Text="{Binding CpuName}" FontSize="{DynamicResource FontSize15}" Margin="0,8,0,0" />
-                                    <TextBlock x:Name="DriverMachineName" Text="{Binding ComputerName}" Foreground="{DynamicResource MutedTextBrush}"
-                                               FontSize="{DynamicResource FontSize12}" Margin="0,4,0,0" />
-                                    <TextBlock Text="{Binding HardwareCheckStatus}" Foreground="{DynamicResource TextBrush}"
-                                               FontSize="{DynamicResource FontSize12}" FontWeight="SemiBold" Margin="0,7,0,0"
-                                               TextWrapping="Wrap" />
-                                    <TextBlock x:Name="DriverSourceDescription" Text="Update Center usa Windows/Microsoft Update e metadati verificati con collegamenti diretti ai produttori. Se una fonte ufficiale non è interrogabile in modo sicuro, viene indicato un controllo manuale senza installare altre app."
-                                               Foreground="{DynamicResource MutedTextBrush}" FontSize="{DynamicResource FontSize10}"
-                                               Margin="0,5,30,0" TextWrapping="Wrap" />
-                                </StackPanel>
-                                <StackPanel x:Name="DriverSummaryPanel" Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                                    <StackPanel HorizontalAlignment="Right">
-                                        <TextBlock Text="DRIVER DA CONTROLLARE" Foreground="{DynamicResource MutedTextBrush}"
-                                                   FontSize="{DynamicResource FontSize10}" FontWeight="SemiBold" HorizontalAlignment="Right" />
-                                        <TextBlock Text="{Binding DriverUpdateCount}" Foreground="{DynamicResource DangerBrush}"
-                                                   FontSize="{DynamicResource FontSize30}" FontWeight="SemiBold" HorizontalAlignment="Right" />
-                                    </StackPanel>
-                                    <Border Width="1" Background="{DynamicResource BorderBrush}" Margin="20,0" />
-                                    <StackPanel HorizontalAlignment="Right">
-                                        <TextBlock Text="CONTROLLI MANUALI" Foreground="{DynamicResource MutedTextBrush}"
-                                                   FontSize="{DynamicResource FontSize10}" FontWeight="SemiBold" HorizontalAlignment="Right" />
-                                        <TextBlock Text="{Binding VendorCheckCount}" Foreground="{DynamicResource AccentBrush}"
-                                                   FontSize="{DynamicResource FontSize30}" FontWeight="SemiBold" HorizontalAlignment="Right" />
-                                    </StackPanel>
-                                </StackPanel>
-                            </Grid>
-                        </Border>
-
-                        <Border Style="{DynamicResource OperationsCard}" Padding="0" Margin="0,0,0,10" ClipToBounds="True">
-                            <StackPanel>
-                                <Grid Margin="18,15,18,10">
-                                    <StackPanel>
-                                        <TextBlock Text="Diagnosi driver problematici" FontWeight="SemiBold" FontSize="{DynamicResource FontSize15}" />
-                                        <TextBlock Foreground="{DynamicResource MutedTextBrush}" FontSize="{DynamicResource FontSize10}" Margin="0,4,0,0">
-                                            <Run Text="{Binding DriverProblemCount, Mode=OneWay}" /><Run Text=" problemi attivi segnalati da Gestione dispositivi" />
-                                        </TextBlock>
-                                    </StackPanel>
-                                </Grid>
-                                <TextBlock x:Name="DriverProblemsEmptyState" Text="Nessun problema elencato. Consulta lo stato del controllo sopra." Margin="18,0,18,12" Grid.Row="1">
-        <TextBlock.Style><Style TargetType="TextBlock" BasedOn="{StaticResource AppearanceDescription}"><Setter Property="Visibility" Value="Collapsed" /><Style.Triggers><DataTrigger Binding="{Binding DriverProblems.Count}" Value="0"><Setter Property="Visibility" Value="Visible" /></DataTrigger></Style.Triggers></Style></TextBlock.Style>
-    </TextBlock>
-<DataGrid Style="{DynamicResource OperationsGrid}" x:Name="DriverProblemsGrid" ItemsSource="{Binding DriverProblems}" AutomationProperties.Name="{DynamicResource OperationsProblemsText}" IsReadOnly="True" SelectionUnit="FullRow"
-                                          ScrollViewer.VerticalScrollBarVisibility="Disabled" Margin="0">
-                                <DataGrid.Resources>
-                                    <Style TargetType="DataGridCell" BasedOn="{StaticResource OperationsCell}" />
-                                    <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource OperationsColumnHeader}" />
-                                    <Style TargetType="DataGridRow" BasedOn="{StaticResource OperationsRow}" />
-                                </DataGrid.Resources>
-                                    <DataGrid.Columns>
-                                        <DataGridTemplateColumn Header="Dispositivo" SortMemberPath="DeviceName" Width="1.7*" MinWidth="210">
-                                            <DataGridTemplateColumn.CellTemplate>
-                                                <DataTemplate>
-                                                    <StackPanel>
-                                                        <TextBlock Style="{DynamicResource OperationsText}" Text="{Binding DeviceName}" TextWrapping="Wrap" FontWeight="SemiBold" />
-                                                        <TextBlock Style="{DynamicResource OperationsText}" Text="{Binding DeviceDetail}" Foreground="{DynamicResource MutedTextBrush}"
-                                                                   FontSize="{DynamicResource FontSize10}" />
-                                                    </StackPanel>
-                                                </DataTemplate>
-                                            </DataGridTemplateColumn.CellTemplate>
-                                        </DataGridTemplateColumn>
-                                        <DataGridTemplateColumn Header="Problema" SortMemberPath="ErrorCode" Width="1.35*" MinWidth="180">
-                                            <DataGridTemplateColumn.CellTemplate>
-                                                <DataTemplate>
-                                                    <StackPanel>
-                                                        <TextBlock Style="{DynamicResource OperationsText}" x:Name="ProblemTitleText" Text="{Binding ErrorTitle}" TextWrapping="Wrap" FontWeight="SemiBold"
-                                                                   Foreground="{DynamicResource TextBrush}" />
-                                                        <TextBlock Style="{DynamicResource OperationsText}" Text="{Binding ErrorCodeLabel}" Foreground="{DynamicResource MutedTextBrush}"
-                                                                   FontSize="{DynamicResource FontSize9}" />
-                                                    </StackPanel>
-                                                    <DataTemplate.Triggers>
-                                                        <DataTrigger Binding="{Binding Severity}" Value="Critico">
-                                                            <Setter TargetName="ProblemTitleText" Property="Foreground" Value="{DynamicResource TextBrush}" />
-                                                        </DataTrigger>
-                                                    </DataTemplate.Triggers>
-                                                </DataTemplate>
-                                            </DataGridTemplateColumn.CellTemplate>
-                                        </DataGridTemplateColumn>
-                                        <DataGridTemplateColumn Header="Riparazione" Width="220" MinWidth="220" CanUserSort="False">
-                                            <DataGridTemplateColumn.CellTemplate>
-                                                <DataTemplate>
-                                                    <StackPanel VerticalAlignment="Center">
-                                                        <Button Content="{Binding RepairActionText}" Style="{DynamicResource SettingsButton}"
-                                                                Padding="10,6" HorizontalAlignment="Left"
-                                                                IsEnabled="{Binding CanManageDriverProblem}"
-                                                                Tag="{Binding}" Click="RepairDriver_Click" />
-                                                        <TextBlock Style="{DynamicResource OperationsText}" Text="{Binding RepairAvailabilityText}"
-                                                                   Foreground="{DynamicResource MutedTextBrush}"
-                                                                   FontSize="{DynamicResource FontSize9}" Margin="0,4,0,0"
-                                                                   TextTrimming="CharacterEllipsis"
-                                                                   ToolTip="{Binding RepairAvailabilityText}" />
-                                                    </StackPanel>
-                                                </DataTemplate>
-                                            </DataGridTemplateColumn.CellTemplate>
-                                        </DataGridTemplateColumn>
-                                        <DataGridTemplateColumn Header="Azione consigliata" SortMemberPath="SuggestedAction" Width="2*" MinWidth="240">
-                                            <DataGridTemplateColumn.CellTemplate>
-                                                <DataTemplate>
-                                                    <TextBlock Style="{DynamicResource OperationsText}" Text="{Binding SuggestedAction}" TextWrapping="Wrap" ToolTip="{Binding DeviceId}" />
-                                                </DataTemplate>
-                                            </DataGridTemplateColumn.CellTemplate>
-                                        </DataGridTemplateColumn>
-                                    </DataGrid.Columns>
-                                </DataGrid>
-                                <TextBlock Text="La riparazione usa soltanto il pacchetto INF già registrato da Windows e richiede conferma amministratore. Nessun driver viene eliminato forzatamente."
-                                           Foreground="{DynamicResource MutedTextBrush}" FontSize="{DynamicResource FontSize10}"
-                                           Margin="18,10,18,15" TextWrapping="Wrap" />
-                            </StackPanel>
-                        </Border>
-
-                        <Border Grid.Row="1" Style="{DynamicResource OperationsCard}" Padding="0" Margin="0,0,0,10" ClipToBounds="True">
-                            <Grid>
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="Auto" />
-                                </Grid.RowDefinitions>
-                                <WrapPanel MinHeight="42" Margin="16,10,14,10">
-                                    <TextBlock Text="Controlli manuali e supporto ufficiale" FontWeight="SemiBold"
-                                               FontSize="{DynamicResource FontSize13}" VerticalAlignment="Center" />
-                                    <TextBlock Margin="12,0,0,0" Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center">
-                                        <Run Text="{Binding VendorCheckCount, Mode=OneWay}" /><Run Text=" disponibili" />
-                                    </TextBlock>
-                                </WrapPanel>
-                                <TextBlock x:Name="DriverVendorsEmptyState" Text="Nessun controllo manuale disponibile." Margin="18,0,18,12" Grid.Row="1">
-        <TextBlock.Style><Style TargetType="TextBlock" BasedOn="{StaticResource AppearanceDescription}"><Setter Property="Visibility" Value="Collapsed" /><Style.Triggers><DataTrigger Binding="{Binding VendorTools.Count}" Value="0"><Setter Property="Visibility" Value="Visible" /></DataTrigger></Style.Triggers></Style></TextBlock.Style>
-    </TextBlock>
-<ScrollViewer x:Name="DriverVendorScrollViewer" Grid.Row="1" MaxHeight="230" Margin="12,0,12,12"
-                                              HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Disabled"
-                                              CanContentScroll="True">
-                                    <ScrollViewer.Style><Style TargetType="ScrollViewer"><Setter Property="Visibility" Value="Visible" /><Style.Triggers><DataTrigger Binding="{Binding VendorTools.Count}" Value="0"><Setter Property="Visibility" Value="Collapsed" /></DataTrigger></Style.Triggers></Style></ScrollViewer.Style>
-                                    <ItemsControl ItemsSource="{Binding VendorTools}">
-                                        <ItemsControl.ItemsPanel>
-                                            <ItemsPanelTemplate>
-                                                <StackPanel Orientation="Horizontal" />
-                                            </ItemsPanelTemplate>
-                                        </ItemsControl.ItemsPanel>
-                                        <ItemsControl.ItemTemplate>
-                                            <DataTemplate>
-                                                <Border Width="290" MinHeight="154" Background="{DynamicResource SurfaceAltBrush}"
-                                                        BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1"
-                                                        CornerRadius="13" Margin="0,0,9,0" Padding="13">
-                                                    <Grid ToolTip="{Binding CompatibilityLabel}">
-                                                        <Grid.RowDefinitions>
-                                                            <RowDefinition Height="Auto" />
-                                                            <RowDefinition Height="Auto" />
-                                                            <RowDefinition Height="*" />
-                                                            <RowDefinition Height="Auto" />
-                                                        </Grid.RowDefinitions>
-                                                        <TextBlock Text="{Binding Name}" FontWeight="SemiBold"
-                                                                   FontSize="{DynamicResource FontSize13}" TextTrimming="CharacterEllipsis" />
-                                                        <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,5,0,4">
-                                                            <Border Background="{DynamicResource AccentSoftBrush}" CornerRadius="7" Padding="6,2" Margin="0,0,6,0">
-                                                                <TextBlock Text="{Binding ConfidenceLabel}" Foreground="{DynamicResource AccentBrush}"
-                                                                           FontSize="{DynamicResource FontSize9}" FontWeight="SemiBold" />
-                                                            </Border>
-                                                            <TextBlock Text="{Binding SourceLabel}" Foreground="{DynamicResource MutedTextBrush}"
-                                                                       FontSize="{DynamicResource FontSize9}" VerticalAlignment="Center"
-                                                                       TextTrimming="CharacterEllipsis" />
-                                                        </StackPanel>
-                                                        <TextBlock Grid.Row="2" Text="{Binding Description}" Foreground="{DynamicResource MutedTextBrush}"
-                                                                   FontSize="{DynamicResource FontSize9}" TextWrapping="Wrap"
-                                                                   MaxHeight="60" TextTrimming="CharacterEllipsis" ToolTip="{Binding Description}" />
-                                                        <Button Grid.Row="3" Content="{Binding ActionLabel}" Tag="{Binding LaunchTarget}"
-                                                                Style="{DynamicResource SettingsButton}" HorizontalAlignment="Left"
-                                                                Padding="10,5" FontSize="{DynamicResource FontSize10}" Click="OpenVendorSupport_Click" />
-                                                    </Grid>
-                                                </Border>
-                                            </DataTemplate>
-                                        </ItemsControl.ItemTemplate>
-                                    </ItemsControl>
-                                </ScrollViewer>
-                            </Grid>
-                        </Border>
-
-                        <Border Grid.Row="2" Style="{DynamicResource OperationsCard}" Padding="0" ClipToBounds="True" Margin="0,0,0,2">
-                            <Grid>
-                                <Grid.RowDefinitions>
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="Auto" />
-                                    <RowDefinition Height="*" />
-                                </Grid.RowDefinitions>
-
-                                <Grid Background="{DynamicResource SurfaceAltBrush}" MinHeight="56">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition Width="Auto" />
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel VerticalAlignment="Center" Margin="16,8">
-                                        <TextBlock Text="Inventario driver installati" FontWeight="SemiBold" FontSize="{DynamicResource FontSize14}" />
-                                        <TextBlock Foreground="{DynamicResource MutedTextBrush}" FontSize="{DynamicResource FontSize10}" Margin="0,3,0,0">
-                                            <Run Text="{Binding DriverCount, Mode=OneWay}" /><Run Text=" dispositivi · " />
-                                            <Run Text="{Binding ChipsetCount, Mode=OneWay}" /><Run Text=" CPU/chipset" />
-                                        </TextBlock>
-                                    </StackPanel>
-                                    <TextBlock Grid.Column="1" Text="{Binding VisibleDriverCount}" AutomationProperties.Name="{DynamicResource OperationsVisibleDriversText}"
-                                               Foreground="{DynamicResource MutedTextBrush}" VerticalAlignment="Center" Margin="16,8" />
-                                </Grid>
-
-                                <Grid Grid.Row="1" Margin="12">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*" />
-                                        <ColumnDefinition x:Name="DriverFilterColumn" Width="190" />
-                                    </Grid.ColumnDefinitions>
-                                    <Grid Margin="0,0,10,0">
-                                        <TextBox x:Name="DriverInventorySearchBox" AutomationProperties.Name="{DynamicResource OperationsSearchDriversText}"
-                                                 Text="{Binding DriverSearchText, UpdateSourceTrigger=PropertyChanged}"
-                                                 ToolTip="Cerca per dispositivo, categoria, produttore, versione o ID hardware"
-                                                 Style="{DynamicResource OperationsSearch}" />
-                                        <TextBlock Text="Cerca nei dispositivi" Foreground="{DynamicResource MutedTextBrush}"
-                                                   Margin="13,0,8,0" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" VerticalAlignment="Center" IsHitTestVisible="False">
-                                            <TextBlock.Style>
-                                                <Style TargetType="TextBlock">
-                                                    <Setter Property="Visibility" Value="Collapsed" />
-                                                    <Style.Triggers>
-                                                        <DataTrigger Binding="{Binding Text, ElementName=DriverInventorySearchBox}" Value="">
-                                                            <Setter Property="Visibility" Value="Visible" />
-                                                        </DataTrigger>
-                                                    </Style.Triggers>
-                                                </Style>
-                                            </TextBlock.Style>
-                                        </TextBlock>
+                                <StackPanel Margin="0,0,10,0" VerticalAlignment="Center">
+                                    <TextBlock Text="{Binding Tag[Title], ElementName=HardwarePage}" FontSize="{DynamicResource FontSize23}" FontWeight="SemiBold"
+                                               TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" />
+                                    <Grid Margin="0,4,0,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock x:Name="DriverMachineName" Text="{Binding ComputerName}" MaxWidth="260" Margin="0,0,12,0"
+                                                   Style="{StaticResource InventoryLabel}" />
+                                        <TextBlock Grid.Column="1" Text="{Binding InventoryLastCheck}" Style="{StaticResource InventoryLabel}" />
                                     </Grid>
-                                    <ComboBox x:Name="DriverTypeChoice" AutomationProperties.Name="{DynamicResource OperationsDriverFilterText}" Style="{DynamicResource SettingsComboBox}" Grid.Column="1" SelectedValue="{Binding DriverInventoryFilter}"
-                                              SelectedValuePath="Tag">
-                                        <ComboBoxItem Content="Tutti" Tag="Tutti" />
-                                        <ComboBoxItem Content="Con aggiornamenti" Tag="Con aggiornamenti" />
-                                        <ComboBoxItem Content="CPU e chipset" Tag="CPU e chipset" />
-                                        <ComboBoxItem Content="Grafica" Tag="Grafica" />
-                                        <ComboBoxItem Content="Audio" Tag="Audio" />
-                                        <ComboBoxItem Content="Rete" Tag="Rete" />
-                                    </ComboBox>
-                                </Grid>
-
-<Border x:Name="DriverInventoryEmptyState" Grid.Row="2" Background="{DynamicResource SurfaceBrush}" Margin="1" Padding="24" IsHitTestVisible="False">
-        <Border.Style><Style TargetType="Border"><Setter Property="Visibility" Value="Collapsed" />
-            <Style.Triggers><DataTrigger Binding="{Binding VisibleDriverCount}" Value="0"><Setter Property="Visibility" Value="Visible" /></DataTrigger></Style.Triggers>
-        </Style></Border.Style>
-        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center" MaxWidth="460">
-            <TextBlock Text="Nessun dispositivo da mostrare" FontSize="{DynamicResource FontSize18}" FontWeight="SemiBold" TextAlignment="Center" />
-            <TextBlock Text="Avvia una scansione o modifica i filtri dei dispositivi." Style="{DynamicResource AppearanceDescription}" TextAlignment="Center" Margin="0,8,0,0" />
-        </StackPanel>
-    </Border>
+                                </StackPanel>
+                                <StackPanel Grid.Column="1" VerticalAlignment="Center" Orientation="Horizontal">
+                                    <Button x:Name="DriverAdvancedButton" Style="{StaticResource SettingsButton}" Margin="0,0,9,0"
+                                            Content="{Binding Tag[Advanced], ElementName=HardwarePage}" Click="DriverAdvanced_Click" />
+                                    <Button x:Name="DriverScanButton" Content="{Binding Tag[Scan], ElementName=HardwarePage}"
+                                            Click="DriverScan_Click" IsEnabled="{Binding CanScan}">
+                                        <Button.Style>
+                                            <Style TargetType="Button" BasedOn="{StaticResource SettingsSaveButton}">
+                                                <Setter Property="Padding" Value="18,9" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsScanRunning}" Value="True">
+                                                        <Setter Property="Visibility" Value="Collapsed" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                    </Button>
+                                    <Button Content="{Binding Tag[Cancel], ElementName=HardwarePage}" Click="CancelScan_Click">
+                                        <Button.Style>
+                                            <Style TargetType="Button" BasedOn="{StaticResource SettingsButton}">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding IsScanRunning}" Value="True">
+                                                        <Setter Property="Visibility" Value="Visible" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </Button.Style>
+                                    </Button>
+                                </StackPanel>
                             </Grid>
-                        </Border>
+
+                            <Border Grid.Row="1" Style="{StaticResource OperationsCard}" Padding="0" Margin="0" ClipToBounds="True">
+                                <Grid Margin="1,0,1,6">
+                                    <Grid.RowDefinitions>
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="Auto" />
+                                        <RowDefinition Height="*" />
+                                        <RowDefinition Height="Auto" />
+                                    </Grid.RowDefinitions>
+                                    <Grid Margin="14,12,14,0">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel x:Name="DriverSummaryPanel" Orientation="Horizontal" VerticalAlignment="Center">
+                                            <TextBlock Text="{Binding InventoryUpdateCount}" Style="{StaticResource InventoryNumber}" />
+                                            <TextBlock Text="{Binding Tag[Updates], ElementName=HardwarePage}" Style="{StaticResource InventoryLabel}" />
+                                            <Border Style="{StaticResource InventoryRule}" />
+                                            <TextBlock Text="{Binding InventoryReviewCount}" Style="{StaticResource InventoryNumber}" />
+                                            <TextBlock Text="{Binding Tag[Review], ElementName=HardwarePage}" Style="{StaticResource InventoryLabel}" />
+                                            <Border Style="{StaticResource InventoryRule}" />
+                                            <TextBlock Text="{Binding InventoryProblemCount}" Style="{StaticResource InventoryNumber}" />
+                                            <TextBlock Text="{Binding Tag[Problems], ElementName=HardwarePage}" Style="{StaticResource InventoryLabel}" />
                                         </StackPanel>
-                                    </DataGrid.Tag>
-                                    <DataGrid.Template>
-                                        <ControlTemplate TargetType="DataGrid">
-                                            <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}" BorderThickness="{TemplateBinding BorderThickness}" ClipToBounds="True">
-                                                <ScrollViewer x:Name="DG_ScrollViewer" Focusable="False" CanContentScroll="True"
-                                                              VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto">
-                                                    <ScrollViewer.Template>
-                                                        <ControlTemplate TargetType="ScrollViewer">
-                                                            <Grid ClipToBounds="True">
-                                                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                                                <Grid.RowDefinitions><RowDefinition Height="*" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
-                                                                <ScrollContentPresenter x:Name="PART_ScrollContentPresenter" CanContentScroll="{TemplateBinding CanContentScroll}" />
-                                                                <!-- WPF requires the native header presenter to remain in this template
-                                                                     under its owning ScrollViewer, including when the inventory is empty. -->
-                                                                <DataGridColumnHeadersPresenter x:Name="PART_ColumnHeadersPresenter" VerticalAlignment="Top"
-                                                                                                Height="{Binding ColumnHeaderHeight, RelativeSource={RelativeSource AncestorType=DataGrid}}">
-                                                                    <DataGridColumnHeadersPresenter.RenderTransform><TranslateTransform x:Name="DriverHeadersOffset" /></DataGridColumnHeadersPresenter.RenderTransform>
-                                                                </DataGridColumnHeadersPresenter>
-                                                                <ScrollBar x:Name="PART_VerticalScrollBar" Grid.Column="1" Orientation="Vertical"
-                                                                           Maximum="{TemplateBinding ScrollableHeight}" ViewportSize="{TemplateBinding ViewportHeight}"
-                                                                           Value="{Binding VerticalOffset, RelativeSource={RelativeSource TemplatedParent}, Mode=OneWay}"
-                                                                           Visibility="{TemplateBinding ComputedVerticalScrollBarVisibility}" />
-                                                                <ScrollBar x:Name="PART_HorizontalScrollBar" Grid.Row="1" Orientation="Horizontal"
-                                                                           Maximum="{TemplateBinding ScrollableWidth}" ViewportSize="{TemplateBinding ViewportWidth}"
-                                                                           Value="{Binding HorizontalOffset, RelativeSource={RelativeSource TemplatedParent}, Mode=OneWay}"
-                                                                           Visibility="{TemplateBinding ComputedHorizontalScrollBarVisibility}" />
-                                                            </Grid>
-                                                        </ControlTemplate>
-                                                    </ScrollViewer.Template>
-                                                    <ItemsPresenter />
-                                                </ScrollViewer>
-                                            </Border>
-                                        </ControlTemplate>
-                                    </DataGrid.Template>
-                                    <DataGrid.GroupStyle>
-                                        <GroupStyle HidesIfEmpty="False">
-                                            <GroupStyle.Panel><ItemsPanelTemplate><DataGridRowsPresenter IsVirtualizing="True" IsVirtualizingWhenGrouping="True" VirtualizationMode="Recycling" ScrollUnit="Pixel" /></ItemsPanelTemplate></GroupStyle.Panel>
-                                            <GroupStyle.HeaderTemplate>
-                                                <DataTemplate>
-                                                    <SelectiveScrollingGrid>
-                                                        <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
-                                                        <ContentPresenter Content="{Binding Tag, RelativeSource={RelativeSource AncestorType=DataGrid}}"
-                                                                          SelectiveScrollingGrid.SelectiveScrollingOrientation="Vertical"
-                                                                          Width="{Binding ViewportWidth, RelativeSource={RelativeSource AncestorType=ScrollViewer}}" HorizontalAlignment="Left" />
-                                                        <Border Grid.Row="1" Height="{Binding ColumnHeaderHeight, RelativeSource={RelativeSource AncestorType=DataGrid}}" />
-                                                    </SelectiveScrollingGrid>
-                                                </DataTemplate>
-                                            </GroupStyle.HeaderTemplate>
-                                        </GroupStyle>
-                                    </DataGrid.GroupStyle>
-                                    <DataGrid.Columns>
-                                        <DataGridTemplateColumn Header="Dispositivo" SortMemberPath="DeviceName" Width="2.4*" MinWidth="250">
-                                            <DataGridTemplateColumn.CellTemplate>
-                                                <DataTemplate>
-                                                    <StackPanel VerticalAlignment="Center">
-                                                        <TextBlock Style="{DynamicResource OperationsText}" Text="{Binding DisplayName}" FontWeight="SemiBold" ToolTip="{Binding DeviceName}" />
-                                                        <TextBlock Foreground="{DynamicResource MutedTextBrush}"
-                                                                   FontSize="{DynamicResource FontSize10}" Margin="0,3,0,0">
-                                                            <Run Text="{Binding CategoryLabel, Mode=OneWay}" /><Run Text=" · " /><Run Text="{Binding ProviderLabel, Mode=OneWay}" />
-                                                        </TextBlock>
-                                                    </StackPanel>
-                                                </DataTemplate>
-                                            </DataGridTemplateColumn.CellTemplate>
-                                        </DataGridTemplateColumn>
+                                        <TextBlock Grid.Column="1" x:Name="DriverCoverage" Text="{Binding InventoryCoverage}" Margin="12,0,0,0"
+                                                   HorizontalAlignment="Right" FontSize="{DynamicResource FontSize11}" Style="{StaticResource InventoryLabel}" />
+                                    </Grid>
+                                    <Grid Grid.Row="1" Margin="14,11,14,12">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition x:Name="DriverFilterColumn" Width="184" />
+                                            <ColumnDefinition x:Name="DriverStatusFilterColumn" Width="220" />
+                                        </Grid.ColumnDefinitions>
+                                        <Grid>
+                                            <TextBox x:Name="DriverInventorySearch" AutomationProperties.Name="{DynamicResource OperationsSearchDriversText}"
+                                                     Text="{Binding DriverSearchText, UpdateSourceTrigger=PropertyChanged}"
+                                                     Style="{StaticResource OperationsSearch}" />
+                                            <TextBlock Text="{Binding Tag[Search], ElementName=HardwarePage}" IsHitTestVisible="False"
+                                                       Margin="13,0,8,0" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis">
+                                                <TextBlock.Style>
+                                                    <Style TargetType="TextBlock" BasedOn="{StaticResource InventoryLabel}">
+                                                        <Setter Property="Visibility" Value="Collapsed" />
+                                                        <Style.Triggers>
+                                                            <DataTrigger Binding="{Binding Text, ElementName=DriverInventorySearch}" Value="">
+                                                                <Setter Property="Visibility" Value="Visible" />
+                                                            </DataTrigger>
+                                                        </Style.Triggers>
+                                                    </Style>
+                                                </TextBlock.Style>
+                                            </TextBlock>
+                                        </Grid>
+                                        <ComboBox x:Name="DriverTypeChoice" AutomationProperties.Name="{Binding Tag[Category], ElementName=HardwarePage}"
+                                                  Style="{StaticResource SettingsComboBox}" Grid.Column="1" Margin="10,0,0,0"
+                                                  SelectedValue="{Binding DriverInventoryFilter}" SelectedValuePath="Tag">
+                                            <ComboBoxItem Content="{Binding Tag[Categories], ElementName=HardwarePage}" Tag="Tutti" />
+                                            <ComboBoxItem Content="{Binding Tag[Chipset], ElementName=HardwarePage}" Tag="CPU e chipset" />
+                                            <ComboBoxItem Content="{Binding Tag[Graphics], ElementName=HardwarePage}" Tag="Grafica" />
+                                            <ComboBoxItem Content="Audio" Tag="Audio" />
+                                            <ComboBoxItem Content="{Binding Tag[Network], ElementName=HardwarePage}" Tag="Rete" />
+                                            <ComboBoxItem Content="Bluetooth" Tag="Bluetooth" />
+                                            <ComboBoxItem Content="{Binding Tag[Storage], ElementName=HardwarePage}" Tag="Archiviazione" />
+                                            <ComboBoxItem Content="{Binding Tag[Other], ElementName=HardwarePage}" Tag="Altro" />
+                                        </ComboBox>
+                                        <ComboBox x:Name="DriverStatusChoice" AutomationProperties.Name="{Binding Tag[Status], ElementName=HardwarePage}"
+                                                  Style="{StaticResource SettingsComboBox}" Grid.Column="2" Margin="10,0,0,0"
+                                                  SelectedValue="{Binding DriverStatusFilter}" SelectedValuePath="Tag">
+                                            <ComboBoxItem Content="{Binding Tag[Statuses], ElementName=HardwarePage}" Tag="Tutti" />
+                                            <ComboBoxItem Content="{Binding Tag[WithUpdate], ElementName=HardwarePage}" Tag="Available" />
+                                            <ComboBoxItem Content="{Binding Tag[Candidate], ElementName=HardwarePage}" Tag="Candidate" />
+                                            <ComboBoxItem Content="{Binding Tag[Managed], ElementName=HardwarePage}" Tag="Managed" />
+                                            <ComboBoxItem Content="{Binding Tag[Review], ElementName=HardwarePage}" Tag="Attention" />
+                                            <ComboBoxItem Content="{Binding Tag[Ambiguous], ElementName=HardwarePage}" Tag="Review" />
+                                            <ComboBoxItem Content="{Binding Tag[NoOffer], ElementName=HardwarePage}" Tag="NoOffer" />
+                                            <ComboBoxItem Content="{Binding Tag[Incomplete], ElementName=HardwarePage}" Tag="Incomplete" />
+                                            <ComboBoxItem Content="{Binding Tag[Unchecked], ElementName=HardwarePage}" Tag="Unchecked" />
+                                            <ComboBoxItem Content="{Binding Tag[Aligned], ElementName=HardwarePage}" Tag="Aligned" />
+                                            <ComboBoxItem Content="{Binding Tag[ProblemFilter], ElementName=HardwarePage}" Tag="Problems" />
+                                        </ComboBox>
+                                    </Grid>
 
-                                        <DataGridTemplateColumn Header="Versione installata" SortMemberPath="InstalledVersion" Width="1.15*" MinWidth="180">
-                                            <DataGridTemplateColumn.CellTemplate>
-                                                <DataTemplate>
-                                                    <StackPanel VerticalAlignment="Center">
-                                                        <TextBlock Style="{DynamicResource OperationsText}" Text="{Binding InstalledVersion}" FontWeight="SemiBold"
-                                                                   ToolTip="{Binding InstalledVersion}" />
-                                                        <TextBlock Style="{DynamicResource OperationsText}" Text="{Binding DriverDateLabel}"
-                                                                   Foreground="{DynamicResource MutedTextBrush}"
-                                                                   FontSize="{DynamicResource FontSize10}" Margin="0,3,0,0" />
-                                                    </StackPanel>
-                                                </DataTemplate>
-                                            </DataGridTemplateColumn.CellTemplate>
-                                        </DataGridTemplateColumn>
-
-                                        <DataGridTemplateColumn Header="Stato fonti ufficiali" SortMemberPath="HasUpdate" Width="1.55*" MinWidth="260">
-                                            <DataGridTemplateColumn.CellTemplate>
-                                                <DataTemplate>
-                                                    <StackPanel VerticalAlignment="Center">
-                                                        <Border x:Name="DriverStatusBadge" Background="{DynamicResource AccentSoftBrush}"
-                                                                CornerRadius="8" Padding="9,4" HorizontalAlignment="Left">
-                                                            <TextBlock Style="{DynamicResource OperationsText}" x:Name="DriverStatusText" Text="{Binding Status}"
-                                                                       Foreground="{DynamicResource TextBrush}"
-                                                                       FontSize="{DynamicResource FontSize11}" FontWeight="SemiBold" />
+                                    <DataGrid Grid.Row="2" x:Name="DriverInventoryGrid" Style="{StaticResource OperationsGrid}"
+                                              AutomationProperties.Name="{DynamicResource OperationsInventoryText}"
+                                              ItemsSource="{Binding DriverInventoryView, Mode=OneWay}" IsReadOnly="True"
+                                              SelectionUnit="FullRow" CanUserResizeColumns="False" HeadersVisibility="Column" CanUserReorderColumns="False"
+                                              EnableRowVirtualization="True" EnableColumnVirtualization="True"
+                                              VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Pixel"
+                                              ScrollViewer.CanContentScroll="True" ScrollViewer.VerticalScrollBarVisibility="Auto"
+                                              ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                              PreviewKeyDown="DriverInventoryGrid_PreviewKeyDown" KeyboardNavigation.TabNavigation="Once">
+                                        <DataGrid.CellStyle>
+                                            <Style TargetType="DataGridCell" BasedOn="{StaticResource OperationsCell}">
+                                                <Setter Property="Padding" Value="10,6" />
+                                            </Style>
+                                        </DataGrid.CellStyle>
+                                        <DataGrid.ColumnHeaderStyle>
+                                            <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource OperationsColumnHeader}">
+                                                <Setter Property="Padding" Value="10,9" />
+                                            </Style>
+                                        </DataGrid.ColumnHeaderStyle>
+                                        <DataGrid.Columns>
+                                            <DataGridTemplateColumn Header="Dispositivo" SortMemberPath="DeviceName" Width="2.3*" MinWidth="155">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <StackPanel VerticalAlignment="Center">
+                                                            <TextBlock Text="{Binding DisplayName}" Style="{StaticResource OperationsText}" FontWeight="SemiBold" />
+                                                            <TextBlock Text="{Binding ProviderLabel}" Style="{StaticResource InventoryLabel}" FontSize="{DynamicResource FontSize11}" Margin="0,2,0,0" />
+                                                        </StackPanel>
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
+                                            <DataGridTemplateColumn x:Name="DriverInstalledColumn" Header="Installata" SortMemberPath="InstalledVersion" Width="1.1*" MinWidth="114">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate><TextBlock Text="{Binding InstalledVersion}" Style="{StaticResource OperationsText}" /></DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
+                                            <DataGridTemplateColumn x:Name="DriverAvailableColumn" Header="Disponibile" SortMemberPath="AvailableVersion" Width="1.1*" MinWidth="114">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate><TextBlock Text="{Binding AvailableVersion}" Style="{StaticResource OperationsText}" /></DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
+                                            <DataGridTemplateColumn Header="Stato" SortMemberPath="Status" Width="2.85*" MinWidth="179">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <StackPanel VerticalAlignment="Center">
+                                                            <Border CornerRadius="6" Padding="8,4" HorizontalAlignment="Left">
+                                                                <Border.Style>
+                                                                    <Style TargetType="Border">
+                                                                        <Setter Property="Background" Value="{DynamicResource SurfaceAltBrush}" />
+                                                                        <Style.Triggers>
+                                                                            <DataTrigger Binding="{Binding Assessment}" Value="Available">
+                                                                                <Setter Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+                                                                            </DataTrigger>
+                                                                            <DataTrigger Binding="{Binding Assessment}" Value="Review">
+                                                                                <Setter Property="Background" Value="{DynamicResource WarningSoftBrush}" />
+                                                                            </DataTrigger>
+                                                                            <DataTrigger Binding="{Binding Assessment}" Value="Candidate">
+                                                                                <Setter Property="Background" Value="{DynamicResource WarningSoftBrush}" />
+                                                                            </DataTrigger>
+                                                                        </Style.Triggers>
+                                                                    </Style>
+                                                                </Border.Style>
+                                                                <TextBlock Text="{Binding Status}" Style="{StaticResource OperationsText}"
+                                                                           TextWrapping="Wrap" TextTrimming="None" FontSize="{DynamicResource FontSize11}" />
+                                                            </Border>
+                                                            <TextBlock Text="{DynamicResource DriverPnpText}" Margin="0,3,0,0" FontWeight="SemiBold">
+                                                                <TextBlock.Style>
+                                                                    <Style TargetType="TextBlock" BasedOn="{StaticResource OperationsText}">
+                                                                        <Setter Property="Visibility" Value="Collapsed" />
+                                                                        <Style.Triggers>
+                                                                            <DataTrigger Binding="{Binding IsProblem}" Value="True">
+                                                                                <Setter Property="Visibility" Value="Visible" />
+                                                                            </DataTrigger>
+                                                                        </Style.Triggers>
+                                                                    </Style>
+                                                                </TextBlock.Style>
+                                                            </TextBlock>
+                                                        </StackPanel>
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
+                                            <DataGridTemplateColumn x:Name="DriverSourceColumn" Header="Fonte" SortMemberPath="AvailableSource" Width="1.3*" MinWidth="135">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <TextBlock Text="{Binding AvailableSource}" Style="{StaticResource OperationsText}" FontSize="{DynamicResource FontSize11}" TextWrapping="Wrap" />
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
+                                            <DataGridTemplateColumn Header="" Width="102" CanUserSort="False">
+                                                <DataGridTemplateColumn.CellTemplate>
+                                                    <DataTemplate>
+                                                        <Button Style="{DynamicResource OperationsRowButton}" Content="{DynamicResource DriverDetailsText}"
+                                                                HorizontalAlignment="Right" Click="DriverDetails_Click" />
+                                                    </DataTemplate>
+                                                </DataGridTemplateColumn.CellTemplate>
+                                            </DataGridTemplateColumn>
+                                        </DataGrid.Columns>
+                                    </DataGrid>
+                                    <TextBlock Grid.Row="2" x:Name="DriverInventoryEmptyState" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                               Margin="18,40,18,0" TextWrapping="Wrap" Foreground="{DynamicResource MutedTextBrush}" IsHitTestVisible="False">
+                                        <TextBlock.Style>
+                                            <Style TargetType="TextBlock">
+                                                <Setter Property="Visibility" Value="Collapsed" />
+                                                <Setter Property="Text" Value="{Binding Tag[NoMatch], ElementName=HardwarePage}" />
+                                                <Style.Triggers>
+                                                    <DataTrigger Binding="{Binding VisibleDriverCount}" Value="0">
+                                                        <Setter Property="Visibility" Value="Visible" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding DriverCount}" Value="0">
+                                                        <Setter Property="Text" Value="{Binding Tag[Empty], ElementName=HardwarePage}" />
+                                                    </DataTrigger>
+                                                    <DataTrigger Binding="{Binding IsScanRunning}" Value="True">
+                                                        <Setter Property="Text" Value="{Binding StatusText}" />
+                                                    </DataTrigger>
+                                                </Style.Triggers>
+                                            </Style>
+                                        </TextBlock.Style>
+                                    </TextBlock>
+                                    <Grid Grid.Row="3" Margin="14,7,14,2">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Orientation="Horizontal">
+                                            <TextBlock Text="{Binding Tag[Visible], ElementName=HardwarePage}" Style="{StaticResource InventoryLabel}" />
+                                            <TextBlock Text="{Binding VisibleDriverCount}" Style="{StaticResource OperationsText}" Margin="7,0,0,0" FontWeight="SemiBold" />
+                                            <TextBlock Text=" / " Style="{StaticResource InventoryLabel}" />
+                                            <TextBlock Text="{Binding DriverCount}" Style="{StaticResource InventoryLabel}" />
+                                        </StackPanel>
+                                        <TextBlock Grid.Column="1" Margin="8,0,0,0" HorizontalAlignment="Right" x:Name="DriverFooterCoverage"
+                                                   Text="{Binding InventoryCoverage}" Style="{StaticResource InventoryLabel}"
+                                                   FontSize="{DynamicResource FontSize11}" Visibility="Collapsed" />
+                                        <TextBlock Grid.Column="1" Margin="8,0,0,0" HorizontalAlignment="Right" x:Name="DriverFooterHint"
+                                                   Text="{Binding Tag[KeyboardHint], ElementName=HardwarePage}" Style="{StaticResource InventoryLabel}" FontSize="{DynamicResource FontSize11}"/>
+                                    </Grid>
+                                </Grid>
+                            </Border>
+                        </Grid>
+                        <Grid x:Name="DriverDetailsPane" Visibility="Collapsed" KeyboardNavigation.TabNavigation="Cycle"
+                              KeyboardNavigation.ControlTabNavigation="Cycle" PreviewKeyDown="DriverDetailsPane_PreviewKeyDown">
+                            <Border Background="{DynamicResource BackgroundBrush}" Opacity="0.84" MouseLeftButtonUp="DriverDetailsBackdrop_Click" />
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="4*" MaxWidth="770" />
+                                </Grid.ColumnDefinitions>
+                                <Border Grid.Column="1" Background="{DynamicResource SurfaceBrush}" CornerRadius="16"
+                                        BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" Padding="18,16,10,14">
+                                    <DockPanel>
+                                        <DockPanel DockPanel.Dock="Top" Margin="2,0,10,14">
+                                            <Button x:Name="DriverDetailsClose" DockPanel.Dock="Right" Style="{StaticResource SettingsButton}"
+                                                    Margin="10,0,0,0" Content="{DynamicResource OperationsCloseText}" Click="DriverDetailsClose_Click" />
+                                            <TextBlock x:Name="DriverDetailsTitle" VerticalAlignment="Center" FontSize="{DynamicResource FontSize16}"
+                                                       FontWeight="SemiBold" TextTrimming="CharacterEllipsis" ToolTip="{Binding Text, RelativeSource={RelativeSource Self}}" />
+                                        </DockPanel>
+                                        <ScrollViewer x:Name="DriverDetailsScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                                            <StackPanel Margin="2,0,10,4">
+                                                <StackPanel x:Name="DriverDetailContent">
+                                                    <StackPanel x:Name="DriverEvidenceCard">
+                                                        <Border Background="{DynamicResource SurfaceAltBrush}" CornerRadius="10" Padding="14,10">
+                                                            <StackPanel>
+                                                                <TextBlock Text="{Binding Status}" Style="{StaticResource InventoryDetailText}" FontSize="{DynamicResource FontSize15}" FontWeight="SemiBold" />
+                                                                <TextBlock x:Name="DriverEvidenceVersions" Style="{StaticResource InventoryDetailText}" />
+                                                                <Button x:Name="DriverOpenUpdate" Style="{StaticResource SettingsButton}" HorizontalAlignment="Left"
+                                                                        Content="{Binding Tag[OpenUpdate], ElementName=HardwarePage}" Click="DriverOpenUpdate_Click"
+                                                                        Margin="0,8,0,0" Visibility="Collapsed" />
+                                                                <TextBlock x:Name="DriverSupportHint" Style="{StaticResource InventoryDetailText}" Visibility="Collapsed" />
+                                                                <ItemsControl x:Name="DriverRowGuides" AlternationCount="{Binding Items.Count, RelativeSource={RelativeSource Self}}">
+                                                                    <ItemsControl.ItemsPanel>
+                                                                        <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
+                                                                    </ItemsControl.ItemsPanel>
+                                                                    <ItemsControl.ItemTemplate>
+                                                                        <DataTemplate>
+                                                                            <Button Style="{StaticResource InventorySupportButton}"
+                                                                                    IsEnabled="{Binding DataContext.CanScan, RelativeSource={RelativeSource AncestorType={x:Type Window}}}"
+                                                                                    Content="{Binding ActionLabel}" ToolTip="{Binding ActionHint}"
+                                                                                    AutomationProperties.Name="{Binding ActionLabel}"
+                                                                                    AutomationProperties.HelpText="{Binding Description}"
+                                                                                    Tag="{Binding Url}" Click="DriverSupport_Click">
+                                                                                <Button.ContentTemplate>
+                                                                                    <DataTemplate><TextBlock Text="{Binding}" TextWrapping="Wrap" /></DataTemplate>
+                                                                                </Button.ContentTemplate>
+                                                                            </Button>
+                                                                        </DataTemplate>
+                                                                    </ItemsControl.ItemTemplate>
+                                                                </ItemsControl>
+                                                                <TextBlock x:Name="DriverSupportError" Style="{StaticResource InventoryDetailText}"
+                                                                           AutomationProperties.LiveSetting="Polite" Visibility="Collapsed" />
+                                                                <TextBox x:Name="DriverManualAddress" IsReadOnly="True" TextWrapping="Wrap" Visibility="Collapsed"
+                                                                         Margin="0,6,0,4" AutomationProperties.Name="URL" />
+                                                                <TextBlock x:Name="DriverEvidenceSource" Style="{StaticResource InventoryDetailText}" />
+                                                                <TextBlock Text="{Binding CompatibilityDetail}" Style="{StaticResource InventoryDetailText}" />
+                                                            </StackPanel>
                                                         </Border>
-                                                        <TextBlock Style="{DynamicResource OperationsText}" Text="{Binding StatusDetail}" Foreground="{DynamicResource MutedTextBrush}"
-                                                                   FontSize="{DynamicResource FontSize9}" Margin="0,3,0,0"
-                                                                   TextTrimming="CharacterEllipsis" ToolTip="{Binding StatusDetail}" />
+                                                        <TextBlock x:Name="DriverEvidenceMetadata" Style="{StaticResource InventoryDetailText}" Margin="0,14" />
                                                     </StackPanel>
-                                                    <DataTemplate.Triggers>
-                                                        <DataTrigger Binding="{Binding HasUpdate}" Value="True">
-                                                            <Setter TargetName="DriverStatusBadge" Property="Background" Value="{DynamicResource DangerSoftBrush}" />
-                                                            <Setter TargetName="DriverStatusText" Property="Foreground" Value="{DynamicResource TextBrush}" />
-                                                        </DataTrigger>
-                                                    </DataTemplate.Triggers>
-                                                </DataTemplate>
-                                            </DataGridTemplateColumn.CellTemplate>
-                                        </DataGridTemplateColumn>
-
-                                        <DataGridTemplateColumn Header="" Width="Auto" MinWidth="180" CanUserSort="False">
-                                            <DataGridTemplateColumn.CellTemplate>
-                                                <DataTemplate>
-                                                    <Button Content="{DynamicResource OperationsViewUpdatesText}" Style="{DynamicResource OperationsDriverUpdatesButton}" Click="OpenUpdates_Click" />
-                                                </DataTemplate>
-                                            </DataGridTemplateColumn.CellTemplate>
-                                        </DataGridTemplateColumn>
-                                    </DataGrid.Columns>
-                                </DataGrid>
+                                                    <Border x:Name="DriverDiagnosis" Background="{DynamicResource WarningSoftBrush}" CornerRadius="10"
+                                                            Padding="14,10" Margin="0,0,0,14" Visibility="Collapsed">
+                                                        <StackPanel>
+                                                            <TextBlock Text="{Binding ErrorTitle}" Style="{StaticResource InventoryDetailText}" FontWeight="SemiBold" />
+                                                            <TextBlock Text="{Binding ErrorCodeLabel}" Style="{StaticResource InventoryDetailText}" />
+                                                            <TextBlock Text="{Binding SuggestedAction}" Style="{StaticResource InventoryDetailText}" />
+                                                            <Button x:Name="DriverDetailsRepair" Tag="{Binding}" HorizontalAlignment="Left"
+                                                                    Click="RepairDriver_Click" Margin="0,8,0,4">
+                                                                <!-- RepairDriver_Click clears its temporary local values on completion. -->
+                                                                <Button.Style>
+                                                                    <Style TargetType="Button" BasedOn="{StaticResource SettingsButton}">
+                                                                        <Setter Property="Content" Value="{Binding RepairActionText}" />
+                                                                        <Setter Property="IsEnabled" Value="{Binding CanManageDriverProblem}" />
+                                                                    </Style>
+                                                                </Button.Style>
+                                                            </Button>
+                                                            <TextBlock Text="{Binding RepairAvailabilityText}" Style="{StaticResource InventoryDetailText}" />
+                                                        </StackPanel>
+                                                    </Border>
+                                                    <StackPanel x:Name="DriverNvidiaProfile" Visibility="Collapsed">
+                                                        <local:NvidiaDisplayPanel x:Name="NvidiaDisplay" IsEnabled="{Binding CanScan}" />
+                                                    </StackPanel>
+                                                    <StackPanel x:Name="DriverRadeonProfile" Visibility="Collapsed">
+                                                        <local:AmdDisplayPanel x:Name="RadeonDisplay" IsEnabled="{Binding CanScan}" />
+                                                    </StackPanel>
+                                                    <StackPanel x:Name="DriverChipsetProfile" Visibility="Collapsed">
+                                                        <local:AmdChipsetPanel x:Name="AmdChipset" IsEnabled="{Binding CanScan}" />
+                                                    </StackPanel>
+                                                    <StackPanel x:Name="DriverBoardProfile" Visibility="Collapsed">
+                                                        <local:BoardDevicesPanel x:Name="BoardDevices" IsEnabled="{Binding CanScan}" />
+                                                    </StackPanel>
+                                                    <Expander Header="{Binding Tag[Instance], ElementName=HardwarePage}" Margin="0,14,0,0"
+                                                              x:Name="DriverIdsSection" Foreground="{DynamicResource TextBrush}">
+                                                        <TextBlock x:Name="DriverInstanceMetadata" Style="{StaticResource InventoryDetailText}" Margin="0,8,0,0" />
+                                                    </Expander>
+                                                </StackPanel>
+                                                <StackPanel x:Name="DriverAdvancedContent" Visibility="Collapsed">
+                                                    <local:DriverSafetyPanel x:Name="DriverSafety" IsEnabled="{Binding CanScan}" Margin="0,0,0,14" />
+                                                    <TextBlock Text="{Binding Tag[Guides], ElementName=HardwarePage}" FontSize="{DynamicResource FontSize15}" FontWeight="SemiBold" />
+                                                    <TextBlock Text="{Binding Tag[GuideHint], ElementName=HardwarePage}" Style="{StaticResource InventoryDetailText}" />
+                                                    <ItemsControl x:Name="DriverAdvancedGuides" ItemsSource="{Binding VendorTools}">
+                                                        <ItemsControl.ItemTemplate>
+                                                            <DataTemplate>
+                                                                <Border BorderBrush="{DynamicResource BorderBrush}" BorderThickness="0,0,0,1" Padding="0,12">
+                                                                    <StackPanel>
+                                                                        <TextBlock Text="{Binding Name}" Style="{StaticResource InventoryDetailText}" FontWeight="SemiBold" />
+                                                                        <TextBlock Text="{Binding Description}" Style="{StaticResource InventoryDetailText}" />
+                                                                        <WrapPanel>
+                                                                            <TextBlock Text="{Binding SourceLabel}" Style="{StaticResource InventoryDetailText}" Margin="0,3,14,3" />
+                                                                            <TextBlock Text="{Binding ConfidenceLabel}" Style="{StaticResource InventoryDetailText}" />
+                                                                        </WrapPanel>
+                                                                        <TextBlock Text="{Binding CompatibilityLabel}" Style="{StaticResource InventoryDetailText}" />
+                                                                        <Button Content="{Binding ActionLabel}" HorizontalAlignment="Left" Style="{StaticResource SettingsButton}"
+                                                                                ToolTip="{Binding ActionHint}" AutomationProperties.Name="{Binding ActionLabel}"
+                                                                                AutomationProperties.HelpText="{Binding Description}"
+                                                                                Tag="{Binding Url}" Click="OpenVendorSupport_Click" Margin="0,8,0,0" />
+                                                                    </StackPanel>
+                                                                </Border>
+                                                            </DataTemplate>
+                                                        </ItemsControl.ItemTemplate>
+                                                    </ItemsControl>
+                                                </StackPanel>
+                                            </StackPanel>
+                                        </ScrollViewer>
+                                    </DockPanel>
+                                </Border>
+                            </Grid>
+                        </Grid>
                     </Grid>
 
                     <!-- GESTIONE RETE -->

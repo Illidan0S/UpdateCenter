@@ -9,7 +9,6 @@ public sealed class HeadlessScanService
     private readonly WinGetService _winGet = new();
     private readonly HardwareInventoryService _hardwareInventory = new();
     private readonly WindowsUpdateService _windowsUpdate = new();
-    private readonly OfficialDriverCatalogService _officialDriverCatalog = new();
     private readonly GameDependencyService _gameDependencies = new();
 
     public Task<ScanResult> ScanAsync(ScanRequest request, CancellationToken cancellationToken) =>
@@ -70,20 +69,8 @@ public sealed class HeadlessScanService
                 LogService.Write("Scansione headless dei driver Microsoft fallita.", ex);
             }
 
-            if (hardware is not null)
-            {
-                try
-                {
-                    var official = await _officialDriverCatalog.ScanAsync(hardware.Drivers, cancellationToken);
-                    AddUpdates(official.Updates);
-                    warnings.AddRange(official.Warnings.Select(x => $"Catalogo driver: {x}"));
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                    warnings.Add($"Catalogo driver: {ex.Message}");
-                    LogService.Write("Scansione headless del catalogo driver fallita.", ex);
-                }
-            }
+            // A vendor INF needs a local device identity and a local, individual choice.
+            // Do not load or project the embedded catalog into a remote scan.
         }
 
         if (request.IncludeRuntimes)
@@ -142,7 +129,7 @@ public sealed class HeadlessScanService
         var localMsix = item.WinGetBinding?.InstallerType == "msix";
         var localChoice = item.HasCopyChoices || item.WinGetBinding?.CopySelection is not null;
         var localAlternative = item.WinGetBinding?.IsAlternative == true;
-        var localOnly = missingEvidence || localRemoval || localMsix || localChoice || localAlternative || item.WinGetBinding?.Portable is not null;
+        var localOnly = item.IsVendorDriver || missingEvidence || localRemoval || localMsix || localChoice || localAlternative || item.WinGetBinding?.Portable is not null;
         return new RemoteUpdateItem
         {
             Id = Limit(item.Id, 512),
@@ -153,7 +140,10 @@ public sealed class HeadlessScanService
             AvailableVersion = Limit(item.AvailableVersion, 128),
             Source = Limit(item.Source, 1_024),
             Status = localOnly ? LocalizationService.Text("Aggiornamento manuale", "Manual update") : Limit(item.Status, 256),
-            ResultDetails = missingEvidence ? LocalizationService.Text(
+            ResultDetails = item.IsVendorDriver ? LocalizationService.Text(
+                "Scegli il driver del produttore direttamente sul PC interessato.",
+                "Choose the manufacturer's driver locally on the affected PC.")
+                : missingEvidence ? LocalizationService.Text(
                 "Prova di identità locale incompleta. Ripeti la scansione sul PC gestito.",
                 "Incomplete local identity evidence. Scan the managed PC again.")
                 : localChoice ? LocalizationService.Text(

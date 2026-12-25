@@ -12,12 +12,14 @@ internal sealed record ScanServices(
     Func<CancellationToken, Task<IReadOnlyList<GameDependencyItem>>> Dependencies,
     Func<CancellationToken, Task<StorageHealthScanResult>> Storage)
 {
+    internal Func<HardwareScanResult, CancellationToken, Task<IReadOnlyList<OnlineFinding>>>? Discovery { get; init; }
+
     internal static ScanServices Create()
     {
         var hardware = new HardwareInventoryService();
         var storage = new StorageHealthService();
         return new(new WinGetService().ScanAsync, new QuickHardwareDataService(hardware, storage).LoadAsync,
             hardware.ScanAsync, new WindowsUpdateService().ScanDriversAsync, new OfficialDriverCatalogService().ScanAsync,
-            new GameDependencyService().ScanAsync, storage.ScanAsync);
+            new GameDependencyService().ScanAsync, storage.ScanAsync) { Discovery = OnlineDiscovery.ScanAsync };
     }
 }

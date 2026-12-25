@@ -1,19 +1,19 @@
-# Update Center 2.1.1
+# Update Center 2.1.2
 
 [![Update Center 2.1.0 in tema scuro con cinque aggiornamenti dimostrativi](docs/images/2.1.0/aggiornamenti-scuro.png)](docs/images/2.1.0/aggiornamenti-scuro.png)
 
 Update Center riunisce in un’unica app per Windows gli aggiornamenti di programmi, driver e runtime. Scegli tu cosa installare e confermi il riepilogo prima di iniziare.
 
-[Scarica Setup](https://github.com/Illidan0S/UpdateCenter/releases/download/v2.1.1/UpdateCenter-Setup-v2.1.1.exe) · [Scarica Portable](https://github.com/Illidan0S/UpdateCenter/releases/download/v2.1.1/UpdateCenter-v2.1.1-Portable.exe) · [Note di rilascio e checksum](https://github.com/Illidan0S/UpdateCenter/releases/tag/v2.1.1)
+[Ultima release pubblicata e checksum](https://github.com/Illidan0S/UpdateCenter/releases/latest) · [Note 2.1.2 in italiano e inglese](docs/RELEASE-2.1.2.md)
 
-## Novità della 2.1.1
+## Novità della 2.1.2
 
-- **Pausa della coda.** Quando la pausa è confermata, serve un comando esplicito per riprendere. Se il segnale di pausa scompare o il collegamento si interrompe, la coda si ferma e conserva gli esiti.
-- **Annulla rimanenti.** L’aggiornamento in corso termina e viene verificato. Dopo la conferma, gli altri aggiornamenti e i nuovi tentativi restano fermi.
-- **Avanzamento.** La tabella lascia più spazio alle righe e mantiene a portata di mano i comandi e i dettagli.
-- **Home.** Sulle finestre ultrawide il riepilogo è a sinistra e gli aggiornamenti a destra. La disposizione si adatta anche alle dimensioni standard.
+- **Aggiornamenti software.** Controlli sulla lingua dell’installer, conflitti tra impronte SHA-256 e versioni alternative compatibili.
+- **Home e conferma.** Le tabelle ultrawide si concentrano sulle azioni disponibili. Il riepilogo di installazione offre più spazio all’elenco.
+- **Driver e chipset.** L’inventario mostra anche i dispositivi senza driver. Sui modelli supportati confronta le versioni con le fonti ufficiali disponibili. In **Da verificare** trovi il collegamento al supporto quando disponibile. Update Center installa automaticamente solo i driver idonei offerti da Windows Update, dopo la tua conferma.
+- **App dei produttori.** Dai dettagli e dalle opzioni avanzate puoi aprire NVIDIA App, AMD Software: Adrenalin Edition o Logitech G HUB, se presenti e verificati. Altrimenti trovi la pagina ufficiale. La gestione delle GPU resta al produttore.
 
-[Note in italiano e inglese](docs/RELEASE-2.1.1.md) · [Compatibilità dell’aggiornamento](docs/COMPATIBILITA-UPDATER-2.1.1.md) · [Novità della 2.1.0](docs/RELEASE-2.1.0.md)
+[Limiti dei profili driver](docs/DRIVER-CATALOG-V1.md) · [Versione precedente](docs/RELEASE-2.1.1.md)
 
 ## Prestazioni della scansione WinGet
 
@@ -30,7 +30,9 @@ Nel caso standard l’archivio delle esclusioni è presente e vuoto. Quando manc
 
 ## Schermate
 
-Il PC dietro Update Center monta un **AMD Ryzen 7 7800X3D**, **32 GB di RAM** e una **NVIDIA GeForce RTX 4070 Ti** collegata al monitor **Odyssey G85SB** (**3440 × 1440 a 175 Hz**).
+La schermata dei driver mostra la 2.1.2 con dati di esempio. Le altre immagini illustrano la 2.1.0.
+
+[![Inventario driver con dati dimostrativi](docs/images/2.1.2/driver.png)](docs/images/2.1.2/driver.png)
 
 Temperature, utilizzo e altri dati sono dimostrativi. La schermata LAN usa indirizzi IP riservati agli esempi. Seleziona una schermata per ingrandirla.
 
@@ -40,16 +42,16 @@ Temperature, utilizzo e altri dati sono dimostrativi. La schermata LAN usa indir
 
 ## Come aggiornare
 
-Puoi passare direttamente alla 2.1.1 dalla **2.1.0 corretta**, dalla **2.0.2** e dalla **2.0.0 corretta**, sia con Setup sia con Portable. Attendi la fine delle operazioni in corso, poi apri **Impostazioni → Aggiornamenti di Update Center → Controlla ora** e conferma. L’app conserva impostazioni, cronologia e abbinamenti di rete.
+Dalla **2.1.1**, dalla **2.1.0 corretta** e dalla **2.0.2** usa **Impostazioni → Aggiornamenti di Update Center → Controlla ora**. L’app mantiene il formato Setup o Portable. Le sei verifiche sono state eseguite offline con pacchetti reali e profili di prova. L’esecuzione di Setup con UAC e l’aggiornamento su un PC in uso restano da verificare.
 
-Se usi la 2.0.1 ritirata, la prima edizione della 2.0.0 o della 2.1.0, oppure una versione 1.x, segui le [istruzioni per l’aggiornamento manuale](docs/RELEASE-2.1.1.md#come-aggiornare).
+Per le altre versioni segui le [istruzioni di aggiornamento manuale](docs/RELEASE-2.1.2.md#come-aggiornare).
 
 ## Prima installazione
 
 - **Setup** installa Update Center nel tuo profilo Windows e aggiunge il collegamento al menu Start.
 - **Portable** si avvia senza installazione. Salva il file in una cartella in cui puoi scrivere e tienilo lì per gli aggiornamenti successivi.
 
-Entrambe le versioni includono .NET 10 e salvano i dati in `%LOCALAPPDATA%\UpdateCenter`. I file della 2.1.1 sono privi di firma digitale Authenticode. Scaricali dalla [pagina ufficiale su GitHub](https://github.com/Illidan0S/UpdateCenter/releases/tag/v2.1.1), dove trovi anche i checksum SHA-256.
+Entrambe le versioni includono .NET 10 e salvano i dati in `%LOCALAPPDATA%\UpdateCenter`. I file della 2.1.2 sono privi di firma digitale Authenticode. Scaricali dalla [pagina ufficiale su GitHub](https://github.com/Illidan0S/UpdateCenter/releases/latest), dove trovi anche i checksum SHA-256.
 
 ## Come usare Update Center
 

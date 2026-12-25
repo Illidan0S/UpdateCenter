@@ -17,13 +17,13 @@ permissions:
 
 jobs:
   verify-candidate:
-    if: (github.event_name == 'pull_request' && (github.head_ref == 'qa/rc-202-self-update' || github.head_ref == 'qa/rc-210-self-update' || github.head_ref == 'qa/rc-211-self-update')) || (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/qa/rc-202-self-update' || github.ref == 'refs/heads/qa/rc-210-self-update' || github.ref == 'refs/heads/qa/rc-211-self-update') && inputs.release_tag == '')
+    if: (github.event_name == 'pull_request' && (github.head_ref == 'qa/rc-202-self-update' || github.head_ref == 'qa/rc-210-self-update' || github.head_ref == 'qa/rc-211-self-update' || github.head_ref == 'qa/rc-212-self-update')) || (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/qa/rc-202-self-update' || github.ref == 'refs/heads/qa/rc-210-self-update' || github.ref == 'refs/heads/qa/rc-211-self-update' || github.ref == 'refs/heads/qa/rc-212-self-update') && inputs.release_tag == '')
     uses: ./.github/workflows/rc-verify.yml
     permissions:
       contents: read
 
   build:
-    if: ${{ !((github.event_name == 'pull_request' && (github.head_ref == 'qa/rc-202-self-update' || github.head_ref == 'qa/rc-210-self-update' || github.head_ref == 'qa/rc-211-self-update')) || (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/qa/rc-202-self-update' || github.ref == 'refs/heads/qa/rc-210-self-update' || github.ref == 'refs/heads/qa/rc-211-self-update') && inputs.release_tag == '')) }}
+    if: ${{ !((github.event_name == 'pull_request' && (github.head_ref == 'qa/rc-202-self-update' || github.head_ref == 'qa/rc-210-self-update' || github.head_ref == 'qa/rc-211-self-update' || github.head_ref == 'qa/rc-212-self-update')) || (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/qa/rc-202-self-update' || github.ref == 'refs/heads/qa/rc-210-self-update' || github.ref == 'refs/heads/qa/rc-211-self-update' || github.ref == 'refs/heads/qa/rc-212-self-update') && inputs.release_tag == '')) }}
     runs-on: windows-2022
     timeout-minutes: 30
     outputs:
@@ -269,7 +269,7 @@ jobs:
 
       - name: Verify published clients against the final release files
         id: migration
-        if: (steps.version.outputs.value == '2.0.2' || steps.version.outputs.value == '2.1.0' || steps.version.outputs.value == '2.1.1') && steps.version.outputs.unsigned_release == 'true'
+        if: (steps.version.outputs.value == '2.0.2' || steps.version.outputs.value == '2.1.0' || steps.version.outputs.value == '2.1.1' || steps.version.outputs.value == '2.1.2') && steps.version.outputs.unsigned_release == 'true'
         shell: pwsh
         env:
           CANDIDATE_DIRECTORY: ${{ steps.package.outputs.directory }}
@@ -318,7 +318,7 @@ jobs:
           . .\scripts\ReleaseArtifactPolicy.ps1
           $mode = Get-VerifiedArtifactMode ([xml](Get-Content -LiteralPath '.\UpdateCenter.csproj' -Raw))
           Confirm-ReleaseAssets $env:ASSET_DIRECTORY $env:RELEASE_VERSION $mode
-          if ($env:RELEASE_VERSION -cin @('2.1.0', '2.1.1')) {
+          if ($env:RELEASE_VERSION -cin @('2.1.0', '2.1.1', '2.1.2')) {
             Confirm-MigrationReceipt $env:ASSET_DIRECTORY $mode $env:MIGRATED_HASHES
           }
           $assets = @(Get-ChildItem -LiteralPath $env:ASSET_DIRECTORY -File | ForEach-Object { $_.FullName })
@@ -347,15 +347,18 @@ jobs:
               throw "Il file delle note è vuoto: $notesPath"
             }
             $notesArgs = @('--notes-file', $notesPath)
-          } elseif ($env:RELEASE_TAG -cin @('v2.0.0', 'v2.0.1', 'v2.0.2', 'v2.1.1')) {
+          } elseif ($env:RELEASE_TAG -cin @('v2.0.0', 'v2.0.1', 'v2.0.2', 'v2.1.1', 'v2.1.2')) {
             throw "Mancano le note di rilascio: $notesPath"
           } else {
             $notesArgs = @('--generate-notes')
           }
           # Create once. Concurrent or repeated release attempts cannot replace uploaded assets.
+          # Keep 2.1.2 private until its five server digests and migration receipt are checked.
+          $visibilityArgs = @(if ($env:RELEASE_TAG -ceq 'v2.1.2') { '--draft' })
           gh release create $env:RELEASE_TAG $assets `
             --repo "$env:GITHUB_REPOSITORY" `
             --title "UpdateCenter $env:RELEASE_VERSION" `
             @notesArgs `
+            @visibilityArgs `
             --verify-tag
           if ($LASTEXITCODE -ne 0) { throw "Creazione della Release GitHub non riuscita (exit code $LASTEXITCODE)." }

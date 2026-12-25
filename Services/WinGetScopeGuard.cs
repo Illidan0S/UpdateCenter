@@ -21,7 +21,8 @@ internal sealed partial class WinGetScopeGuard(WinGetCommand execute,
     Func<string, string, string, string?>? readCopyArchitecture = null,
     Func<string, string, string, string, string, bool, WinGetPortableFile?>? readPortableFile = null,
     Func<string, WinGetPortableBinding, bool>? portableDestinationAvailable = null,
-    Func<string, (string Location, string DisplayVersion)?>? readMachineExeLocation = null)
+    Func<string, (string Location, string DisplayVersion)?>? readMachineExeLocation = null,
+    Func<WinGetScopeGuard.InstalledIdentity, string?>? readInstalledLocale = null)
 {
     internal const string ReviewedClient = "v1.29.290";
     internal const string ReviewedClient130 = "v1.30.300";
@@ -46,7 +47,8 @@ internal sealed partial class WinGetScopeGuard(WinGetCommand execute,
         readMsiPackage: MsiPackageReader.ReadAsync, readCopyArchitecture: WinGetCopyEvidenceReader.ReadArchitecture,
         readPortableFile: WinGetPortableRegistration.Read,
         portableDestinationAvailable: WinGetPortableRegistration.DestinationAvailable,
-        readMachineExeLocation: WinGetCopyEvidenceReader.ReadMachineExeLocation);
+        readMachineExeLocation: WinGetCopyEvidenceReader.ReadMachineExeLocation,
+        readInstalledLocale: WinGetInstalledLocale.Read);
 
     private static string CurrentSid()
     {
@@ -61,7 +63,8 @@ internal sealed partial class WinGetScopeGuard(WinGetCommand execute,
     }
 
     internal async Task<WinGetScopeBinding?> PrepareAsync(UpdateItem item, string manifest, CancellationToken token,
-        Action<InstalledIdentity>? observeIdentity = null, Action? onIdentityConflict = null)
+        Action<InstalledIdentity>? observeIdentity = null, Action? onIdentityConflict = null,
+        Action<string>? onLocaleMismatch = null)
     {
         if (!item.CanInstall || item.PackageOperation != PackageOperations.Upgrade || !IsOfficialSource(item.Source)) return null;
         if (PythonBurnTransitionService.IsCandidate(item.Id))
@@ -100,6 +103,12 @@ internal sealed partial class WinGetScopeGuard(WinGetCommand execute,
         if (identity is null || identity.Name != item.Name || identity.Version != item.InstalledVersion ||
             identity.Scope != scope || readSid() != sid) return null;
         observeIdentity?.Invoke(identity);
+        if (metadata?.Id == item.Id && metadata.Version == item.AvailableVersion &&
+            LocaleRejection(metadata, identity) is { } localeReason)
+        {
+            onLocaleMismatch?.Invoke(localeReason);
+            return null;
+        }
         if (identity.InstallerType == "portable")
             return await PreparePortableAsync(item, manifest, metadata, identity, sid, clientVersion, token).ConfigureAwait(false);
         var copy = readCopyEvidence?.Invoke(identity.LocalId);
@@ -179,6 +188,9 @@ internal sealed partial class WinGetScopeGuard(WinGetCommand execute,
         if (manifest is null || item.UnboundManifestSha256 is { } approvedDigest && Digest(manifest) != approvedDigest) return Failure();
         var metadata = WinGetInstallerMetadata.Parse(manifest);
         if (metadata is null || metadata.Id != item.Id || metadata.Version != item.AvailableVersion) return Failure();
+        // A second queued plan may predate a refusal for this exact file and copy.
+        if (WinGetApplicabilityStore.HasRecordedHashRefusal(item))
+            return new(1, "", LocalizationService.Translate(LocalizationService.InstallerHashMismatchMessage));
         if (item.WinGetBinding is { InstallerType: "portable" } portable)
         {
             if (!ValidBinding(portable) ||
@@ -256,6 +268,8 @@ internal sealed partial class WinGetScopeGuard(WinGetCommand execute,
                     "The Windows Installer copy requires an MSI recipe bound to its registration."));
             if (UnboundTechnologyRejection(installed, metadata) is { } technologyReason)
                 return new(1, "", technologyReason);
+            if (LocaleRejection(metadata, installed) is { } localeReason)
+                return new(1, "", localeReason);
             if (currentCopy is not null)
             {
                 var mapped = metadata.Installers.Where(x => x.Scope.Length == 0 || x.Scope == installed.Scope)
@@ -302,6 +316,7 @@ internal sealed partial class WinGetScopeGuard(WinGetCommand execute,
             readSid() != binding.AccountSid || readCopyEvidence?.Invoke(binding.LocalId) != binding.CopyEvidence! with { UnspecifiedScope = false } ||
             await ReadIdentity(item.Id, item.Source, "", token).ConfigureAwait(false) != identity)) return Failure();
         if (!boundRequirements.CanContinue) return new(1, "", boundRequirements.Message);
+        if (LocaleRejection(metadata, identity) is { } language) return new(1, "", language);
         return await CheckClientAsync(approvedClient, token).ConfigureAwait(false);
     }
 

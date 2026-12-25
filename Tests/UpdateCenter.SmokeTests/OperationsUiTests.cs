@@ -54,7 +54,13 @@ internal static class OperationsUiTests
                         {
                             Invoke(window,"ShowPage",Find<UIElement>(window,page),title); window.UpdateLayout();
                             var grid=Find<DataGrid>(window,gridName);
-                            Check(grid.Items.Count==count,$"{gridName}: lost rows");
+                            if (gridName == "UpdatesGrid")
+                            {
+                                // The Updates page partitions the same collection into managed and blocked rows.
+                                var all = grid.Items.Cast<UpdateItem>().Concat(Find<DataGrid>(window,"BlockedUpdatesGrid").Items.Cast<UpdateItem>()).ToList();
+                                Check(all.Count == count && all.ToHashSet().SetEquals(vm.Updates), "Updates grids lost or duplicated rows");
+                            }
+                            else Check(grid.Items.Count==count,$"{gridName}: lost rows");
                             Check(Find<UIElement>(window,empty).Visibility == (count==0 ? Visibility.Visible : Visibility.Collapsed),$"{empty}: wrong state");
                             Check(grid.EnableRowVirtualization && grid.EnableColumnVirtualization && ScrollViewer.GetCanContentScroll(grid),$"{gridName}: virtualization disabled");
                             Check(VirtualizingPanel.GetVirtualizationMode(grid)==VirtualizationMode.Recycling,$"{gridName}: recycling disabled");
@@ -62,10 +68,10 @@ internal static class OperationsUiTests
                             Check(grid.Columns.Where(c=>c.Header?.ToString()?.Length>0).All(c=>c.SortMemberPath.Length>0 || c is DataGridBoundColumn || !c.CanUserSort),$"{gridName}: advertised sort unavailable");
                             if(count>0)
                             {
-                                grid.ScrollIntoView(grid.Items[count-1]); window.UpdateLayout();
+                                grid.ScrollIntoView(grid.Items[grid.Items.Count-1]); window.UpdateLayout();
                                 var rows=Visuals<DataGridRow>(grid).Count();
                                 Check(rows>0 && rows<80,$"{gridName}: expected bounded realized rows, got {rows}");
-                                Check(Visuals<DataGridCell>(grid).All(c=>c.Padding.Left==12),$"{gridName}: application styles override scoped cell spacing");
+                                Check(Visuals<DataGridCell>(grid).All(c=>c.Padding.Left==(gridName=="DriverInventoryGrid" ? 10 : 12)),$"{gridName}: application styles override scoped cell spacing");
                                 grid.ScrollIntoView(grid.Items[0]); window.UpdateLayout();
                                 if (gridName == "UpdatesGrid")
                                     Check(Visuals<DataGridRow>(grid).All(row=>row.ActualHeight<160),"Narrow updates table squeezes a badge into an oversized row");
@@ -96,7 +102,10 @@ internal static class OperationsUiTests
         Find<TextBox>(window,"UpdateSearchBox").SetCurrentValue(TextBox.TextProperty,"QA 0000");
         Check(updates.Items.Count==1,"Search binding changed");
         Find<TextBox>(window,"UpdateSearchBox").SetCurrentValue(TextBox.TextProperty,"");
-        Find<Button>(window,"SelectUpdatesButton").RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        // The current bulk action prompts once per risky item. Reject all requests in this unattended fixture.
+        var prompts = 0;
+        vm.SelectAllWithConfirmation(_ => { prompts++; return false; });
+        Check(prompts == vm.Updates.Count(x => x.CanInstall && x.RequiresRiskConfirmation), "Missing risk confirmation");
         Check(vm.Updates.Where(x=>!x.CanInstall || x.RequiresRiskConfirmation).All(x=>!x.IsSelected),"Bulk select bypassed eligibility/risk safeguards");
         Check(vm.Updates.Where(x=>x.CanInstall && !x.RequiresRiskConfirmation).All(x=>x.IsSelected),"Bulk select lost eligible rows");
         Find<Button>(window,"DeselectUpdatesButton").RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
@@ -116,18 +125,22 @@ internal static class OperationsUiTests
         Check(!retry.IsEnabled,"Retry ignores busy guard"); OperationsUiFixture.Set(vm,"IsBusy",false);
 
         Invoke(window,"ShowPage",Find<UIElement>(window,"HardwarePage"),"Driver e chipset"); window.UpdateLayout();
-        Find<ComboBox>(window,"DriverTypeChoice").SetCurrentValue(Selector.SelectedValueProperty,"Con aggiornamenti");
-        Check(Find<DataGrid>(window,"DriverInventoryGrid").Items.Cast<DriverInventoryItem>().All(x=>x.HasUpdate),"Driver category filter changed");
-        Find<ComboBox>(window,"DriverTypeChoice").SetCurrentValue(Selector.SelectedValueProperty,"Tutti");
         var inventory = Find<DataGrid>(window,"DriverInventoryGrid");
-        ((ScrollViewer)inventory.Template.FindName("DG_ScrollViewer", inventory)).ScrollToTop(); window.UpdateLayout();
-        var repairButtons=Visuals<Button>(Find<DataGrid>(window,"DriverProblemsGrid")).Where(x=>x.DataContext is DriverProblemItem).ToArray();
-        Check(repairButtons.Length==3,"Driver actions not realized");
-        foreach(var button in repairButtons)
+        var status = Find<ComboBox>(window,"DriverStatusChoice");
+        status.SetCurrentValue(Selector.SelectedValueProperty,"Available"); window.UpdateLayout();
+        Check(inventory.Items.Count > 0 && inventory.Items.Cast<DriverInventoryItem>().All(x => x.HasUpdate),"Driver status filter changed");
+        status.SetCurrentValue(Selector.SelectedValueProperty,"Tutti"); window.UpdateLayout();
+        foreach (var problem in vm.DriverProblems)
         {
-            var problem=(DriverProblemItem)button.DataContext;
-            Check(button.IsEnabled==problem.CanManageDriverProblem && Equals(button.Content,problem.RepairActionText),"Driver action eligibility changed");
-            Check(button.ActualWidth>=100,"Driver repair action collapsed at narrow width");
+            var row = vm.DriverInventory.Single(x => x.DeviceId == problem.DeviceId);
+            Invoke(window, "OpenDriverDetails", row); window.UpdateLayout();
+            var button = Find<Button>(window,"DriverDetailsRepair");
+            Check((Find<FrameworkElement>(window,"DriverDiagnosis").Visibility == Visibility.Visible && button.IsEnabled) == problem.CanManageDriverProblem,
+                "Driver action eligibility changed");
+            if (problem.CanManageDriverProblem)
+                Check(ReferenceEquals(button.Tag, problem) && Equals(button.Content,problem.RepairActionText),
+                    "Driver repair action must refer to the selected device");
+            Invoke(window, "CloseDriverDetails", false); window.UpdateLayout();
         }
         JsonStorage.SaveHistory(vm.History);
         var history=JsonStorage.LoadHistory();

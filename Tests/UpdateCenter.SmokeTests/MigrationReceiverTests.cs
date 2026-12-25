@@ -14,8 +14,9 @@ internal static class MigrationReceiverTests
     internal static Source Predecessor(string version, string target) => (version, target) switch
     {
         ("2.0.0", "2.1.1") => new(version, "94C1265B2D53887BC537EAB66B5C04196D87A1EDF013826661A29FDA8201298C"),
-        ("2.0.2", "2.1.0" or "2.1.1") => new(version, "3A7484BF9E8ACDE5F89230B5BCBFB195EE81FE12A45FBD63DF02B7D532488191"),
-        ("2.1.0", "2.1.1") => new(version, "1BFBE3DE40DD171208262729EABFA006DAAA682A6BB61D348CB8374DFF52C483"),
+        ("2.0.2", "2.1.0" or "2.1.1" or "2.1.2") => new(version, "3A7484BF9E8ACDE5F89230B5BCBFB195EE81FE12A45FBD63DF02B7D532488191"),
+        ("2.1.0", "2.1.1" or "2.1.2") => new(version, "1BFBE3DE40DD171208262729EABFA006DAAA682A6BB61D348CB8374DFF52C483"),
+        ("2.1.1", "2.1.2") => new(version, "772FC7E7D39DEAFC4D7BD058C4C79963C861C2E520D000113B4D3FC2115FD105"),
         _ => throw new ArgumentException("Unsupported direct migration.")
     };
 
@@ -24,33 +25,43 @@ internal static class MigrationReceiverTests
         foreach (var language in new[] { "it", "en" })
         {
             var text = AppUpdateReleaseNotes.ToPlainText(body, language);
-            var (command, other) = language == "it" ? ("Annulla rimanenti", "Cancel remaining")
-                : ("Cancel remaining", "Annulla rimanenti");
-            string[] required = [command, "2.1.1", "2.1.0", "2.0.2", "2.0.0", "2.0.1", "Setup", "Portable", "SHA-256"];
+            var (command, other) = language == "it" ? ("Lingua del programma", "Program language")
+                : ("Program language", "Lingua del programma");
+            string[] required = [command, "2.1.2", "2.1.1", "2.1.0", "2.0.2", "Bluetooth", "Wi-Fi", "Setup", "Portable", "SHA-256"];
             Require(required.All(value => text.Contains(value, StringComparison.Ordinal)) &&
                 !text.Contains(other, StringComparison.Ordinal) && !text.EndsWith('…'),
                 $"Incomplete, mixed or truncated release notes in {language}.");
         }
     }
 
-    internal static void CheckContract211()
+    internal static void CheckContract212()
     {
-        Require(typeof(AppUpdateService).Assembly.GetName().Version == new Version(2, 1, 1, 0),
-            "Expected application assembly 2.1.1.0.");
-        foreach (var invalid in new[] { "1.1.5", "2.0.1", "2.1.1", "2.1.2", "2.1.0.0", "../210" })
+        Require(typeof(AppUpdateService).Assembly.GetName().Version == new Version(2, 1, 2, 0),
+            "Expected application assembly 2.1.2.0.");
+        foreach (var invalid in new[] { "1.1.5", "2.0.0", "2.0.1", "2.1.2", "2.1.3", "2.1.0.0", "../210" })
         {
-            try { Predecessor(invalid, "2.1.1"); }
+            try { Predecessor(invalid, "2.1.2"); }
             catch (ArgumentException) { continue; }
             throw new InvalidOperationException($"Unexpected source {invalid}.");
         }
+        // The migration gate also byte-compares this assembly with the one in both packages.
+        var app = typeof(AppUpdateService).Assembly;
+        var metadata = app.GetCustomAttributes<AssemblyMetadataAttribute>().ToList();
+        var resources = app.GetManifestResourceNames();
+        Require(!metadata.Any(m => m.Key is "IntelTrialP256" or "RealtekTrialP256" or "DriverCatalogP256") &&
+            !resources.Any(r => r is "UpdateCenter.IntelTrial" or "UpdateCenter.RealtekTrial") &&
+            !IntelTrialCatalog.Configured && !IntelTrialCatalog.RealtekBuild &&
+            OfficialDriverCatalogService.LoadCatalog().Entries is { Count: 0 },
+            "This candidate must contain no trial resources, catalog keys or installable vendor entries.");
+        Console.WriteLine("PASS Ordinary212NoTrialsOrKeysAndEmptyVendorCatalog");
         var hashes = new HashSet<string>();
-        foreach (var version in new[] { "2.0.0", "2.0.2", "2.1.0" })
+        foreach (var version in new[] { "2.0.2", "2.1.0", "2.1.1" })
         {
-            var item = Predecessor(version, "2.1.1");
+            var item = Predecessor(version, "2.1.2");
             Require(item.Version == version && Convert.FromHexString(item.Hash).Length == 32 && hashes.Add(item.Hash),
                 "Missing or duplicate source digest.");
         }
-        CheckReceiverArguments(Path.Combine(AppPaths.UpdatesDirectory, "UpdateCenter-v2.1.1-Portable.exe"), "2.1.1");
+        CheckReceiverArguments(Path.Combine(AppPaths.UpdatesDirectory, "UpdateCenter-v2.1.2-Portable.exe"), "2.1.2");
         SelfUpdateMigrationTests.CheckWindowsAdmission();
     }
 
@@ -148,7 +159,7 @@ internal static class MigrationReceiverTests
             string[] args = ["--update-complete", Environment.ProcessPath + ".update-backup", download,
                 destination, PortableUpdateStartup.CreateName(), Environment.ProcessId.ToString()];
             Require(AppUpdateService.IsValidStartupConfirmation(args), "Rejected a valid startup notification.");
-            foreach (var (index, replacement) in new[] { (1, download), (2, args[1]), (3, destination == "2.1.1" ? "2.1.0" : "2.0.2"), (4, "foreign") })
+            foreach (var (index, replacement) in new[] { (1, download), (2, args[1]), (3, destination switch { "2.1.2" => "2.1.1", "2.1.1" => "2.1.0", _ => "2.0.2" }), (4, "foreign") })
             {
                 var other = (string[])args.Clone();
                 other[index] = replacement;

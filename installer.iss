@@ -13,7 +13,7 @@
   #if UnsignedReleaseVersion != MyAppVersion || UnsignedReleaseVersion == "2.0.1"
     #error Mismatched or unsupported unsigned release policy
   #endif
-  #if UnsignedReleaseVersion == "2.0.2" || UnsignedReleaseVersion == "2.1.0" || UnsignedReleaseVersion == "2.1.1"
+  #if UnsignedReleaseVersion == "2.0.2" || UnsignedReleaseVersion == "2.1.0" || UnsignedReleaseVersion == "2.1.1" || UnsignedReleaseVersion == "2.1.2"
     #define PinSetupPredecessor
   #endif
   #ifdef ApprovedUnsignedUpdateTag

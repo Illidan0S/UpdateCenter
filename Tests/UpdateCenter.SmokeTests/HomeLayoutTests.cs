@@ -138,6 +138,79 @@ internal static class HomeLayoutTests
         if (sample == "it-Chiaro-Media") Save(root, sample + "-empty");
         vm.Settings.LastScanUtc = new DateTime(2026, 12, 19, 10, 15, 0, DateTimeKind.Utc);
         typeof(MainViewModel).GetField("_hasCurrentScan", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(vm, true);
+        // Reproduce the 21:9 queue with review-only items interleaved before the first actionable alternative.
+        string[] software = ["Antigravity", "Bionic", "Cursor (User)", "Docker Desktop", "Driver Easy", "DSH Desktop",
+            "GitHub CLI", "Google Chrome", "LM Studio", "Microsoft PowerToys", "Microsoft Visual Studio Code",
+            "Mozilla Firefox", "Notepad++", "OBS Studio", "PowerShell", "Python", "ShareX", "VLC", "Windows Terminal",
+            "WinMerge", "Zoom Workplace"];
+        string[] optional = ["Arduino CLI", "Contoso Audio", "Contoso Desktop", "Contoso Editor", "Contoso Studio"];
+        var queue = Enumerable.Range(1, 47).Select(i => new UpdateItem
+        {
+            Id = $"Queue.{i}", Name = i <= 21 ? software[i - 1] : i <= 42 ? $"Manual {i}" : optional[i - 43],
+            Kind = UpdateKind.Software, InstalledVersion = $"1.{i}.0", AvailableVersion = $"1.{i}.2",
+            Source = "winget", CanInstall = i <= 21 || i > 42, IsSelected = i <= 21,
+            RequiresRiskConfirmation = i == 43, HasUnverifiedInstallerMetadata = i % 5 < 4,
+            Status = i == 43 ? LocalizationService.Text("Conferma richiesta", "Confirmation required") : "Da aggiornare"
+        }).ToArray();
+        Call(vm, "AddUpdates", (object)queue);
+        Set(vm, "ScannedCount", 227);
+        Set(vm, "Progress", 100d);
+        Set(vm, "StatusText", LocalizationService.Text("47 aggiornamenti disponibili", "47 updates available"));
+        Set(vm, "CurrentItemText", LocalizationService.Text("Scansione completata. I risultati sono pronti per la verifica.",
+            "Scan completed. The results are ready for review."));
+        Call(vm, "OnPropertyChanged", "LastScanLabel");
+        var selectedRows = Get<ItemsControl>("HomeSelectionPreview");
+        var alternatives = Get<ItemsControl>("HomeOtherPreview");
+        Layout(3434, 1385);
+        if (sample is "it-Chiaro-Media" or "en-Scuro-Grande") Save(root, sample + "-queue");
+        Console.WriteLine($"{sample} queue: {selectedRows.Items.Count} selected, {alternatives.Items.Count} other, scroll={page.ScrollableHeight}");
+        Check(alternatives.Items.Cast<UpdateItem>().SequenceEqual(queue.Skip(42)) &&
+            !queue[42].IsSelected && vm.AvailableCount == 47 && vm.SelectedCount == 21,
+            "The Home queue reserves space for manual updates or loses actionable alternatives");
+        Check(selectedRows.Items.Cast<UpdateItem>().SequenceEqual(queue.Take(21)) &&
+            page.ScrollableHeight == 0 && Bounds(Get<Border>("HomeOtherCard")).Bottom <= Bounds(page).Bottom,
+            "21 selected updates and five actionable alternatives must fit the 21:9 viewport");
+        Check(Visuals<TextBlock>(alternatives).Any(t => t.Text == queue[42].PriorityLabel && t.ActualHeight > 0) &&
+            Visuals<TextBlock>(selectedRows).Any(t => t.Text == "winget" && t.ActualHeight > 0),
+            "Confirmation or source missing in the dense preview");
+        Check(Visuals<TextBlock>(alternatives).Any(t => t.ActualHeight > 0 &&
+            t.Text == (sample.StartsWith("it-") ? "Conferma richiesta" : "Confirmation required")),
+            "Untranslated confirmation status on the Home");
+        var available = Get<TextBlock>("HomeAvailableCount");
+        Check(available.Text == "26" &&
+            Visuals<TextBlock>((Panel)available.Parent).Any(t => t.Text == LocalizationService.Text("Aggiornabili dall’app", "Updatable in the app")) &&
+            Get<TextBlock>("HomeSelectionHeading").Text == LocalizationService.Text("Aggiornamenti selezionati · 21", "Selected updates · 21") &&
+            Get<TextBlock>("HomeOtherHeading").Text == LocalizationService.Text("Altri aggiornamenti selezionabili · 5", "Other selectable updates · 5"),
+            "The main Home metric and headings must count only actionable updates on ultrawide");
+        Check(Visuals<TextBlock>(Get<Border>("HomeSelectionCard")).Any(t =>
+            t.Text == LocalizationService.Text("Fonte", "Source") && t.ActualWidth > 0) &&
+            Visuals<TextBlock>(alternatives).Any(t => t.Text == queue[42].PriorityLabel &&
+                AutomationProperties.GetHelpText(t) == queue[42].PriorityDescription && t.ToolTip?.ToString() == queue[42].PriorityDescription),
+            "Dense Home is missing the source heading or accessible risk explanation");
+        Layout(2560, 1080);
+        Check(selectedRows.Items.Count >= 12 && alternatives.Items.Count == 5 && page.ScrollableHeight == 0,
+            "Shorter panoramic Home does not prioritize selected updates");
+        queue[21].CanInstall = true;
+        Layout(2560, 1080);
+        Check(available.Text == "27" && alternatives.Items.Count == 5 && alternatives.Items[0] == queue[21] &&
+            Get<TextBlock>("HomeOtherHeading").Text.Contains(LocalizationService.Text("5 di 6", "5 of 6")),
+            "A truncated list must count selectable alternatives only");
+        queue[21].CanInstall = false;
+        Layout(1920, 1080);
+        Check(available.Text == "47" && selectedRows.Items.Count == 5 && alternatives.Items.Count == 0 && vm.SelectedCount == 21,
+            "Compact preview changed the queue");
+        Layout(3440, 1440);
+        foreach (var item in queue.Skip(42)) item.CanInstall = false;
+        Layout(3440, 1440);
+        Check(selectedRows.Items.Count == 21 && alternatives.Items.Count == 0 &&
+            Get<Border>("HomeOtherCard").Visibility == Visibility.Collapsed, "Empty second table still visible");
+        foreach (var item in queue.Take(21)) item.CanInstall = false;
+        Layout(3440, 1440);
+        Check(available.Text == "0" && selectedRows.Items.Count == 0 && alternatives.Items.Count == 0 &&
+            Bounds(last).Left > Bounds(status).Right && vm.AvailableCount == 47,
+            "No eligible update should leave an empty column or remove the scan results");
+        vm.Updates.Clear();
+        vm.NotifyCounts();
         var items = Items(7);
         var names = new[] { "Antigravity", "Arduino CLI", "Comfy Desktop", "Google Chrome", "GitHub CLI", "Contoso Runtime", "Contoso Audio" };
         for (int i = 0; i < items.Count; i++)
@@ -174,14 +247,14 @@ internal static class HomeLayoutTests
                 status.ActualWidth >= 620 && page.ScrollableHeight == 0 && Bounds(card).Bottom <= Bounds(page).Bottom,
                 "Oversized summary or clipped preview");
             var other = Get<ItemsControl>("HomeOtherPreview");
-            Check(other != null && other.Items.Cast<UpdateItem>().SequenceEqual(items.Skip(5)) &&
+            Check(other != null && other.Items.Cast<UpdateItem>().SequenceEqual(new[] { items[5] }) &&
                 !other.Focusable && !Visuals<Button>(other).Any() && Bounds(other).Top > Bounds(card).Bottom,
                 "Missing separate read-only review of unselected updates");
             var rows = Visuals<TextBlock>(other!).ToArray();
-            var blocked = rows.Single(t => t.Text == items[6].Name);
+            var runtime = rows.Single(t => t.Text == items[5].Name);
             if (height == 1440)
                 Check(Visuals<TextBlock>(home).Any(t => t.Text == LocalizationService.Text(
-                    "Aggiornabili dall’app 6 · Solo verifica 1", "Updatable in the app 6 · Review only 1") && t.ActualHeight > 0),
+                    "Rilevati 7 · Solo verifica 1", "Detected 7 · Review only 1") && t.ActualHeight > 0),
                     "Missing breakdown of eligible and review-only counts on the tall Home");
             var otherCard = Get<Border>("HomeOtherCard");
             var bottom = Bounds(otherCard).Bottom;
@@ -197,14 +270,14 @@ internal static class HomeLayoutTests
                 "Panoramic cards do not share the spare height in both columns");
             Check(Math.Abs(leftFree - rightFree) <= 14, "Column bottoms differ by more than one card gap");
             Check(Bounds(scanned).Top > Bounds(status).Bottom && Bounds(updates).Bottom < Bounds(page).Bottom &&
-                Bounds(card).Bottom < Bounds(otherCard).Top && Bounds(blocked).Bottom < bottom,
+                Bounds(card).Bottom < Bounds(otherCard).Top && Bounds(runtime).Bottom < bottom,
                 "Extra height displaced controls or table rows");
-            Check(rows.Any(t => t.Text == LocalizationService.Text("Solo verifica", "Review only")) &&
-                rows.Any(t => t.Text == items[6].PriorityDescription && t.ActualHeight > 0) &&
-                rows.Any(t => t.Text == items[6].Status && t.ActualHeight > 0) &&
-                Bounds(otherCard).Top > Bounds(card).Bottom && bottom - Bounds(blocked).Bottom < 145 &&
+            Check(!rows.Any(t => t.Text == items[6].Name) &&
+                rows.Any(t => t.Text == items[5].PriorityDescription && t.ActualHeight > 0) &&
+                rows.Any(t => t.Text == items[5].Status && t.ActualHeight > 0) &&
+                Bounds(otherCard).Top > Bounds(card).Bottom && bottom - Bounds(runtime).Bottom < 145 &&
                 bottom >= Bounds(page).Top + page.ViewportHeight * .68 && bottom <= Bounds(page).Bottom,
-                "Missing status, review note, or lower part of the unselected table");
+                "Missing status, runtime note, or lower part of the unselected table");
             Check(Bounds(metrics).Top > Bounds(scanned).Bottom &&
                 Visuals<TextBlock>(home).Any(t => t.Text == vm.SelectAllHint && t.ActualHeight > 0),
                 "Selection summary and consent hint must stay in the left column");
@@ -212,7 +285,7 @@ internal static class HomeLayoutTests
             Check(Bounds(card).Bottom - Bounds(lastRow).Bottom < 110, "Selection card has empty filler below the last row");
             Console.WriteLine($"{sample} {width}x{height}: top={Bounds(hero).Top - Bounds(page).Top:0}, " +
                 $"summary={status.ActualWidth:0}, hero={hero.ActualHeight:0}, status={status.ActualHeight:0}, " +
-                $"table={card.ActualWidth:0}, last row={Bounds(blocked).Bottom:0}, viewport end={Bounds(page).Bottom:0}");
+                $"table={card.ActualWidth:0}, last row={Bounds(runtime).Bottom:0}, viewport end={Bounds(page).Bottom:0}");
         }
         VerifyWide(3440, 1440);
         void CheckDetails(bool visible)
@@ -244,7 +317,7 @@ internal static class HomeLayoutTests
         CheckDetails(true);
         Check(home.ActualWidth > 3000, "The ultrawide Home lost its usable width");
         Check(scanned.Text == "168" && Get<TextBlock>("HomeSelectedCount").Text == "5" &&
-            Get<TextBlock>("HomeAvailableCount").Text == "7", "Incorrect summary");
+            Get<TextBlock>("HomeAvailableCount").Text == "6", "Incorrect summary");
         foreach (var (width, height) in new[] { (720, 500), (960, 700), (1240, 790), (1280, 720), (1366, 768),
             (1440, 900), (1600, 900), (1920, 1080), (1920, 1200), (2560, 1440), (3840, 2160), (720, 500) })
         {
@@ -380,23 +453,22 @@ internal static class HomeLayoutTests
             "Unbounded preview or missing total");
         Layout(3440, 1440);
         var otherPreview = Get<ItemsControl>("HomeOtherPreview");
-        Check(otherPreview.Items.Count == 1 && otherPreview.Items[0] == items[6] &&
-            !otherPreview.Items.Cast<UpdateItem>().Any(item => item.IsSelected), "Selected overflow entered unselected rows");
+        Check(otherPreview.Items.Count == 0 && !vm.HasHomeOthers, "Selected overflow entered unselected rows");
         items[0].IsSelected = false;
         items[2].RequiresRiskConfirmation = true;
         items[6].IsSelected = true;
         Layout(3440, 1440);
         Check(preview.Items.Cast<UpdateItem>().SequenceEqual(new[] { items[1], items[3], items[4], items[5] }) &&
-            otherPreview.Items.Cast<UpdateItem>().SequenceEqual(new[] { items[0], items[2], items[6] }),
+            otherPreview.Items.Cast<UpdateItem>().SequenceEqual(new[] { items[0], items[2] }),
             "Changed eligibility left rows in the wrong table");
         Layout(1920, 1080);
         Check(preview.Items.Cast<UpdateItem>().SequenceEqual(vm.SelectedItems) && preview.Items.Count == 4 &&
             !items[6].IsSelected && !items[2].IsSelected, "Stale, blocked or unconfirmed preview item");
         vm.SetAllSelected(false);
         Layout(3440, 1440);
-        Check(otherPreview.Items.Cast<UpdateItem>().SequenceEqual(items) &&
+        Check(otherPreview.Items.Cast<UpdateItem>().SequenceEqual(items.Take(6)) &&
             Bounds(Get<Border>("HomeOtherCard")).Top == Bounds(page).Top &&
-            Get<TextBlock>("HomeOtherHeading").Text == LocalizationService.Text("Aggiornamenti non selezionati", "Unselected updates"),
+            Get<TextBlock>("HomeOtherHeading").Text == LocalizationService.Text("Altri aggiornamenti selezionabili · 6", "Other selectable updates · 6"),
             "Unselected-only table hides available rows or leaves an empty band");
         vm.Settings.PendingAppUpdateVersion = "9.9.9";
         Call(vm, "NotifyAppUpdateNoticeChanged");
@@ -445,11 +517,11 @@ internal static class HomeLayoutTests
         Layout(2560, 1080);
         int shortCount = preview.Items.Count + otherPreview.Items.Count;
         Layout(3440, 1440);
-        Check(preview.Items.Count > 5 && preview.Items.Count + otherPreview.Items.Count > shortCount &&
-            preview.Items.Cast<UpdateItem>().SequenceEqual(chosen.Take(preview.Items.Count)) &&
-            otherPreview.Items.Cast<UpdateItem>().SequenceEqual(items.Take(otherPreview.Items.Count)) &&
-            heading.Text.Contains(LocalizationService.Text("6 di 14", "6 of 14")) &&
-            Get<TextBlock>("HomeOtherHeading").Text.Contains(LocalizationService.Text("5 di 7", "5 of 7")),
+        Check(preview.Items.Count + otherPreview.Items.Count > shortCount &&
+            preview.Items.Cast<UpdateItem>().SequenceEqual(chosen) &&
+            otherPreview.Items.Cast<UpdateItem>().SequenceEqual(items.Take(6)) &&
+            heading.Text == LocalizationService.Text("Aggiornamenti selezionati · 14", "Selected updates · 14") &&
+            Get<TextBlock>("HomeOtherHeading").Text == LocalizationService.Text("Altri aggiornamenti selezionabili · 6", "Other selectable updates · 6"),
             "Extra height did not reveal more real results with the correct totals");
         var nameCell = Visuals<TextBlock>(preview).Single(t => t.Text == longItem.Name);
         var row = (StackPanel)nameCell.Parent;

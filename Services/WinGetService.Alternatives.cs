@@ -36,7 +36,10 @@ public sealed partial class WinGetService
             {
                 latest.CanInstall = false;
                 latest.Status = LocalizationService.Text("Aggiornamento manuale", "Manual update");
-                latest.ResultDetails = suppressionReason;
+                latest.IsSelected = false;
+                latest.ResultDetails = WinGetApplicabilityStore.IsHashRefusal(suppressions, latest)
+                    ? LocalizationService.Translate(LocalizationService.InstallerHashMismatchMessage)
+                    : suppressionReason;
             }
             else if (!incompatible.Contains(latest)) return;
             if (!latest.InstalledVersion.Split('.').All(p => p.Length > 0 && p.All(char.IsAsciiDigit))) return;
@@ -68,14 +71,15 @@ public sealed partial class WinGetService
                         pinBlocked = true;
                         continue;
                     }
-                    candidate.ResultDetails = LocalizationService.Text($"Versione compatibile {version}. ", $"Compatible version {version}. ") +
-                        candidate.ResultDetails + Environment.NewLine +
+                    candidate.ResultDetails = LocalizationService.Compose(
+                        LocalizationService.Text($"Versione compatibile {version}. ", $"Compatible version {version}. "),
+                        candidate.ResultDetails, Environment.NewLine,
                         LocalizationService.Text($"Versione {latest.AvailableVersion} esclusa. ",
-                            $"Version {latest.AvailableVersion} was excluded. ") + latest.ResultDetails;
+                            $"Version {latest.AvailableVersion} was excluded. "), latest.ResultDetails);
                     items[index] = candidate;
                     return;
                 }
-                if (pinBlocked) latest.ResultDetails += " " + AlternativePinRejection();
+                if (pinBlocked) latest.ResultDetails = LocalizationService.Compose(latest.ResultDetails, " ", AlternativePinRejection());
             }
             catch (Exception ex) when (ex is TimeoutException or InvalidOperationException or System.ComponentModel.Win32Exception)
             {

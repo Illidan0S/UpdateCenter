@@ -2,7 +2,7 @@
 param(
     [string]$CandidateDirectory,
     [string]$PredecessorDirectory,
-    [ValidateSet('2.0.0','2.0.2','2.1.0')][string]$PredecessorVersion
+    [ValidateSet('2.0.0','2.0.2','2.1.0','2.1.1')][string]$PredecessorVersion
 )
 
 $ErrorActionPreference = 'Stop'
@@ -82,6 +82,8 @@ $corrected200 = '94C1265B2D53887BC537EAB66B5C04196D87A1EDF013826661A29FDA8201298
 $public202 = '3A7484BF9E8ACDE5F89230B5BCBFB195EE81FE12A45FBD63DF02B7D532488191'
 $setup202 = '04818D3958E975F8177C293B24452C7205706460908EAF605CAB6D8D473F2AA3'
 $corrected210 = '1BFBE3DE40DD171208262729EABFA006DAAA682A6BB61D348CB8374DFF52C483'
+$public211 = '772FC7E7D39DEAFC4D7BD058C4C79963C861C2E520D000113B4D3FC2115FD105'
+$setup211 = 'A02585CA9EE3C241E3E92B489E3A9753024CB7CCC066DE9FB09F8E5D5E7A7E72'
 $setup210 = 'A37F4C2161C70FB508052330F90184B21088D46D2E7A7048A4CF3732B734174A'
 foreach ($case in @('optIn','fromApproved','fromLegacy','from201','same','downgrade','missingMarker','duplicateMarker','foreignMarker','wrongMarkerHash','wrongMarkerSize','wrongPortableHash','foreignPortable','duplicatePortable','wrongMarkerRepo','wrongMarkerTag','unsignedMarkerSchema','extraMarkerField','lowercaseMarkerHash','wrongMarkerSetup','badMarkerJson','duplicateMarkerKey','oversizedPortable',
         'rc202From114','rc202From115','rc202FromCorrected200','rc202FromOriginal200','rc202SwappedLegacyHash','rc202UnknownLegacyHash','rc202WithoutMarker','rc202From113','rc202From201','rc202SameVersion',
@@ -89,8 +91,10 @@ foreach ($case in @('optIn','fromApproved','fromLegacy','from201','same','downgr
         'rc210From115','rc210From201','rc210Unlisted','rc210SameVersion','rc210WithoutMarker',
         'rc211FromCorrected200','rc211From202','rc211FromCorrected210','rc211FromOriginal210','rc211FromOriginal200',
         'rc211SetupInsteadOfPayload','rc211Swapped200','rc211Swapped202','rc211Swapped210','rc211Unreadable','rc211Tampered',
-        'rc211From115','rc211From201','rc211Unlisted','rc211SameVersion','rc211Downgrade','rc211WithoutMarker')) {
-    $targetVersion = if ($case.StartsWith('rc202')) { '2.0.2' } elseif ($case.StartsWith('rc210')) { '2.1.0' } elseif ($case.StartsWith('rc211')) { '2.1.1' } else { '2.0.3' }
+        'rc211From115','rc211From201','rc211Unlisted','rc211SameVersion','rc211Downgrade','rc211WithoutMarker',
+        'rc212From202','rc212FromCorrected210','rc212From211','rc212Tampered211','rc212From200','rc212Swapped210',
+        'rc212SetupInsteadOfPayload','rc212Local211','rc212From201','rc212SameVersion','rc212WithoutMarker')) {
+    $targetVersion = if ($case.StartsWith('rc202')) { '2.0.2' } elseif ($case.StartsWith('rc210')) { '2.1.0' } elseif ($case.StartsWith('rc211')) { '2.1.1' } elseif ($case.StartsWith('rc212')) { '2.1.2' } else { '2.0.3' }
     $tag = "v$targetVersion"
     $name = "UpdateCenter-Setup-$tag.exe"
     $portableName = "UpdateCenter-$tag-Portable.exe"
@@ -100,6 +104,10 @@ foreach ($case in @('optIn','fromApproved','fromLegacy','from201','same','downgr
     if ($case.StartsWith('rc210')) {
         $installedVersion = '2.0.2.0'
         $installedHash = $public202
+    }
+    if ($case.StartsWith('rc212')) {
+        $installedVersion = '2.1.1.0'
+        $installedHash = $public211
     }
     $marker = [ordered]@{schema=1;repository='Illidan0S/UpdateCenter';tag=$tag;portableSha256=$portableHash.ToUpperInvariant();setupSha256=$setupHash.ToUpperInvariant()}
     switch ($case) {
@@ -123,6 +131,15 @@ foreach ($case in @('optIn','fromApproved','fromLegacy','from201','same','downgr
         rc210From201 { $installedVersion = '2.0.1.0' }
         rc210Unlisted { $installedVersion = '2.0.3.0' }
         rc210SameVersion { $installedVersion = '2.1.0.0' }
+        rc212From202 { $installedVersion = '2.0.2.0'; $installedHash = $public202 }
+        rc212FromCorrected210 { $installedVersion = '2.1.0.0'; $installedHash = $corrected210 }
+        rc212Tampered211 { $installedHash = '0' + $public211.Substring(1) }
+        rc212From200 { $installedVersion = '2.0.0.0'; $installedHash = $corrected200 }
+        rc212Swapped210 { $installedVersion = '2.1.0.0' }
+        rc212SetupInsteadOfPayload { $installedHash = $setup211 }
+        rc212Local211 { $installedHash = 'ACD103E6AD146953ED9204351EB781F6DEFAA2D124C23E5FA0CC1255B10AD0F2' }
+        rc212From201 { $installedVersion = '2.0.1.0' }
+        rc212SameVersion { $installedVersion = '2.1.2.0' }
         rc211From202 { $installedVersion = '2.0.2.0'; $installedHash = $public202 }
         rc211FromCorrected210 { $installedVersion = '2.1.0.0'; $installedHash = $corrected210 }
         rc211FromOriginal210 { $installedVersion = '2.1.0.0'; $installedHash = '64EA5B76FC2DCE709B73346315BB3AED257BA0A4AB46871C25478D038215D0B3' }
@@ -162,6 +179,7 @@ foreach ($case in @('optIn','fromApproved','fromLegacy','from201','same','downgr
         missingMarker { $assets=@($assets[0],$assets[1],$assets[3]) }
         rc202WithoutMarker { $assets=@($assets[0],$assets[1],$assets[3]) }
         rc210WithoutMarker { $assets=@($assets[0],$assets[1],$assets[3]) }
+        rc212WithoutMarker { $assets=@($assets[0],$assets[1],$assets[3]) }
         rc211WithoutMarker { $assets=@($assets[0],$assets[1],$assets[3]) }
         duplicateMarker { $assets += $assets[2] }
         foreignMarker { $assets[2].browser_download_url='https://example.invalid/update.json' }
@@ -175,7 +193,7 @@ foreach ($case in @('optIn','fromApproved','fromLegacy','from201','same','downgr
     $json=@{tag_name=$tag;html_url=$root+'tag/'+$tag;draft=$false;prerelease=$false;assets=$assets} | ConvertTo-Json -Compress -Depth 4
     try { $accepted = & $policy } catch { $accepted=$false }
     if ($accepted -isnot [bool] -or $accepted -ne ($case -in @('optIn','fromApproved','rc202From114','rc202From115','rc202FromCorrected200','rc210From202','rc210FromCorrected200',
-        'rc211FromCorrected200','rc211From202','rc211FromCorrected210'))) { throw "Unexpected opt-in admission for $case." }
+        'rc211FromCorrected200','rc211From202','rc211FromCorrected210','rc212From202','rc212FromCorrected210','rc212From211'))) { throw "Unexpected opt-in admission for $case." }
     Write-Output "PASS $case"
 }
 
@@ -185,7 +203,7 @@ $installer = Get-Content -LiteralPath (Join-Path $PSScriptRoot '..\installer.iss
 $destination = [regex]::Match($installer, '(?ms)^function SelfUpdateDestinationError: String;.*?^end;').Value
 $prepare = [regex]::Match($installer, '(?ms)^function PrepareToInstall\(.*?^end;').Value
 $install = [regex]::Match($installer, '(?ms)^procedure CurStepChanged\(.*?^end;').Value
-if ($installer -cnotmatch '(?m)^\s*#if UnsignedReleaseVersion == "2\.0\.2" \|\| UnsignedReleaseVersion == "2\.1\.0" \|\| UnsignedReleaseVersion == "2\.1\.1"\s+#define PinSetupPredecessor\s+#endif' -or
+if ($installer -cnotmatch '(?m)^\s*#if UnsignedReleaseVersion == "2\.0\.2" \|\| UnsignedReleaseVersion == "2\.1\.0" \|\| UnsignedReleaseVersion == "2\.1\.1" \|\| UnsignedReleaseVersion == "2\.1\.2"\s+#define PinSetupPredecessor\s+#endif' -or
     -not $source.Contains('VerifiedInstalledAppHash := ReadInstalledAppHash(SelfUpdateDirectory);') -or
     -not $source.Contains("GetSHA256OfFile(AddBackslash(Directory) + '{#MyAppExeName}')") -or
     -not $source.Contains("MarkerArgs := '`$installedHash = ''' + VerifiedInstalledAppHash") -or
@@ -215,10 +233,10 @@ if (-not $CandidateDirectory) { return }
 # checksum line and marker below comes from the supplied files on disk.
 $candidate = (Resolve-Path -LiteralPath $CandidateDirectory).ProviderPath
 $predecessors = (Resolve-Path -LiteralPath $PredecessorDirectory).ProviderPath
-$targets = @('2.0.2','2.1.0','2.1.1' | Where-Object { Test-Path -LiteralPath (Join-Path $candidate "UpdateCenter-Setup-v$_.exe") -PathType Leaf })
+$targets = @('2.0.2','2.1.0','2.1.1','2.1.2' | Where-Object { Test-Path -LiteralPath (Join-Path $candidate "UpdateCenter-Setup-v$_.exe") -PathType Leaf })
 if ($targets.Count -ne 1) { throw 'Expected exactly one supported Setup target.' }
 $targetVersion = $targets[0]
-if (($targetVersion -ceq '2.1.1') -ne [bool]$PredecessorVersion) { throw 'Supply a predecessor version only for target 2.1.1.' }
+if (($targetVersion -cin '2.1.1','2.1.2') -ne [bool]$PredecessorVersion) { throw 'Supply a predecessor version only for target 2.1.1 or 2.1.2.' }
 $tag = "v$targetVersion"
 . (Join-Path $PSScriptRoot '..\scripts\ReleaseArtifactPolicy.ps1')
 Confirm-ReleaseAssets $candidate $targetVersion 'approved'
@@ -250,12 +268,17 @@ $markerJson = [Text.Encoding]::ASCII.GetString([IO.File]::ReadAllBytes((Join-Pat
 
 # Official release executable digests. The public Setup builds consumed the
 # same app bytes as the Portable asset. Include optional 1.1.4 if supplied.
-if ($targetVersion -ceq '2.1.1') {
+if ($targetVersion -cin '2.1.1','2.1.2') {
     $known = @{
         '2.0.0'=@($corrected200,'8AA2B4BB7846FB5CE9EE45E4012B6AD920E05F06CEB64710B14B48B77200860F')
         '2.0.2'=@($public202,$setup202)
         '2.1.0'=@($corrected210,$setup210)
     }
+    if ($targetVersion -ceq '2.1.2') {
+        $known.Remove('2.0.0')
+        $known['2.1.1'] = @($public211,$setup211)
+    }
+    if (-not $known.ContainsKey($PredecessorVersion)) { throw 'Unexpected Setup predecessor.' }
     $mode = if ($PredecessorVersion -ceq '2.0.0') { 'historical' } else { 'approved' }
     Confirm-ReleaseAssets $predecessors $PredecessorVersion $mode
     $public = [ordered]@{ $PredecessorVersion = $known[$PredecessorVersion] }
@@ -288,13 +311,13 @@ foreach ($version in $public.Keys) {
     if ((& $policy) -ne $true) { throw "The packaged v$targetVersion Setup predicate rejected the public v$version predecessor." }
     Write-Output "PASS PublicSetupPredecessor_$version $installedHash -> $setupHash (simulated stable release)"
 }
-if ($targetVersion -cin '2.1.0','2.1.1') {
+if ($targetVersion -cin '2.1.0','2.1.1','2.1.2') {
     # Keep the actual PE version and the same release metadata for the negative control.
     $installedHash = '0' + $installedHash.Substring(1)
     if ((& $policy) -ne $false) { throw 'A substituted installed executable was accepted.' }
-    if ($targetVersion -ceq '2.1.1') {
+    if ($targetVersion -cin '2.1.1','2.1.2') {
         Write-Output "PASS SetupRejectsSubstitutedPayload_$PredecessorVersion"
-        Write-Output "PASS SetupMigration211_$PredecessorVersion"
+        Write-Output "PASS SetupMigration$($targetVersion.Replace('.', ''))_$PredecessorVersion"
     } else {
         Write-Output 'PASS SetupRejectsSubstituted202Payload'
         Write-Output 'PASS SetupMigration210'

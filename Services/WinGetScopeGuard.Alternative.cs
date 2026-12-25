@@ -17,14 +17,18 @@ internal sealed partial class WinGetScopeGuard
             target?.Id != item.Id || target.Version != item.AvailableVersion || !HasAlternativeProduct(installed, target) ||
             DeclaredChannel(installedManifest!) is not { } channel ||
             !string.Equals(channel, DeclaredChannel(targetManifest), StringComparison.OrdinalIgnoreCase)) return null;
-        var binding = await PrepareAsync(item, targetManifest, token).ConfigureAwait(false);
+        InstalledIdentity? identity = null;
+        var binding = await PrepareAsync(item, targetManifest, token, observed => identity = observed).ConfigureAwait(false);
         if (binding?.CopyEvidence is not { } copy || binding.Safety != "Safe" ||
             SoftwareVersionEvidence.Compare(copy.DisplayVersion, item.InstalledVersion) != SoftwareVersionRelation.Equal) return null;
         var installerArch = binding.Architecture.Length > 0 ? binding.Architecture :
             readCopyArchitecture?.Invoke(binding.LocalId, item.Name, item.InstalledVersion);
         if (installerArch is null || !WinGetInstallerMetadata.Compatible(installerArch, architecture)) return null;
         binding = binding with { IsAlternative = true, Architecture = installerArch };
-        if (!ValidBinding(binding)) return null;
+        // Resolving a missing architecture can exclude the only matching locale.
+        if (!ValidBinding(binding) || identity is null ||
+            identity.Architecture != installerArch && LocaleRejection(target, identity with { Architecture = installerArch }) is not null)
+            return null;
 
         var previous = ProductRecipe(installed);
         var next = ProductRecipe(target);

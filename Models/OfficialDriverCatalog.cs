@@ -25,6 +25,8 @@ public sealed class OfficialDriverCatalogEntry
     public string Sha256 { get; set; } = "";
     public List<string> SignerSubjects { get; set; } = [];
     public string PackageType { get; set; } = "";
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public string? ActiveInfSha256 { get; set; }
     public bool RequiresRestart { get; set; }
     public bool OemPreferred { get; set; }
     public string Notes { get; set; } = "";

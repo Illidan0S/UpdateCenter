@@ -131,6 +131,10 @@ internal sealed class PipeRunnerConsent(string pipeName, int ownerId, long owner
     string planPath, bool requireAdministrator) : IRunnerConsent
 {
     private int _used;
+    private DriverSessionGrant? _driver;
+
+    internal bool TakeDriver(Models.PlanItem item) => Interlocked.Exchange(ref _driver, null)?.Take(item) == true;
+
     public bool Confirm(RunnerPlanSnapshot plan, CancellationToken cancellationToken)
     {
         if (Interlocked.Exchange(ref _used, 1) != 0) throw UnifiedConsentGate.RestartRequired();
@@ -164,6 +168,9 @@ internal sealed class PipeRunnerConsent(string pipeName, int ownerId, long owner
             throw UnifiedConsentGate.RestartRequired();
         if (!WpfRunnerConsent.HasInteractiveSession()) return false;
         authority.EnsureAlive();
+        if (requireAdministrator && plan.Items is [var single] &&
+            single.ToPlanItem().DriverInstallMode == Models.DriverInstallModes.OfficialInfPackage)
+            _driver = new DriverSessionGrant(single);
         return true;
     }
 }

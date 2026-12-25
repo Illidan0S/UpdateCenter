@@ -7,7 +7,7 @@ Riorganizzare la pagina dando priorità ai risultati, eliminando i comandi dupli
 ## Nuova gerarchia
 
 - Due riquadri superiori: `PC rilevati` e `Associazione/Connessione sicura`.
-- Una sola barra delle azioni, con testo contestuale come `Scansiona GBOOKTIZIANO` o `Scansiona 3 PC`.
+- Una sola barra delle azioni, con testo contestuale come `Scansiona PC-UFFICIO` o `Scansiona 3 PC`.
 - La tabella dei risultati occupa tutta la larghezza della pagina.
 - `Aggiorna selezionati` è presente una sola volta nell'intestazione dei risultati.
 - Il pannello di associazione si riduce automaticamente allo stato di connessione quando il PC è già autorizzato.

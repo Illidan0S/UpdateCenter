@@ -1,5 +1,4 @@
 using System.Runtime.InteropServices;
-using System.Text.RegularExpressions;
 using UpdateCenter.Models;
 
 namespace UpdateCenter.Services;
@@ -29,6 +28,8 @@ public sealed class WindowsUpdateService
         EnsureWindows();
         cancellationToken.ThrowIfCancellationRequested();
         var sourceWarnings = new List<string>();
+        var reviewIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var driverDates = new Dictionary<UpdateItem, DateTime>();
         var sources = BuildSearchSources(createComObject, sourceWarnings);
         var updates = new Dictionary<string, UpdateItem>(StringComparer.OrdinalIgnoreCase);
         var checkedSources = new List<string>();
@@ -49,7 +50,7 @@ public sealed class WindowsUpdateService
             using var diagnostics = ScanDiagnostics.IsActive ? new SourceCounters(DiagnosticSourceName(source)) : null;
             try
             {
-                var found = SearchSource(source, cancellationToken, installedDrivers, createComObject, sourceWarnings, diagnostics);
+                var found = SearchSource(source, cancellationToken, installedDrivers, createComObject, sourceWarnings, diagnostics, reviewIds, driverDates);
                 checkedSources.Add(source.Label);
                 if (source.ServerSelection == DefaultServer)
                 {
@@ -92,6 +93,8 @@ public sealed class WindowsUpdateService
         return new DriverScanResult
         {
             Updates = orderedUpdates,
+            ReviewHardwareIds = reviewIds.ToArray(),
+            DriverDates = driverDates,
             SourcesChecked = checkedSources,
             SourceWarnings = sourceWarnings
         };
@@ -105,7 +108,9 @@ public sealed class WindowsUpdateService
         IReadOnlyList<DriverInventoryItem> installedDrivers,
         Func<string, object?> createComObject,
         List<string> sourceWarnings,
-        SourceCounters? diagnostics)
+        SourceCounters? diagnostics,
+        HashSet<string> reviewIds,
+        Dictionary<UpdateItem, DateTime> driverDates)
     {
         object? sessionObject = null;
         object? searcherObject = null;
@@ -198,10 +203,11 @@ public sealed class WindowsUpdateService
                         if (identityReadError) metadataErrors++;
                         continue;
                     }
-                    var driver = ReadEligibleDriver(updateObject!, out var rejection, out var rejectedClass);
+                    var driver = ReadEligibleDriver(updateObject!, out var rejection, out var rejectedClass, out var reviewId);
                     if (driver is null)
                     {
                         RecordExclusion(diagnostics, rejection, rejectedClass);
+                        if (!string.IsNullOrWhiteSpace(reviewId)) reviewIds.Add(reviewId);
                         if (rejection == DriverRejection.MetadataReadError) metadataErrors++;
                         continue;
                     }
@@ -224,14 +230,16 @@ public sealed class WindowsUpdateService
                                        description.Contains("security", StringComparison.OrdinalIgnoreCase) ||
                                        description.Contains("sicurezza", StringComparison.OrdinalIgnoreCase);
 
-                    var availableVersion = ExtractVersion(title) ??
-                        (driverDate.HasValue ? driverDate.Value.ToString("dd/MM/yyyy") : "Versione proposta da Windows Update");
-                    var installed = FindBestMatch(installedDrivers, model, title, publisher, hardwareId, cancellationToken);
+                    // WUA supplies applicability, not an INF version. Neither the title nor
+                    // DriverVerDate is a typed version. Keep UpdateID/revision for dispatch.
+                    const string availableVersion = "—";
+                    var installed = DriverEvidence.ExactWindowsMatch(installedDrivers, hardwareId, className, cancellationToken);
                     cancellationToken.ThrowIfCancellationRequested();
                     if (installed is not null)
                     {
                         installed.HasUpdate = true;
                         installed.AvailableVersion = availableVersion;
+                        installed.AvailableSource = "Windows Update";
                     }
 
                     updates.Add(new UpdateItem
@@ -250,6 +258,8 @@ public sealed class WindowsUpdateService
                         IsOptional = !isImportant && (browseOnly || autoSelected == false),
                         IsSelected = isImportant || (!browseOnly && autoSelected != false),
                         WindowsUpdateId = updateId,
+                        WindowsDriverHardwareId = hardwareId,
+                        WindowsDriverClass = className,
                         ProviderReleaseNotes = ProviderReleaseNotes.Read((object)update, description),
                         WindowsUpdateRevision = revision,
                         WindowsUpdateServerSelection = source.ServerSelection,
@@ -260,6 +270,7 @@ public sealed class WindowsUpdateService
                             ? "Compatibilità determinata da Windows Update Agent"
                             : $"ID hardware proposto: {hardwareId}"
                     });
+                    if (driverDate is { Year: > 1 } date) driverDates[updates[^1]] = date;
                     diagnostics?.Count("eligible", 1);
                     diagnostics?.Count("eligible-class." + ClassBucket(className), 1);
                 }
@@ -360,10 +371,41 @@ public sealed class WindowsUpdateService
 
     public static ItemRunResult InstallDriver(
         PlanItem planItem, Action<int, string>? progress = null) =>
-        InstallDriver(planItem, progress, CreateComObject);
+        InstallDriver(planItem, progress, CreateComObject, ReadLocalInventory);
+
+    private static IReadOnlyList<DriverInventoryItem> ReadLocalInventory()
+    {
+        using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        return new HardwareInventoryService().ScanAsync(limit.Token).GetAwaiter().GetResult().Instances;
+    }
+
+    // Keep an immutable observation. Do not copy instance IDs or provider errors to the result log.
+    private sealed record ActiveDriver(string DeviceId, Version? Version, DateTime? Date, int? Problem, bool Trusted);
+
+    private static ActiveDriver? Observe(DriverMetadata target, Func<IReadOnlyList<DriverInventoryItem>>? readActive)
+    {
+        if (readActive is null) return null;
+        try
+        {
+            var instances = readActive();
+            var row = DriverEvidence.ExactWindowsMatch(instances, target.HardwareId, target.Class, default);
+            if (row is null || instances.Count(x=>OfficialDriverPolicy.Same(x.DeviceId,row.DeviceId))!=1) return null;
+            var version = OfficialDriverPolicy.VersionValid(row.InstalledVersion) ? Version.Parse(row.InstalledVersion) : null;
+            return new(row.DeviceId, version, row.DriverDate?.Date, row.DeviceErrorCode,
+                !row.IsUnbound && !row.MissingDriverName && row.IsSigned && OfficialDriverPolicy.ActiveInfName(row.InfName));
+        }
+        catch (Exception) { return null; }
+    }
+
+    private static DateTime? OfferDate(object update)
+    {
+        try { return ((dynamic)update).DriverVerDate is DateTime { Year: > 1 } date ? date.Date : null; }
+        catch (Exception) { return null; }
+    }
 
     internal static ItemRunResult InstallDriver(
-        PlanItem planItem, Action<int, string>? progress, Func<string, object?> createComObject)
+        PlanItem planItem, Action<int, string>? progress, Func<string, object?> createComObject,
+        Func<IReadOnlyList<DriverInventoryItem>>? readActive = null)
     {
         EnsureWindows();
         object? sessionObject = null;
@@ -395,6 +437,7 @@ public sealed class WindowsUpdateService
                     "windows-update-search", searchCode);
 
             dynamic? selectedUpdate = null;
+            DriverMetadata? targetDriver = null;
             int count = searchResult.Updates.Count;
             for (var index = 0; index < count; index++)
             {
@@ -403,7 +446,8 @@ public sealed class WindowsUpdateService
                     identity.Id.Equals(planItem.WindowsUpdateId, StringComparison.OrdinalIgnoreCase) &&
                     identity.Revision == planItem.WindowsUpdateRevision)
                 {
-                    if (ReadEligibleDriver((object)candidate) is null)
+                    targetDriver = ReadEligibleDriver((object)candidate, out _, out _, out _);
+                    if (targetDriver is null)
                         return Failed(planItem, LocalizationService.Text(
                             "Aggiornamento bloccato: firmware, BIOS o identità del driver non verificabile.",
                             "Update blocked: firmware, BIOS, or unverifiable driver identity."),
@@ -413,7 +457,7 @@ public sealed class WindowsUpdateService
                 }
             }
 
-            if (selectedUpdate is null)
+            if (selectedUpdate is null || targetDriver is null)
                 return Failed(
                     planItem,
                     LocalizationService.Text(
@@ -450,14 +494,21 @@ public sealed class WindowsUpdateService
                     "windows-update-download", downloadItemCode,
                     $"DownloadResultCode={downloadCode}; ItemResultCode={downloadItemCode}; HResult=0x{downloadHResult:X8}.");
 
-            progress?.Invoke(72, LocalizationService.Text("Installazione del driver tramite Windows Update...", "Installing driver via Windows Update..."));
+            progress?.Invoke(65, LocalizationService.Text("Controllo del driver attivo...", "Checking the active driver..."));
+            var before = Observe(targetDriver, readActive);
+            var targetDate = OfferDate((object)selectedUpdate);
             dynamic installer = session.CreateUpdateInstaller();
             installer.Updates = collection;
+            // IUpdateInstaller2.ForceQuiet suppresses UI. IsForced would override
+            // applicability and must remain false. Never retry interactively.
+            if (!ReadyForQuietInstall((object)installer, out var reason))
+                return Failed(planItem, reason, "windows-update-preflight");
+            progress?.Invoke(72, LocalizationService.Text("Installazione del driver tramite Windows Update...", "Installing driver via Windows Update..."));
             dynamic installResult = installer.Install();
             int resultCode = Convert.ToInt32(installResult.ResultCode);
             var (installItemCode, installHResult, itemReboot) = ReadItemOperationResult((object)installResult, installation: true);
             bool reboot = Convert.ToBoolean(installResult.RebootRequired) || itemReboot;
-            bool installerSucceeded = resultCode is 2 or 3 && installItemCode == 2 && installHResult >= 0;
+            bool installerSucceeded = resultCode == 2 && installItemCode == 2 && installHResult >= 0;
             progress?.Invoke(96, LocalizationService.Text("Verifica del risultato restituito da Windows Update...", "Verifying result returned by Windows Update..."));
 
             // IUpdate.IsInstalled is a snapshot at search time; the pre-install object is stale.
@@ -473,49 +524,51 @@ public sealed class WindowsUpdateService
                     $"(IsInstalled=1 and {target}) or (IsInstalled=0 and IsHidden=0 and {target})");
                 dynamic verificationSearchResult = verificationSearchResultObject;
                 int verificationCode = Convert.ToInt32(verificationSearchResult.ResultCode);
-                if (verificationCode is not (2 or 3))
-                    throw new InvalidOperationException($"Post-install search result code={verificationCode}.");
                 int verificationCount = verificationSearchResult.Updates.Count;
-                for (var index = 0; index < verificationCount; index++)
+                if (verificationCode == 2 && verificationCount == 1)
                 {
-                    dynamic candidate = verificationSearchResult.Updates.Item(index);
-                    var candidateId = Convert.ToString(candidate.Identity.UpdateID);
-                    var candidateRevision = Convert.ToInt32(candidate.Identity.RevisionNumber);
-                    if (string.Equals(candidateId, planItem.WindowsUpdateId, StringComparison.OrdinalIgnoreCase) &&
-                        candidateRevision == planItem.WindowsUpdateRevision)
+                    object candidate = verificationSearchResult.Updates.Item(0);
+                    if (ReadDriverIdentity(candidate, out _) is { } fresh &&
+                        OfficialDriverPolicy.Same(fresh.Id, planItem.WindowsUpdateId) &&
+                        fresh.Revision == planItem.WindowsUpdateRevision &&
+                        ReadEligibleDriver(candidate, out _, out _, out _) is { } current &&
+                        OfficialDriverPolicy.Same(current.HardwareId, targetDriver.HardwareId) &&
+                        OfficialDriverPolicy.Same(current.Class, targetDriver.Class) &&
+                        OfferDate(candidate)==targetDate)
                     {
-                        isInstalledAvailable = TryBool(() => Convert.ToBoolean(candidate.IsInstalled), out reportedInstalled);
+                        isInstalledAvailable = TryBool(() => (bool)((dynamic)candidate).IsInstalled, out reportedInstalled);
                         if (isInstalledAvailable) stillApplicable = !reportedInstalled;
-                        break;
                     }
                 }
                 // Absence can mean hidden, no longer offered or incomplete results, not installation.
-                applicabilityDiagnostics = $"PostInstallSearchCode={verificationCode}; FreshInstalledStateAvailable={isInstalledAvailable}; PostInstallStillApplicable={stillApplicable?.ToString() ?? "unknown"}.";
+                applicabilityDiagnostics = $"PostInstallSearchCode={verificationCode}; Count={verificationCount}; FreshInstalledStateAvailable={isInstalledAvailable}; PostInstallStillApplicable={stillApplicable?.ToString() ?? "unknown"}.";
             }
             catch (Exception ex)
             {
-                applicabilityDiagnostics = $"PostInstallApplicabilityUnavailable={ex.Message}.";
+                applicabilityDiagnostics = $"PostInstallApplicabilityUnavailable=0x{ex.HResult:X8}.";
             }
 
-            var targetReached = isInstalledAvailable && reportedInstalled;
+            // WUA supplies no typed target version. Require a real version advance on the same
+            // device, corroborated by the offered driver date. Never parse the title as a version.
+            var after = Observe(targetDriver,readActive);
+            bool sameDevice = before!=null && after!=null && OfficialDriverPolicy.Same(before.DeviceId,after.DeviceId);
+            reboot |= sameDevice && after?.Problem==14;
+            bool targetReached = installerSucceeded && !reboot && isInstalledAvailable && reportedInstalled &&
+                sameDevice && before is { Version: { } previous, Trusted: true, Problem: 0 } &&
+                after is { Version: { } installed, Trusted: true, Problem: 0 } &&
+                installed > previous && targetDate!=null && after.Date==targetDate;
+            bool failed = !installerSucceeded || !reboot && stillApplicable == true;
             var verification = new UpdateVerificationResult
             {
-                IsDefinitive = targetReached || stillApplicable == true && !reboot,
+                IsDefinitive = targetReached || failed,
                 Verified = targetReached,
                 Status = targetReached
                     ? UpdateVerificationStatuses.Verified
                     : reboot
                         ? UpdateVerificationStatuses.PendingRestart
-                        : stillApplicable == true
+                        : failed
                             ? UpdateVerificationStatuses.Failed
-                            : UpdateVerificationStatuses.Unavailable,
-                Message = targetReached
-                    ? LocalizationService.Text("La nuova ricerca Windows Update conferma il driver installato.", "The fresh Windows Update search confirms the driver is installed.")
-                    : reboot
-                        ? LocalizationService.Text("La verifica finale richiede il riavvio.", "Final verification requires a restart.")
-                        : stillApplicable == true
-                            ? LocalizationService.Text("Dopo una nuova scansione il driver risulta ancora applicabile.", "After rescanning, the driver is still applicable.")
-                            : LocalizationService.Text("Lo stato post-installazione non è tecnicamente verificabile.", "Post-installation state is not technically verifiable.")
+                            : UpdateVerificationStatuses.Unavailable
             };
             var decision = UpdateResultPolicy.Resolve(installerSucceeded, reboot, verification);
 
@@ -533,16 +586,21 @@ public sealed class WindowsUpdateService
                 RestartRequired = reboot,
                 Outcome = decision.Outcome,
                 Message = decision.Verified
-                    ? LocalizationService.Text("Driver installato e verificato da Windows Update.", "Driver installed and verified by Windows Update.")
+                    ? LocalizationService.Text($"Windows Update conferma l'installazione. Driver attivo {after!.Version}.",
+                        $"Windows Update confirms installation. Active driver {after!.Version}.")
                     : decision.Success && decision.VerificationStatus.Equals(UpdateVerificationStatuses.PendingRestart, StringComparison.Ordinal)
-                        ? LocalizationService.Text("Windows Update ha completato l'installazione; la verifica finale richiede il riavvio.", "Windows Update completed the installation; final verification requires a restart.")
+                        ? LocalizationService.Text("Riavvio richiesto. Driver attivo ancora da verificare.", "Restart required. Active driver verification is pending.")
                         : decision.Success
-                            ? LocalizationService.Text("Windows Update segnala installazione completata, ma lo stato installato non è ancora verificabile.", "Windows Update reports installation completed, but the installed state is not yet verifiable.")
-                            : LocalizationService.Text($"Installazione non riuscita (codice {resultCode}).", $"Installation failed (code {resultCode})."),
+                            ? LocalizationService.Text("Driver attivo non confermato. Ripeti la scansione.", "Active driver unconfirmed. Scan again.")
+                            : installerSucceeded
+                                ? LocalizationService.Text("Windows Update propone ancora il driver dopo il tentativo.", "Windows Update still offers the driver after this attempt.")
+                                : LocalizationService.Text($"Installazione non riuscita (codice {resultCode}).", $"Installation failed (code {resultCode})."),
                 Diagnostics =
                     $"Windows Update DownloadResultCode={downloadCode}; DownloadItemResultCode={downloadItemCode}; DownloadHResult=0x{downloadHResult:X8}; " +
                     $"InstallResultCode={resultCode}; InstallItemResultCode={installItemCode}; InstallHResult=0x{installHResult:X8}; " +
                     $"IsInstalledAvailable={isInstalledAvailable}; IsInstalled={reportedInstalled}; " +
+                    $"ActiveBefore={before?.Version}; ActiveAfter={after?.Version}; SameDevice={sameDevice}; " +
+                    $"OfferDate={targetDate:yyyy-MM-dd}; ActiveDate={after?.Date:yyyy-MM-dd}; PnP={after?.Problem}; " +
                     $"RebootRequired={reboot}; {applicabilityDiagnostics}"
             };
         }
@@ -564,6 +622,34 @@ public sealed class WindowsUpdateService
             ReleaseCom(searcherObject);
             ReleaseCom(sessionObject);
         }
+    }
+
+    private static bool ReadyForQuietInstall(object value, out string reason)
+    {
+        reason = LocalizationService.Text("Windows Update non conferma la modalità automatica. Installazione bloccata.",
+            "Windows Update could not confirm unattended mode. Installation blocked.");
+        try
+        {
+            dynamic installer = value;
+            installer.ForceQuiet = true;
+            installer.AllowSourcePrompts = false;
+            if (installer.ForceQuiet is not true || installer.AllowSourcePrompts is not false ||
+                installer.IsForced is not false) return false;
+            if (installer.RebootRequiredBeforeInstallation is not false)
+            {
+                reason = LocalizationService.Text("Riavvio preliminare richiesto o stato non disponibile. Installazione bloccata.",
+                    "A restart is required first or restart status is unknown. Installation blocked.");
+                return false;
+            }
+            if (installer.IsBusy is not false)
+            {
+                reason = LocalizationService.Text("Windows Update non è disponibile. Installazione bloccata.",
+                    "Windows Update is not available. Installation blocked.");
+                return false;
+            }
+            return true;
+        }
+        catch (Exception) { return false; }
     }
 
     private static (int Code, int HResult, bool Reboot) ReadItemOperationResult(object value, bool installation)
@@ -608,9 +694,9 @@ public sealed class WindowsUpdateService
     private enum DriverRejection { None, Firmware, ClassNotAllowed, InvalidIdentity, IncompleteMetadata, MetadataReadError }
 
     private static DriverMetadata? ReadEligibleDriver(dynamic update) =>
-        ReadEligibleDriver((object)update, out _, out _);
+        ReadEligibleDriver((object)update, out _, out _, out _);
 
-    private static DriverMetadata? ReadEligibleDriver(object value, out DriverRejection rejection, out string? className)
+    private static DriverMetadata? ReadEligibleDriver(object value, out DriverRejection rejection, out string? className, out string? reviewId)
     {
         dynamic update = value;
         var readError = false;
@@ -632,6 +718,8 @@ public sealed class WindowsUpdateService
             : string.IsNullOrWhiteSpace(hardwareId) ? DriverRejection.InvalidIdentity
             : string.IsNullOrWhiteSpace(title) || model is null || description is null ? DriverRejection.IncompleteMetadata
             : DriverRejection.None;
+        reviewId = !firmware && (rejection is DriverRejection.ClassNotAllowed or DriverRejection.IncompleteMetadata)
+            ? hardwareId?.Trim() : null;
         return rejection == DriverRejection.None ? new DriverMetadata(title!, description!, model!, className!, hardwareId!) : null;
     }
 
@@ -743,67 +831,6 @@ public sealed class WindowsUpdateService
         while (value >= 1024 && unit < units.Length - 1) { value /= 1024; unit++; }
         return $"{value:0.#} {units[unit]}";
     }
-
-    private static string? ExtractVersion(string title)
-    {
-        var matches = Regex.Matches(title, @"(?<!\d)(\d+(?:\.\d+){1,4})(?!\d)");
-        return matches.Count == 0 ? null : matches[matches.Count - 1].Groups[1].Value;
-    }
-
-    private static DriverInventoryItem? FindBestMatch(
-        IReadOnlyList<DriverInventoryItem> drivers,
-        string model,
-        string title,
-        string manufacturer,
-        string hardwareId,
-        CancellationToken cancellationToken)
-    {
-        DriverInventoryItem? best = null;
-        var bestScore = 0;
-        var target = Normalize($"{model} {title}");
-        var modelNormalized = Normalize(model);
-        var manufacturerNormalized = Normalize(manufacturer);
-
-        foreach (var driver in drivers)
-        {
-            cancellationToken.ThrowIfCancellationRequested();
-            var score = 0;
-            var device = Normalize(driver.DeviceName);
-            if (device.Length >= 5 && (target.Contains(device, StringComparison.Ordinal) ||
-                                      (modelNormalized.Length >= 5 && device.Contains(modelNormalized, StringComparison.Ordinal))))
-                score += 100;
-
-            if (!string.IsNullOrWhiteSpace(hardwareId) &&
-                driver.DeviceId.StartsWith(hardwareId, StringComparison.OrdinalIgnoreCase))
-                score += 120;
-
-            var tokens = device.Split(' ', StringSplitOptions.RemoveEmptyEntries)
-                .Where(x => x.Length >= 3 && !IgnoredMatchTokens.Contains(x))
-                .Distinct(StringComparer.Ordinal)
-                .ToArray();
-            score += tokens.Count(target.Contains) * 12;
-
-            var driverManufacturer = Normalize($"{driver.Manufacturer} {driver.Provider}");
-            if (manufacturerNormalized.Length >= 3 && driverManufacturer.Contains(manufacturerNormalized, StringComparison.Ordinal))
-                score += 8;
-
-            if (score > bestScore)
-            {
-                best = driver;
-                bestScore = score;
-            }
-        }
-
-        return bestScore >= 24 ? best : null;
-    }
-
-    private static readonly HashSet<string> IgnoredMatchTokens = new(StringComparer.Ordinal)
-    {
-        "driver", "device", "system", "controller", "microsoft", "windows", "software", "component"
-    };
-
-    private static string Normalize(string value) =>
-        Regex.Replace(value.ToLowerInvariant(), @"[^a-z0-9]+", " ").Trim();
 
     private sealed record UpdateSource(
         int ServerSelection,

@@ -93,7 +93,7 @@ internal static class AlternativeVersionTests
         if (!condition) throw new InvalidOperationException(message);
     }
 
-    private sealed class ScanFixture(string id, string name, string installed, string latest, string stable, string scope, string type)
+    internal sealed class ScanFixture(string id, string name, string installed, string latest, string stable, string scope, string type)
     {
         internal string Id => id;
         internal string Installed => installed;
@@ -103,8 +103,10 @@ internal static class AlternativeVersionTests
         internal int VersionLists, PinReads;
         private string Key => type == "inno" ? "Audacity_is1" : "DSHDesktop";
         private string Local => $@"ARP\{(scope == "user" ? "User" : "Machine")}\X64\{Key}";
-        private const string Sha = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
-        private static string Url(string version) => $"https://example.invalid/{version}.exe";
+        internal string Sha = new('A', 64);
+        internal bool SameProduct;
+        internal System.Net.Http.HttpClient? ReleaseClient;
+        internal Func<string, string> Url = version => $"https://example.invalid/{version}.exe";
 
         internal WinGetScopeGuard Guard() => new(Read, (_, version, _) => Task.FromResult<string?>(Manifest(version)),
             () => "S-1-5-21-1000", (_, _) => scope, "x64", isAdministrator: () => false,
@@ -112,7 +114,7 @@ internal static class AlternativeVersionTests
 
         private string Manifest(string version)
         {
-            var changed = version == latest;
+            var changed = !SameProduct && version == latest;
             var technology = changed && type == "inno" ? "wix" : type;
             string Recipe(string s) => $"- Architecture: x64\n  InstallerType: {technology}\n  Scope: {s}\n  ProductCode: {(changed ? "NewProduct" : Key)}\n" +
                 $"  UpgradeBehavior: install\n  InstallerUrl: {Url(version)}\n  InstallerSha256: {Sha}\n" +
@@ -131,7 +133,7 @@ internal static class AlternativeVersionTests
                 return Task.FromResult(new WinGetManifestSafetyService.ManifestInspection(
                     WinGetManifestSafetyService.ParseUpgradeSafety(manifest, "x64"), 0,
                     WinGetManifestSafetyService.ParseInstallerScope(manifest), manifest));
-            }, _ => Guard(), (_, _) => scope, "x64", () => false);
+            }, _ => Guard(), (_, _) => scope, "x64", () => false, releaseClient: ReleaseClient);
             var items = await new WinGetService(Read, safety).ScanAsync(false, default);
             return items.Single();
         }

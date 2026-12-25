@@ -22,12 +22,14 @@ internal sealed partial class WinGetManifestSafetyService
     private readonly string _architecture;
     private readonly Func<bool> _isAdministrator;
     private readonly ManifestSource? _sizeSource;
+    private readonly HttpClient? _releaseClient;
 
     internal WinGetManifestSafetyService(
         Func<string, string, CancellationToken, Task<ManifestInspection>>? inspect = null,
         Func<WinGetCommand, WinGetScopeGuard>? createGuard = null,
         Func<string, string, string>? readScope = null,
-        string? architecture = null, Func<bool>? isAdministrator = null, ManifestSource? manifestSource = null)
+        string? architecture = null, Func<bool>? isAdministrator = null, ManifestSource? manifestSource = null,
+        HttpClient? releaseClient = null)
     {
         var source = manifestSource ?? OfficialManifests;
         _inspect = inspect ?? source.InspectAsync;
@@ -35,6 +37,7 @@ internal sealed partial class WinGetManifestSafetyService
             async (id, version, token) => (await inspect(id, version, token).ConfigureAwait(false)).Manifest;
         _createGuard = createGuard ?? (read => WinGetScopeGuard.Native(read, _alternativeManifest));
         _sizeSource = inspect is null ? source : null;
+        _releaseClient = releaseClient ?? (inspect is null && manifestSource is null ? WinGetReleaseIntegrity.PublicMetadata : null);
         _readScope = readScope ?? WinGetInstalledScopeService.Detect;
         _architecture = architecture ?? GetSystemArchitecture();
         _isAdministrator = isAdministrator ?? WinGetScopeGuard.CurrentIsAdministrator;
@@ -86,6 +89,19 @@ internal sealed partial class WinGetManifestSafetyService
                         if (installedRows is not null)
                             await WinGetService.PrepareCopyChoicesAsync(item, installedRows, GuardFor(execute),
                                 inspection.Manifest, cancellationToken).ConfigureAwait(false);
+                        if (item.CopyChoices.Any(choice => choice.Eligible))
+                        {
+                            var choices = item.CopyChoices.ToArray();
+                            for (var i = 0; i < choices.Length; i++)
+                            {
+                                var choice = choices[i];
+                                if (choice.Eligible && choice.ObservedBinding is { } copy &&
+                                    await ConflictsAsync(item.Id, choice.AvailableVersion, metadata, copy, cancellationToken).ConfigureAwait(false))
+                                    choices[i] = choice with { BlockReason = IntegrityMessage, ObservedBinding = null };
+                            }
+                            item.CopyChoices = choices;
+                            if (!choices.Any(choice => choice.Eligible)) item.ResultDetails = IntegrityMessage;
+                        }
                         if (!item.CopyChoices.Any(choice => choice.Eligible) && inspection.TemporaryMessage() is { } retry)
                         {
                             item.HasUnverifiedInstallerMetadata = true;
@@ -103,8 +119,9 @@ internal sealed partial class WinGetManifestSafetyService
                         {
                             WinGetScopeGuard.InstalledIdentity? observed = null;
                             var conflict = false;
+                            string? localeMismatch = null;
                             var binding = await guard.PrepareAsync(item, manifest, cancellationToken,
-                                identity => observed = identity, () => conflict = true);
+                                identity => observed = identity, () => conflict = true, reason => localeMismatch = reason);
                             // Contradictory details are not merely missing scope data.
                             // Do not turn them into an unbound or alternative offer.
                             if (conflict)
@@ -115,6 +132,15 @@ internal sealed partial class WinGetManifestSafetyService
                                 item.ResultDetails = LocalizationService.Text(
                                     "I dettagli WinGet non confermano un solo pacchetto della sorgente richiesta. Ripeti la scansione.",
                                     "WinGet details do not confirm a unique package from the requested source. Scan again.");
+                                return;
+                            }
+                            if (localeMismatch is not null)
+                            {
+                                item.CanInstall = false;
+                                item.IsSelected = false;
+                                item.Status = LocalizationService.Text("Lingua non disponibile", "Language unavailable");
+                                item.ResultDetails = localeMismatch;
+                                incompatibleTarget?.Invoke(item);
                                 return;
                             }
                             if (binding is null && observed is not null && metadata is not null)
@@ -143,7 +169,8 @@ internal sealed partial class WinGetManifestSafetyService
                                         "Il target è già verificato sulla stessa copia locale. Nessun installer necessario.",
                                         "The target is already verified on the same local installation. No installer is needed.");
                                 }
-                                else if (!item.CanInstall) incompatibleTarget?.Invoke(item);
+                                else if (!item.CanInstall || await RejectConflictAsync(item, metadata, cancellationToken).ConfigureAwait(false))
+                                    incompatibleTarget?.Invoke(item);
                                 await ApplySizeAsync(item, metadata, cancellationToken).ConfigureAwait(false);
                                 return;
                             }
@@ -194,6 +221,7 @@ internal sealed partial class WinGetManifestSafetyService
                         item.UnboundManifestSha256 = WinGetScopeGuard.Digest(unboundManifest);
                         item.UnboundIdentitySha256 = observedIdentity;
                     }
+                    if (item.CanInstall) await RejectConflictAsync(item, metadata, cancellationToken).ConfigureAwait(false);
                     if (!item.CanInstall && metadata?.Id == item.Id && metadata.Version == item.AvailableVersion)
                         incompatibleTarget?.Invoke(item);
                     await ApplySizeAsync(item, metadata, cancellationToken).ConfigureAwait(false);
@@ -221,8 +249,10 @@ internal sealed partial class WinGetManifestSafetyService
         var guard = GuardFor(execute);
         var binding = await guard.PrepareAlternativeAsync(item, manifest, token, installedManifest).ConfigureAwait(false);
         if (binding is null) return false;
-        ApplyBoundRequirements(item, WinGetInstallerMetadata.Parse(manifest), binding);
-        return item.CanInstall && !WinGetScopeGuard.PreparedCopyIsCurrent(binding, manifest, item.AvailableVersion);
+        var metadata = WinGetInstallerMetadata.Parse(manifest);
+        ApplyBoundRequirements(item, metadata, binding);
+        return item.CanInstall && !WinGetScopeGuard.PreparedCopyIsCurrent(binding, manifest, item.AvailableVersion) &&
+            !await RejectConflictAsync(item, metadata, token).ConfigureAwait(false);
     }
 
     private void ApplyBoundRequirements(UpdateItem item, WinGetInstallerMetadata? metadata, WinGetScopeBinding binding)
@@ -358,15 +388,43 @@ internal sealed partial class WinGetManifestSafetyService
         ? "per l'intero computer"
         : scope.Equals("user", StringComparison.OrdinalIgnoreCase) ? "per il singolo utente" : scope;
 
-    private async Task ApplySizeAsync(UpdateItem item, WinGetInstallerMetadata? metadata, CancellationToken token)
+    private static string IntegrityMessage => LocalizationService.Text(
+        "Il valore SHA-256 del file pubblicato non coincide con il catalogo WinGet. Aggiornamento bloccato. Ripeti la scansione dopo la correzione.",
+        "The published file’s SHA-256 does not match the WinGet catalog. Update blocked. Scan again after the correction.");
+
+    internal async Task<bool> RejectConflictAsync(UpdateItem item, WinGetInstallerMetadata? metadata, CancellationToken token)
     {
-        if (_sizeSource is null || !item.CanInstall || item.DownloadSizeBytes > 0 ||
-            metadata?.Id != item.Id || metadata.Version != item.AvailableVersion) return;
-        var variants = item.WinGetBinding is { } binding
+        if (item.PackageOperation != PackageOperations.Upgrade || !WinGetScopeGuard.IsOfficialSource(item.Source) ||
+            !await ConflictsAsync(item.Id, item.AvailableVersion, metadata, item.WinGetBinding, token).ConfigureAwait(false))
+            return false;
+        item.CanInstall = false;
+        item.IsSelected = false;
+        item.Status = LocalizationService.Text("Integrità da verificare", "Integrity check required");
+        item.ResultDetails = IntegrityMessage;
+        return true;
+    }
+
+    private Task<bool> ConflictsAsync(string id, string version, WinGetInstallerMetadata? metadata, WinGetScopeBinding? binding,
+        CancellationToken token) =>
+        SinglePayload(id, version, metadata, binding) is { } payload
+            ? WinGetReleaseIntegrity.ConflictsAsync(_releaseClient, id, version, payload.Url, payload.Hash, token)
+            : Task.FromResult(false);
+
+    private (string Url, string Hash)? SinglePayload(string id, string version, WinGetInstallerMetadata? metadata,
+        WinGetScopeBinding? binding)
+    {
+        if (metadata?.Id != id || metadata.Version != version) return null;
+        var variants = binding is not null
             ? metadata.DispatchRecipes(binding.Scope, binding.InstallerType, binding.Architecture)
             : metadata.Installers.Where(x => WinGetInstallerMetadata.Compatible(x.Architecture, _architecture));
         var payloads = variants.Select(x => (x.Url, x.Hash)).Distinct().Take(2).ToArray();
-        if (payloads is not [var payload] || payload.Hash.Length != 64 || !payload.Hash.All(char.IsAsciiHexDigit) ||
+        return payloads is [var payload] && payload.Hash.Length == 64 && payload.Hash.All(char.IsAsciiHexDigit) ? payload : null;
+    }
+
+    private async Task ApplySizeAsync(UpdateItem item, WinGetInstallerMetadata? metadata, CancellationToken token)
+    {
+        if (_sizeSource is null || !item.CanInstall || item.DownloadSizeBytes > 0 ||
+            SinglePayload(item.Id, item.AvailableVersion, metadata, item.WinGetBinding) is not { } payload ||
             !Uri.TryCreate(payload.Url, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps) return;
         if (await _sizeSource.ReadSizeAsync(uri, payload.Hash, token).ConfigureAwait(false) is > 0 and var bytes)
         {

@@ -12,6 +12,8 @@ namespace UpdateCenter.Services;
 
 public static class LocalizationService
 {
+    internal const string NoApplicableInstallerMessage = "WinGet non ha trovato un installer compatibile con questa copia. Esegui una nuova scansione per ricontrollare la disponibilità.";
+    internal const string InstallerHashMismatchMessage = "WinGet ha bloccato l’installazione. Il file scaricato ha un hash SHA-256 diverso da quello indicato nel catalogo. Esegui una nuova scansione quando il pacchetto sarà corretto.";
     internal const string NotApplicableMessage = "WinGet non ha applicato l'aggiornamento richiesto. Il codice indica una non applicabilità, senza specificarne la causa. Consulta i dettagli tecnici e il supporto ufficiale.";
     internal const string TechnologyMismatchMessage = "WinGet segnala una tecnologia di installazione diversa tra la versione installata e quella proposta. L'aggiornamento automatico non è riuscito. Consulta le indicazioni del produttore per il passaggio alla nuova versione.";
     internal const string UpgradeNotSupportedMessage = "L'installer non supporta l'aggiornamento della versione esistente. Consulta le indicazioni del produttore.";
@@ -44,7 +46,7 @@ public static class LocalizationService
     private static readonly string[] PersistentWinGetMessages =
     [
         .. WinGetMessageSuffixes, WinGetNativeInterruptedMessage, WinGetUacCancelledMessage, WinGetVerificationSourceMismatchMessage, ElevationRequiredMessage,
-        InstallerRemovalRiskMessage, InstallerBehaviorUnknownMessage
+        NoApplicableInstallerMessage, InstallerHashMismatchMessage, InstallerRemovalRiskMessage, InstallerBehaviorUnknownMessage
     ];
 
     private static readonly IReadOnlyDictionary<string, string> ItalianToEnglish =
@@ -85,6 +87,8 @@ public static class LocalizationService
             ["Completato · riavvio richiesto"] = "Completed · restart required",
             ["Verifica automatica non disponibile; nuovo tentativo al prossimo avvio."] =
                 "Automatic verification unavailable; retry on the next launch.",
+            [NoApplicableInstallerMessage] = "WinGet could not find a compatible installer for this installation. Scan again to check availability.",
+            [InstallerHashMismatchMessage] = "WinGet blocked installation. The downloaded file’s SHA-256 hash differs from the catalog value. Scan again after the package is corrected.",
             [NotApplicableMessage] = "WinGet did not apply the requested update. The code indicates non-applicability without specifying the cause. Check the technical details and official support.",
             [TechnologyMismatchMessage] = "WinGet reports different installation technology between the installed and proposed versions. The automatic update failed. Consult the publisher's guidance for moving to the new version.",
             [UpgradeNotSupportedMessage] = "The installer does not support upgrading the existing version. Consult the publisher's guidance.",
@@ -662,6 +666,7 @@ public static class LocalizationService
             ["Non esposta dal driver o da Windows"] = "Not exposed by driver or Windows",
             ["Non esposta da Windows/firmware"] = "Not exposed by Windows/firmware",
             ["Non esposta dal driver video"] = "Not exposed by display driver",
+            ["Fonte"] = "Source",
             ["Fonte ufficiale"] = "Official source",
             ["Produttore ufficiale"] = "Official manufacturer",
             ["Rilevato dall'hardware del PC"] = "Detected from PC hardware",
@@ -766,6 +771,8 @@ public static class LocalizationService
 
     private static readonly (string Italian, string English)[] HistoryDetailReplacements =
     [
+        (NoApplicableInstallerMessage, ItalianToEnglish[NoApplicableInstallerMessage]),
+        (InstallerHashMismatchMessage, ItalianToEnglish[InstallerHashMismatchMessage]),
         (NotApplicableMessage, ItalianToEnglish[NotApplicableMessage]),
         (TechnologyMismatchMessage, ItalianToEnglish[TechnologyMismatchMessage]),
         (UpgradeNotSupportedMessage, ItalianToEnglish[UpgradeNotSupportedMessage]),
@@ -929,6 +936,17 @@ public static class LocalizationService
             DynamicEnglishToItalian[english] = italian;
         }
         return IsEnglish ? english : italian;
+    }
+
+    // A composed result is stored on the row as one string. Keep both versions
+    // of that string so a language change can retranslate it without a new scan.
+    internal static string Compose(params string[] parts)
+    {
+        static string Italian(string value) => DynamicEnglishToItalian.TryGetValue(value, out var it) ||
+            EnglishToItalian.TryGetValue(value, out it) ? it : value;
+        static string English(string value) => DynamicItalianToEnglish.TryGetValue(value, out var en) ||
+            ItalianToEnglish.TryGetValue(value, out en) ? en : value;
+        return Text(string.Concat(parts.Select(Italian)), string.Concat(parts.Select(English)));
     }
 
     public static string Translate(string text)

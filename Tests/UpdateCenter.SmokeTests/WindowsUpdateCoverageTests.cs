@@ -267,10 +267,12 @@ internal static class WindowsUpdateCoverageTests
             {
                 using var cancel = new CancellationTokenSource();
                 var offer = Offer(1);
+                offer.DriverHardwareID = @"PCI\VEN_1234&DEV_5678&SUBSYS_11223344&REV_01";
                 var env = new CoverageWuaEnvironment { Online = new(2, offer) };
                 var drivers = Enumerable.Range(0, count).Select(i => new DriverInventoryItem
                     { DeviceName = $"Other device {i}", DeviceId = $"OTHER_{i}" }).ToArray();
-                drivers[0] = new() { DeviceName = offer.DriverModel, DeviceId = offer.DriverHardwareID, InstalledVersion = "1.0" };
+                drivers[0] = new() { DeviceName = offer.DriverModel, DeviceClass = "Display",
+                    HardwareIds = [offer.DriverHardwareID], DeviceId = offer.DriverHardwareID + @"\QA", InstalledVersion = "1.0" };
                 long started = 0;
                 void RequestCancel()
                 {
@@ -295,7 +297,8 @@ internal static class WindowsUpdateCoverageTests
                 Check(env.Queried.SequenceEqual(new[] { 0, 2 }), "Unexpected source order");
                 if (scenario == "completed")
                     Check(!stopped && result?.Updates.Single().InstalledVersion == "1.0" &&
-                          drivers[0].HasUpdate && drivers[0].AvailableVersion == "2.0", "Healthy inventory match lost");
+                          drivers[0].HasUpdate && drivers[0].AvailableVersion == "—",
+                        "Lost exact association or used WUA title/date as INF version");
                 else
                     Check(cancel.IsCancellationRequested, "Cancellation hook not reached");
                 if (sample < 0) continue;

@@ -5,6 +5,7 @@ param(
     [string]$Public115Directory,
     [string]$Public202Directory,
     [string]$Public210Directory,
+    [string]$Public211Directory,
     [switch]$ExportVerifiedHashes
 )
 
@@ -14,10 +15,17 @@ $root = Split-Path -Parent $PSScriptRoot
 $candidate = (Resolve-Path -LiteralPath $CandidateDirectory).Path
 [xml]$project = Get-Content -LiteralPath (Join-Path $root 'UpdateCenter.csproj') -Raw
 $version = $project.SelectSingleNode('/Project/PropertyGroup/Version').InnerText
-if ($version -cnotin '2.0.2','2.1.0','2.1.1') { throw 'Unsupported release migration target.' }
-if ($version -ceq '2.1.1') {
-    if ($Public115Directory) { throw 'Target 2.1.1 does not accept a 1.x predecessor.' }
-    $sources = [ordered]@{'2.0.0'=$Public200Directory; '2.0.2'=$Public202Directory; '2.1.0'=$Public210Directory}
+if ($version -cnotin '2.0.2','2.1.0','2.1.1','2.1.2') { throw 'Unsupported release migration target.' }
+if ($Public211Directory -and $version -cne '2.1.2') { throw 'A 2.1.1 predecessor requires target 2.1.2.' }
+if ($version -cin '2.1.1','2.1.2') {
+    $targetCode = $version.Replace('.', '')
+    if ($Public115Directory) { throw "Target $version does not accept a 1.x predecessor." }
+    if ($version -ceq '2.1.2') {
+        if ($Public200Directory) { throw 'Target 2.1.2 does not accept a 2.0.0 predecessor.' }
+        $sources = [ordered]@{'2.0.2'=$Public202Directory; '2.1.0'=$Public210Directory; '2.1.1'=$Public211Directory}
+    } else {
+        $sources = [ordered]@{'2.0.0'=$Public200Directory; '2.0.2'=$Public202Directory; '2.1.0'=$Public210Directory}
+    }
     $supplied = @($sources.Values | Where-Object { $_ }).Count
     if ($supplied -notin 0,3) { throw 'Provide all three local predecessor directories or none.' }
 }
@@ -54,7 +62,7 @@ function Get-PublicDirectory([string]$Directory, [string]$Version) {
             Invoke-WebRequest -Uri "https://github.com/Illidan0S/UpdateCenter/releases/download/v$Version/$name" -OutFile (Join-Path $dest $name)
         }
     }
-    if ($Version -cin '2.0.2','2.1.0') {
+    if ($Version -cin '2.0.2','2.1.0','2.1.1') {
         $name = "UpdateCenter-v$Version-update.json"
         Invoke-WebRequest -Uri "https://github.com/Illidan0S/UpdateCenter/releases/download/v$Version/$name" -OutFile (Join-Path $dest $name)
     }
@@ -76,8 +84,11 @@ function Get-CandidateHashes {
 
 try {
     Confirm-ReleaseAssets $candidate $version approved
-    if ($version -ceq '2.1.1') {
+    if ($version -cin '2.1.1','2.1.2') {
         $before = Get-CandidateHashes
+        if ($version -ceq '2.1.2') {
+            Run-Smoke @('--migration-contract-212') 'MigrationContract212'
+        }
         Run-Smoke @('--app-update-detection') 'PendingOfferSurvivesCooldownAndManualCheck'
         Run-Smoke @('--unsigned-update-authorization', (Join-Path $candidate "UpdateCenter-v$version-update.json")) 'TamperedMarkerRejectedByProductionReader'
         foreach ($previous in $sources.Keys) {
@@ -88,16 +99,16 @@ try {
                 $suffix = $previous.Replace('.', '')
                 $env:UPDATECENTER_TEST_PROFILE_210 = Join-Path $exchange "profile-$suffix"
                 & (Join-Path $PSScriptRoot 'Verify-Public200Candidate.ps1') -PublicDirectory $public -PublicVersion $previous -CandidateDirectory $candidate
-                Run-Smoke @('--migration-211', $public, $candidate, $previous) 'Migration211'
+                Run-Smoke @("--migration-$targetCode", $public, $candidate, $previous) "Migration$targetCode"
                 $result = @(& $windowsPowerShell -NoProfile -NonInteractive -ExecutionPolicy RemoteSigned -File (Join-Path $PSScriptRoot 'UnsignedSetupRelease.Tests.ps1') -CandidateDirectory $candidate -PredecessorDirectory $public -PredecessorVersion $previous)
                 $result
-                if ($LASTEXITCODE -ne 0 -or "PASS SetupMigration211_$previous" -cnotin $result) {
-                    throw "Setup $previous to 2.1.1 verification failed."
+                if ($LASTEXITCODE -ne 0 -or "PASS SetupMigration${targetCode}_$previous" -cnotin $result) {
+                    throw "Setup $previous to $version verification failed."
                 }
                 Confirm-Public $public $previous
                 Confirm-ReleaseAssets $candidate $version approved
                 if ((Get-CandidateHashes) -cne $before) { throw 'Candidate assets changed during migration verification.' }
-                Write-Output "PASS DirectMigration211 $previous Setup Portable"
+                Write-Output "PASS DirectMigration$targetCode $previous Setup Portable"
             }
             finally {
                 Remove-MigrationScratch $exchange
@@ -106,7 +117,7 @@ try {
         if ($ExportVerifiedHashes) {
             "hashes=$before" | Out-File -LiteralPath $env:GITHUB_OUTPUT -Encoding utf8 -Append
         }
-        Write-Output "PASS FinalMigration211 $before"
+        Write-Output "PASS FinalMigration$targetCode $before"
         return
     }
     if ($version -ceq '2.1.0') {

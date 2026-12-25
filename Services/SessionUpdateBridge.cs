@@ -74,7 +74,8 @@ public static class SessionUpdateBridge
         var updates = new List<UpdateItem>(selected.Count);
         foreach (var remote in selected)
         {
-            if (!remote.CanInstall || !(remote.Kind == "Driver" || SessionEvidence.IsPackage(remote))) throw Invalid();
+            if (!remote.CanInstall || remote.DriverInstallMode == DriverInstallModes.OfficialInfPackage ||
+                !(remote.Kind == "Driver" || SessionEvidence.IsPackage(remote))) throw Invalid();
             if (remote.Kind == "Driver")
             {
                 updates.Add(MapUpdate(remote));
@@ -131,7 +132,7 @@ public static class SessionUpdateBridge
             Source = item.Source,
             PackageOperation = item.PackageOperation,
             WinGetClientVersion = item.WinGetClientVersion,
-            CanInstall = item.CanInstall,
+            CanInstall = item.CanInstall && item.DriverInstallMode != DriverInstallModes.OfficialInfPackage,
             RequiresRestart = item.RequiresRestart,
             RequiresRiskConfirmation = item.RequiresRiskConfirmation,
             HasUnverifiedInstallerMetadata = item.HasUnverifiedInstallerMetadata,

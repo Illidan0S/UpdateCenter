@@ -34,18 +34,35 @@ public static class WinGetApplicabilityStore
 
     internal static bool IsSuppressed(IReadOnlyList<WinGetApplicabilitySuppression> entries, UpdateItem item) =>
         Contains(entries, item.Source, item.Id, item.InstalledVersion, item.AvailableVersion,
-            item.WinGetBinding, item.WinGetVerification, item.WinGetClientVersion);
+            item.WinGetBinding, item.WinGetVerification, item.WinGetClientVersion,
+            item.UnboundIdentitySha256, item.UnboundManifestSha256);
+
+    internal static bool IsHashRefusal(IReadOnlyList<WinGetApplicabilitySuppression> entries, UpdateItem item) =>
+        Contains(entries, item.Source, item.Id, item.InstalledVersion, item.AvailableVersion,
+            item.WinGetBinding, item.WinGetVerification, item.WinGetClientVersion,
+            item.UnboundIdentitySha256, item.UnboundManifestSha256, hashOnly: true);
+
+    internal static bool HasRecordedHashRefusal(PlanItem item) =>
+        Contains(ReadForScan(), item.Source, item.Id, item.InstalledVersion, item.AvailableVersion,
+            item.WinGetBinding, item.WinGetVerification, item.WinGetClientVersion,
+            item.UnboundIdentitySha256, item.UnboundManifestSha256, hashOnly: true);
 
     internal static bool IsChoiceSuppressed(IReadOnlyList<WinGetApplicabilitySuppression> entries,
         UpdateItem item, WinGetCopyChoice choice) =>
         Contains(entries, item.Source, item.Id, choice.InstalledVersion, choice.AvailableVersion,
             choice.ObservedBinding, null, item.WinGetClientVersion);
 
-    public static bool RecordNotApplicable(PlanItem item)
+    public static bool RecordNotApplicable(PlanItem item) =>
+        Record(item, Fingerprint(item.WinGetBinding, item.WinGetVerification, item.WinGetClientVersion));
+
+    internal static bool RecordHashMismatch(PlanItem item) =>
+        item.PackageOperation == PackageOperations.Upgrade && WinGetScopeGuard.IsOfficialSource(item.Source) &&
+        Record(item, HashEvidence(item.WinGetBinding, item.WinGetVerification, item.WinGetClientVersion,
+            item.UnboundIdentitySha256, item.UnboundManifestSha256));
+
+    private static bool Record(PlanItem item, string? evidence)
     {
         if (AppPaths.UpdateStartupPending) return false;
-        // Unbound failures remain in the run history. They cannot establish which local copy was refused.
-        var evidence = Fingerprint(item.WinGetBinding, item.WinGetVerification, item.WinGetClientVersion);
         if (evidence is null || string.IsNullOrWhiteSpace(item.Source) || string.IsNullOrWhiteSpace(item.Id) ||
             string.IsNullOrWhiteSpace(item.InstalledVersion) || string.IsNullOrWhiteSpace(item.AvailableVersion)) return false;
         var path = AppPaths.WinGetApplicabilityFile;
@@ -80,14 +97,38 @@ public static class WinGetApplicabilityStore
     internal static bool Matches(WinGetApplicabilitySuppression entry, UpdateItem item) => IsSuppressed([entry], item);
 
     private static bool Contains(IReadOnlyList<WinGetApplicabilitySuppression> entries, string source, string id,
-        string installed, string target, WinGetScopeBinding? binding, WinGetVerificationBinding? verification, string client)
+        string installed, string target, WinGetScopeBinding? binding, WinGetVerificationBinding? verification, string client,
+        string? identity = null, string? manifest = null, bool hashOnly = false)
     {
-        // A pre-upgrade version triple has no copy or manifest evidence. Keep it on disk and
-        // let the current compatibility check decide the result for each candidate independently.
         if (entries.Count == 0) return false;
-        var evidence = Fingerprint(binding, verification, client);
-        return evidence is not null && entries.Any(entry => entry.EvidenceSha256 == evidence &&
-            SameTarget(entry, source, id, installed, target));
+        var evidence = hashOnly ? null : Fingerprint(binding, verification, client);
+        var hash = HashEvidence(binding, verification, client, identity, manifest);
+        return entries.Any(entry => SameTarget(entry, source, id, installed, target) &&
+            (evidence is not null && entry.EvidenceSha256 == evidence || hash is not null && entry.EvidenceSha256 == hash));
+    }
+
+    // Separate the two causes without changing the persistent JSON contract. A name and
+    // version alone cannot identify an installation. The unbound digest includes its SID.
+    private static string? HashEvidence(WinGetScopeBinding? binding, WinGetVerificationBinding? verification,
+        string client, string? identity, string? manifest)
+    {
+        static bool Digest(string? value) => value is { Length: 64 } && value.All(char.IsAsciiHexDigit);
+        static bool Present(string? value) => !string.IsNullOrWhiteSpace(value);
+        if (!Present(client)) return null;
+        if (binding is not null)
+        {
+            if (verification is not null || !Present(binding.LocalId) || !Present(binding.AccountSid) ||
+                binding.ClientVersion != client || !Digest(binding.ManifestSha256)) return null;
+        }
+        else if (verification is not null)
+        {
+            if (!Present(verification.OldLocalId) || !Present(verification.AccountSid) ||
+                !Digest(verification.ManifestSha256)) return null;
+        }
+        else if (!Digest(identity) || !Digest(manifest)) return null;
+
+        var proof = Fingerprint(binding, verification, client) ?? $"{client}/{identity}/{manifest}";
+        return WinGetScopeGuard.Digest("InstallerHashMismatch/" + proof);
     }
 
     private static bool SameTarget(WinGetApplicabilitySuppression entry, string source, string id,

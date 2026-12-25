@@ -36,6 +36,10 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private string _updateTypeFilter = "Tutti";
     private string _driverSearchText = "";
     private string _driverInventoryFilter = "Tutti";
+    private string _driverStatusFilter = "Tutti";
+    private DateTimeOffset? _inventoryCheckedAt;
+    private enum InventoryQuery { NotRun, Complete, Partial, Failed, Unavailable }
+    private InventoryQuery _inventoryQuery;
     private int _scannedCount;
     private string _cpuName = "Processore non ancora rilevato";
     private string _computerName = "";
@@ -98,7 +102,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         DriverInventoryView = CollectionViewSource.GetDefaultView(DriverInventory);
         DriverInventoryView.Filter = FilterDriverInventory;
         DriverInventoryView.SortDescriptions.Add(
-            new SortDescription(nameof(DriverInventoryItem.HasUpdate), ListSortDirection.Descending));
+            new SortDescription(nameof(DriverInventoryItem.InventoryPriority), ListSortDirection.Descending));
         DriverInventoryView.SortDescriptions.Add(
             new SortDescription(nameof(DriverInventoryItem.DisplayName), ListSortDirection.Ascending));
     }
@@ -144,6 +148,26 @@ public sealed class MainViewModel : INotifyPropertyChanged
             OnPropertyChanged(nameof(CanCheckAppUpdates));
             OnPropertyChanged(nameof(CanViewAppUpdateNotes));
         }
+    }
+
+    internal DriverExperiment DriverTrial { get; } = new();
+
+    internal void SetDriverTrial(bool enabled)
+    {
+        if (IsBusy) return;
+        DriverTrial.SetEnabled(enabled);
+        ManagedUpdatesView.Refresh();
+        BlockedUpdatesView.Refresh();
+        NotifyCounts();
+    }
+
+    internal async Task RunDriverRecoveryAsync()
+    {
+        if (IsBusy) return;
+        SetDriverTrial(false);
+        IsBusy = true;
+        try { await DriverRecovery.LaunchAsync(Settings.FontSizeMode); }
+        finally { IsBusy = false; }
     }
 
     public bool CanScan => !IsBusy;
@@ -202,7 +226,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public bool IsScanRunning
     {
         get => _isScanRunning;
-        private set { _isScanRunning = value; OnPropertyChanged(); OnPropertyChanged(nameof(CanViewAppUpdateNotes)); }
+        private set { _isScanRunning = value; OnPropertyChanged(); OnPropertyChanged(nameof(InventoryCoverage)); OnPropertyChanged(nameof(CanViewAppUpdateNotes)); }
     }
 
     public double Progress
@@ -277,6 +301,31 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public int SoftwareUpdateCount => Updates.Count(x => x.Kind == UpdateKind.Software);
     public int RuntimeUpdateCount => Updates.Count(x => x.Kind == UpdateKind.Runtime);
     public int DriverCount => DriverInventory.Count;
+    // Counts describe unique inventory rows, not packages, support links or the install queue.
+    public int InventoryUpdateCount => DriverInventory.Count(x => x.Assessment == DriverAssessment.Available);
+    public int InventoryReviewCount => DriverInventory.Count(x => x.Assessment is DriverAssessment.Review or DriverAssessment.Candidate);
+    public int InventoryProblemCount => DriverInventory.Count(x => x.IsProblem);
+    public string InventoryLastCheck => _inventoryCheckedAt is { } time
+        ? T($"Ultimo controllo {time.LocalDateTime:dd/MM/yyyy HH:mm}", $"Last check {time.LocalDateTime:yyyy-MM-dd HH:mm}")
+        : T("Nessun controllo eseguito", "No check yet");
+    private string[] _onlineSources = [];
+    private bool _onlineFailed;
+    private string VendorSummary => string.Join(" + ",_onlineSources);
+    public string InventoryCoverage => _inventoryQuery switch
+    {
+        InventoryQuery.Complete when _onlineSources.Length > 0 && !_onlineFailed =>
+            $"Windows Update + {VendorSummary}",
+        InventoryQuery.Complete when _onlineFailed =>
+            string.Join(" + ",_onlineSources.Prepend("Windows Update")) + T(" · verifica parziale"," · partial check"),
+        InventoryQuery.Failed or InventoryQuery.Partial when _onlineSources.Length > 0 =>
+            T($"{VendorSummary} · Windows Update incompleto", $"{VendorSummary} · Windows Update incomplete"),
+        InventoryQuery.Complete => T("Windows Update · ricerca completata", "Windows Update · search complete"),
+        InventoryQuery.Partial => T("Windows Update · ricerca parziale", "Windows Update · partial search"),
+        InventoryQuery.Failed => T("Windows Update · ricerca non riuscita", "Windows Update · search failed"),
+        InventoryQuery.Unavailable => T("Inventario non disponibile", "Inventory unavailable"),
+        _ when IsScanRunning => T("Scansione in corso…", "Scanning…"),
+        _ => T("Solo inventario locale", "Local inventory only")
+    };
     public int DriverProblemCount => DriverProblems.Count;
     public int MissingGameDependencyCount => GameDependencies.Count(x => !x.IsAvailable && !x.IsOptional);
     public int OptionalGameDependencyCount => GameDependencies.Count(x => !x.IsAvailable && x.IsOptional);
@@ -314,23 +363,30 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public IReadOnlyList<UpdateItem> HomeSelectionPreview { get; private set; } = [];
     public IReadOnlyList<UpdateItem> HomeOtherPreview { get; private set; } = [];
     public bool HasHomeOthers => HomeOtherPreview.Count > 0;
+    public int HomeActionableCount => Updates.Count(x => x.CanInstall);
+    public int HomeAvailableCount => _homeTableCapacity > 0 ? HomeActionableCount : AvailableCount;
+    public string HomeAvailableLabel => _homeTableCapacity > 0
+        ? T("Aggiornabili dall’app", "Updatable in the app") : T("Aggiornamenti", "Updates");
     public string HomeAvailability
     {
         get
         {
-            var eligible = Updates.Count(x => x.CanInstall);
-            return T($"Aggiornabili dall’app {eligible} · Solo verifica {AvailableCount - eligible}",
-                $"Updatable in the app {eligible} · Review only {AvailableCount - eligible}");
+            var eligible = HomeActionableCount;
+            return T($"Rilevati {AvailableCount} · Solo verifica {AvailableCount - eligible}",
+                $"Detected {AvailableCount} · Review only {AvailableCount - eligible}");
         }
     }
 
     public string HomeSelectionTitle => HomePreviewTitle(T("Aggiornamenti selezionati", "Selected updates"),
         HomeSelectionPreview.Count, SelectedCount);
-    public string HomeOtherTitle => HomePreviewTitle(T("Aggiornamenti non selezionati", "Unselected updates"),
-        HomeOtherPreview.Count, AvailableCount - SelectedCount);
+    public string HomeOtherTitle => HomePreviewTitle(T("Altri aggiornamenti selezionabili", "Other selectable updates"),
+        HomeOtherPreview.Count, HomeActionableCount - SelectedCount);
 
-    private static string HomePreviewTitle(string title, int shown, int count) =>
-        count > shown ? title + T($" · {shown} di {count}", $" · {shown} of {count}") : title;
+    private string HomePreviewTitle(string title, int shown, int count)
+    {
+        if (count > shown) return title + T($" · {shown} di {count}", $" · {shown} of {count}");
+        return _homeTableCapacity > 0 ? $"{title} · {count}" : title;
+    }
 
     internal void SetHomeTableCapacity(int capacity)
     {
@@ -344,7 +400,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         // Reserve room for both groups on panoramic displays. A sparse group
         // gives its unused rows to the other. The standard preview stays at five.
         var selectedCount = SelectedCount;
-        int reserve = Math.Min(HomePreviewLimit, AvailableCount - selectedCount);
+        int reserve = Math.Min(HomePreviewLimit, HomeActionableCount - selectedCount);
         int selectedLimit = Math.Max(HomePreviewLimit, _homeTableCapacity - reserve);
         int otherLimit = Math.Max(0, _homeTableCapacity - Math.Min(selectedCount, selectedLimit));
         var selected = Updates.Where(x => x.CanInstall && x.IsSelected).Take(selectedLimit);
@@ -354,13 +410,15 @@ public sealed class MainViewModel : INotifyPropertyChanged
             OnPropertyChanged(nameof(HasHomeSelection));
             OnPropertyChanged(nameof(HomeSelectionPreview));
         }
-        var others = Updates.Where(x => !x.CanInstall || !x.IsSelected).Take(otherLimit);
+        var others = Updates.Where(x => x.CanInstall && !x.IsSelected).Take(otherLimit);
         if (!others.SequenceEqual(HomeOtherPreview))
         {
             HomeOtherPreview = others.ToArray();
             OnPropertyChanged(nameof(HasHomeOthers));
             OnPropertyChanged(nameof(HomeOtherPreview));
         }
+        OnPropertyChanged(nameof(HomeAvailableCount));
+        OnPropertyChanged(nameof(HomeAvailableLabel));
         OnPropertyChanged(nameof(HomeSelectionTitle));
         OnPropertyChanged(nameof(HomeOtherTitle));
     }
@@ -507,16 +565,41 @@ public sealed class MainViewModel : INotifyPropertyChanged
         set { _driverInventoryFilter = value ?? "Tutti"; OnPropertyChanged(); RefreshDriverInventoryView(); }
     }
 
+    public string DriverStatusFilter
+    {
+        get => _driverStatusFilter;
+        set { _driverStatusFilter = value ?? "Tutti"; OnPropertyChanged(); RefreshDriverInventoryView(); }
+    }
+
     private readonly SemaphoreSlim _pendingVerificationGate = new(1, 1);
 
-    internal async Task ResumePendingVerificationAsync(CancellationToken token = default)
+    internal async Task ResumePendingVerificationAsync(CancellationToken token = default,
+        Task<QuickHardwareSnapshot>? scan = null)
     {
         if (!await _pendingVerificationGate.WaitAsync(0, token)) return;
         try
         {
             var pending = JsonStorage.LoadHistory().Where(entry => entry.PendingVerificationPlan is not null).ToArray();
             var snapshots = pending.Select(JsonStorage.HistorySnapshot).ToArray();
-            if (await DeferredWinGetVerification.ReconcileAsync(pending, token))
+            var drivers = pending.Where(x => x.Kind == nameof(UpdateKind.Driver) &&
+                x.PendingVerificationPlan!.Kind == nameof(UpdateKind.Driver)).ToArray();
+            var software = pending.Where(x => x.Kind != nameof(UpdateKind.Driver) &&
+                x.PendingVerificationPlan!.Kind is nameof(UpdateKind.Software) or nameof(UpdateKind.Runtime));
+            bool changed = false;
+            if (drivers.Length != 0)
+            {
+                // Both the startup and scan paths already start a local inventory. Reuse its
+                // physical rows for the entire batch, never the grouped presentation rows.
+                if (scan is null)
+                    lock (_startupInventoryGate) scan = _startupInventoryTask;
+                async Task<IReadOnlyList<DriverInventoryItem>> Inventory(CancellationToken ct)
+                {
+                    var existing = scan is null ? null : (await scan.WaitAsync(ct)).Hardware;
+                    return existing?.Instances ?? throw new InvalidOperationException("Inventario driver non disponibile.");
+                }
+                changed = await DeferredDriverVerification.ReconcileAsync(drivers, Inventory, token);
+            }
+            if (await DeferredWinGetVerification.ReconcileAsync(software, token) || changed)
                 ReplaceHistory(JsonStorage.ReconcileHistory(snapshots, pending));
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
@@ -554,9 +637,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
         var warnings = new List<string>();
         QuickHardwareSnapshot? snapshot = null;
         HardwareScanResult? hardwareScan = null;
-        var driverSources = new List<string>();
-        var microsoftDriverCount = 0;
-        var catalogDriverCount = 0;
+        OfficialDriverCatalogScanResult? vendorOffers = null;
+        bool catalogFailed = false;
 
         try
         {
@@ -570,7 +652,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
                 ScanDiagnostics.Count("software.returned", software.Count);
                 await AddScanUpdatesAsync(software, token);
                 ScannedCount += software.Count;
-                await ResumePendingVerificationAsync(token);
+                await ResumePendingVerificationAsync(token, quickHardwareTask);
             }
             catch (Exception ex)
             {
@@ -592,8 +674,6 @@ public sealed class MainViewModel : INotifyPropertyChanged
                 ScanDiagnostics.Count("hardware.snapshot-reused", snapshot.Hardware is null ? 0 : 1);
                 hardwareScan = snapshot.Hardware ?? await ScanDiagnostics.ObserveAsync("provider.hardware-fallback",
                     () => _scans.Hardware(token), token);
-                ScanDiagnostics.Count("hardware.drivers", hardwareScan.Drivers.Count);
-                ScannedCount += hardwareScan.Drivers.Count;
             }
             catch (Exception ex)
             {
@@ -604,16 +684,17 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
             token.ThrowIfCancellationRequested();
             await SetScanPhaseAsync("Ricerca degli aggiornamenti driver…", "Searching for driver updates…", token);
+            var discovery = hardwareScan == null ? null : DiscoverAsync(hardwareScan, token);
+            DriverScanResult? microsoftOffers = null;
             try
             {
                 var driverScan = await ScanDiagnostics.ObserveAsync("provider.windows-update",
-                    () => _scans.Drivers(token, hardwareScan?.Drivers), token);
+                    () => _scans.Drivers(token, hardwareScan?.Instances), token);
+                microsoftOffers = driverScan;
                 ScanDiagnostics.Count("windows-update.returned", driverScan.Updates.Count);
                 ScanDiagnostics.Count("windows-update.source-warnings", driverScan.SourceWarnings.Count);
                 await AddScanUpdatesAsync(driverScan.Updates, token);
                 ScannedCount += driverScan.Updates.Count;
-                microsoftDriverCount = driverScan.Updates.Count;
-                driverSources.AddRange(driverScan.SourcesChecked);
                 if (driverScan.SourceWarnings.Count > 0)
                     warnings.Add("Alcune sorgenti driver Microsoft non erano disponibili.");
             }
@@ -632,13 +713,15 @@ public sealed class MainViewModel : INotifyPropertyChanged
                 try
                 {
                     var catalogScan = await ScanDiagnostics.ObserveAsync("provider.catalog",
-                        () => _scans.Catalog(hardwareScan.Drivers, token), token);
+                        () => _scans.Catalog(hardwareScan.Instances, token), token);
+                    DriverTrial.Filter(catalogScan.Updates);
+                    OfficialDriverPolicy.ResolveSources(catalogScan.Updates, microsoftOffers?.Updates ?? [],
+                        hardwareScan.Instances, microsoftOffers?.SourceWarnings.Count == 0 && catalogScan.Warnings.Count == 0);
                     ScanDiagnostics.Count("catalog.returned", catalogScan.Updates.Count);
                     ScanDiagnostics.Count("catalog.warnings", catalogScan.Warnings.Count);
                     await AddScanUpdatesAsync(catalogScan.Updates, token);
                     ScannedCount += catalogScan.Updates.Count;
-                    catalogDriverCount = catalogScan.Updates.Count;
-                    driverSources.AddRange(catalogScan.SourcesChecked);
+                    vendorOffers = catalogScan;
                     if (catalogScan.Warnings.Count > 0)
                         warnings.Add("Alcune voci del catalogo driver sono state scartate perché non verificabili.");
                 }
@@ -646,6 +729,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
                 {
                     token.ThrowIfCancellationRequested();
                     warnings.Add(ex.Message);
+                    catalogFailed = true;
                     LogService.Write("Catalogo driver ufficiali non disponibile.", ex);
                 }
 
@@ -654,16 +738,18 @@ public sealed class MainViewModel : INotifyPropertyChanged
             if (hardwareScan is not null)
             {
                 token.ThrowIfCancellationRequested();
-                ApplyHardware(hardwareScan);
-                var sourceLabel = string.Join(", ", driverSources.Distinct(StringComparer.CurrentCultureIgnoreCase));
-                var verifiedCount = microsoftDriverCount + catalogDriverCount;
-                HardwareCheckStatus = verifiedCount > 0
-                    ? T(
-                        $"{verifiedCount} aggiornamenti driver verificati ({microsoftDriverCount} Microsoft, {catalogDriverCount} produttori). Fonti: {sourceLabel}.",
-                        $"{verifiedCount} verified driver updates ({microsoftDriverCount} Microsoft, {catalogDriverCount} manufacturers). Sources: {sourceLabel}.")
-                    : T(
-                        $"Nessun driver installabile verificato. Controllate {driverSources.Distinct(StringComparer.CurrentCultureIgnoreCase).Count()} fonti automatiche; disponibili {hardwareScan.VendorTools.Count} controlli manuali ufficiali senza app aggiuntive.",
-                        $"No verified installable drivers. Checked {driverSources.Distinct(StringComparer.CurrentCultureIgnoreCase).Count()} automatic sources; {hardwareScan.VendorTools.Count} manual manufacturer checks are available without extra apps.");
+                hardwareScan.Online = await discovery!;
+                token.ThrowIfCancellationRequested();
+                ApplyHardware(hardwareScan, microsoftOffers, vendorOffers, windowsAttempted: true, catalogFailed: catalogFailed);
+                ScanDiagnostics.Count("hardware.drivers", DriverCount);
+                ScannedCount += DriverCount;
+                HardwareCheckStatus = InventoryCoverage;
+            }
+            else
+            {
+                _inventoryQuery = InventoryQuery.Unavailable;
+                HardwareCheckStatus = InventoryCoverage;
+                OnPropertyChanged(nameof(InventoryCoverage));
             }
 
             token.ThrowIfCancellationRequested();
@@ -945,6 +1031,11 @@ public sealed class MainViewModel : INotifyPropertyChanged
         Action? showProgress = null)
     {
         var selected = items.Distinct().ToList();
+        if (!DriverTrial.Allows(selected, confirmSummary is not null))
+        {
+            ReportPreflightBlocked(new PreflightResult { BlockingIssues = { DriverExperiment.SelectionMessage } });
+            return null;
+        }
         if (selected.Count == 0 ||
             Interlocked.CompareExchange(ref _updateRunActive, 1, 0) != 0)
             return null;
@@ -1174,14 +1265,14 @@ public sealed class MainViewModel : INotifyPropertyChanged
             // Bulk selection does not grant risk consent, but must preserve an
             // individual choice. Deselect All still clears every choice.
             item.IsSelected = selected && item.CanInstall &&
-                              (!item.RequiresRiskConfirmation || item.IsSelected);
+                              (item.IsSelected || !item.IsVendorDriver && !item.RequiresRiskConfirmation);
         NotifyCounts();
     }
 
     public void SelectAllWithConfirmation(Func<UpdateItem, bool> confirm)
     {
         // Capture this click's candidates. Results arriving during a dialog are not part of this choice.
-        var candidates = Updates.Where(item => item.CanInstall && item.RequiresRiskConfirmation && !item.IsSelected).ToArray();
+        var candidates = Updates.Where(item => item.CanInstall && !item.IsVendorDriver && item.RequiresRiskConfirmation && !item.IsSelected).ToArray();
         SetAllSelected(true);
         foreach (var item in candidates)
         {
@@ -1222,8 +1313,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
             item.Diagnostics = runResult.Diagnostics;
             if (runResult.Outcome.Equals(UpdateOutcomes.ManualRequired, StringComparison.Ordinal) ||
                 runResult.Outcome.Equals(UpdateOutcomes.NotApplicable, StringComparison.Ordinal) ||
-                runResult.FailureReason is UpdateFailureReasons.NotApplicable or
-                    UpdateFailureReasons.InstallerTechnologyMismatch or UpdateFailureReasons.UpgradeNotSupported or UpdateFailureReasons.ElevationRequired)
+                RequiresNewScan(runResult.FailureReason))
                 item.CanInstall = false;
 
             if (ShouldRemoveCompletedUpdate(runResult) && Updates.Remove(item))
@@ -1298,6 +1388,15 @@ public sealed class MainViewModel : INotifyPropertyChanged
                 x.InstallerSucceeded))
             return;
 
+        foreach (var previous in Updates.Where(x => x.IsVendorDriver))
+        {
+            previous.CanInstall = false;
+            previous.IsSelected = false;
+            previous.Status = T("Solo verifica", "Review only");
+            previous.ResultDetails = T("Ripeti la scansione per verificare il driver del produttore.",
+                "Scan again to verify the manufacturer's driver.");
+        }
+
         HardwareCheckStatus = T(
             "Ricaricamento dello stato reale dei driver…",
             "Reloading the actual driver state…");
@@ -1306,15 +1405,14 @@ public sealed class MainViewModel : INotifyPropertyChanged
         {
             var hardware = await _scans.Hardware(CancellationToken.None);
             _startupInventorySuperseded = true;
-            ClearDriverInventory();
-            ApplyHardware(hardware);
-
+            DriverScanResult? microsoft = null;
+            OfficialDriverCatalogScanResult? official = null;
             var refreshedUpdates = new List<UpdateItem>();
             var warnings = new List<string>();
             try
             {
-                var microsoft = await _scans.Drivers(
-                    CancellationToken.None, hardware.Drivers);
+                microsoft = await _scans.Drivers(
+                    CancellationToken.None, hardware.Instances);
                 refreshedUpdates.AddRange(microsoft.Updates);
                 warnings.AddRange(microsoft.SourceWarnings);
             }
@@ -1328,8 +1426,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
             try
             {
-                var official = await _scans.Catalog(
-                    hardware.Drivers, CancellationToken.None);
+                official = await _scans.Catalog(
+                    hardware.Instances, CancellationToken.None);
                 refreshedUpdates.AddRange(official.Updates);
                 warnings.AddRange(official.Warnings);
             }
@@ -1346,9 +1444,14 @@ public sealed class MainViewModel : INotifyPropertyChanged
             // verificate e aggiunge i risultati nuovi senza duplicati.
             if (warnings.Count == 0)
                 ClearDriverUpdates();
+            DriverTrial.Filter(refreshedUpdates);
+            OfficialDriverPolicy.ResolveSources(refreshedUpdates, refreshedUpdates, hardware.Instances, warnings.Count == 0);
+            ClearDriverInventory();
+            hardware.Online = await DiscoverAsync(hardware, CancellationToken.None);
+            ApplyHardware(hardware, microsoft, official, windowsAttempted: true, catalogFailed: official is null);
             AddUpdates(refreshedUpdates);
 
-            var current = Updates.Count(x => x.Kind == UpdateKind.Driver);
+            var current = Updates.Count(x => x.Kind == UpdateKind.Driver && x.CanInstall);
             HardwareCheckStatus = warnings.Count == 0
                 ? current == 0
                     ? T("Nessun aggiornamento driver ancora applicabile.",
@@ -1387,6 +1490,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         OnPropertyChanged(nameof(BlockedUpdatesHeader));
         OnPropertyChanged(nameof(AvailableCount));
         OnPropertyChanged(nameof(UpdateAvailabilityLabel));
+        OnPropertyChanged(nameof(HomeActionableCount));
         OnPropertyChanged(nameof(HomeAvailability));
         OnPropertyChanged(nameof(SelectedCount));
         RefreshHomePreviews();
@@ -1396,6 +1500,11 @@ public sealed class MainViewModel : INotifyPropertyChanged
         OnPropertyChanged(nameof(SoftwareUpdateCount));
         OnPropertyChanged(nameof(RuntimeUpdateCount));
         OnPropertyChanged(nameof(DriverCount));
+        OnPropertyChanged(nameof(InventoryUpdateCount));
+        OnPropertyChanged(nameof(InventoryReviewCount));
+        OnPropertyChanged(nameof(InventoryProblemCount));
+        OnPropertyChanged(nameof(InventoryLastCheck));
+        OnPropertyChanged(nameof(InventoryCoverage));
         OnPropertyChanged(nameof(DriverProblemCount));
         OnPropertyChanged(nameof(MissingGameDependencyCount));
         OnPropertyChanged(nameof(OptionalGameDependencyCount));
@@ -1435,6 +1544,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         foreach (var entry in History) entry.NotifyLanguageChanged();
         HardwareInfo.NotifyLanguageChanged();
         foreach (var driver in DriverInventory) driver.NotifyLanguageChanged();
+        RefreshDriverInventoryView();
         foreach (var problem in DriverProblems) problem.NotifyLanguageChanged();
         foreach (var tool in VendorTools) tool.NotifyLanguageChanged();
         if (StorageDevices.Count > 0)
@@ -1481,7 +1591,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
             {
                 if (!item.CanInstall) item.IsSelected = false;
                 else if (!_scanSelectionOverridden && !_scanSelectionTouched.Contains(item))
-                    item.IsSelected = !item.RequiresRiskConfirmation;
+                    item.IsSelected = !item.IsVendorDriver && !item.RequiresRiskConfirmation;
             }
         }
         finally { _initialSelectionPending = false; _applyingInitialSelection = false; }
@@ -1533,7 +1643,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
             // Capture provider decisions before publishing the item to the UI.
             // Count only new rows: diagnostics sessions accumulate across batches.
             ScanDiagnostics.Count("updates.initial-selected", item.CanInstall && item.IsSelected ? 1 : 0);
-            ScanDiagnostics.Count("updates.bulk-eligible", item.CanInstall && !item.RequiresRiskConfirmation ? 1 : 0);
+            ScanDiagnostics.Count("updates.bulk-eligible", item.CanInstall && !item.IsVendorDriver && !item.RequiresRiskConfirmation ? 1 : 0);
             ScanDiagnostics.Count("updates.individual-risk", item.CanInstall && item.RequiresRiskConfirmation ? 1 : 0);
             ScanDiagnostics.Count("updates.blocked", item.CanInstall ? 0 : 1);
             ScanDiagnostics.Count("updates.unknown-metadata", item.HasUnverifiedInstallerMetadata ? 1 : 0);
@@ -1556,22 +1666,60 @@ public sealed class MainViewModel : INotifyPropertyChanged
         NotifyCounts();
     }
 
-    private void ApplyHardware(HardwareScanResult scan)
+    internal event Action<NvidiaDisplaySnapshot?>? NvidiaDisplayChanged;
+    internal event Action<AmdDisplaySnapshot?>? RadeonChanged;
+    internal event Action<AmdChipsetSnapshot?>? ChipsetChanged;
+    internal AmdBundlePlan? ChipsetPlan { get; private set; }
+    internal event Action<IReadOnlyList<BoardDeviceRow>>? BoardDevicesChanged;
+
+    private async Task<IReadOnlyList<OnlineFinding>> DiscoverAsync(HardwareScanResult scan, CancellationToken token)
+    {
+        if (_scans.Discovery == null) return [];
+        try { return await _scans.Discovery(scan, token); }
+        catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
+        catch (Exception ex)
+        {
+            LogService.Write($"Metadati dei produttori non disponibili ({ex.GetType().Name}).");
+            return [new("", "OEM", OnlineState.Failed, "", "", "Ricerca non riuscita.", "Search failed.")];
+        }
+    }
+
+    private void ApplyHardware(HardwareScanResult scan, DriverScanResult? windows = null,
+        OfficialDriverCatalogScanResult? catalog = null, bool windowsAttempted = false, bool catalogFailed = false)
     {
         using var phase = ScanDiagnostics.Begin("apply.hardware");
+        var now = DateTimeOffset.UtcNow;
+        _inventoryCheckedAt = windowsAttempted ? now : null;
+        if (!windowsAttempted) scan.Online = [];
+        _onlineSources = scan.Online.Where(x=>x.State is OnlineState.Candidate or OnlineState.Checked or OnlineState.Metadata)
+            .Select(x=>x.Source.Split(' ')[0]).Distinct().ToArray();
+        _onlineFailed = scan.Online.Any(x=>x.State == OnlineState.Failed);
+        _inventoryQuery = !windowsAttempted ? InventoryQuery.NotRun :
+            windows is null || windows.SourcesChecked.Count == 0 ? InventoryQuery.Failed :
+            windows.SourceWarnings.Count != 0 ? InventoryQuery.Partial : InventoryQuery.Complete;
+        DriverEvidence.Apply(scan, windows, catalog, now, windowsAttempted, catalogFailed);
+        NvidiaDisplayChanged?.Invoke(scan.NvidiaDisplay);
+        RadeonChanged?.Invoke(scan.Radeon);
+        ChipsetPlan = AmdBundleGate.Prepare(scan,now);
+        ChipsetChanged?.Invoke(scan.Chipset);
+        BoardDevicesChanged?.Invoke(scan.BoardDevices);
         CpuName = scan.CpuName;
         ComputerName = string.Join(" ", new[] { scan.ComputerManufacturer, scan.ComputerModel }
             .Where(x => !string.IsNullOrWhiteSpace(x)));
+        // ListCollectionView accesses CurrentPosition when a filtered row is added.
         foreach (var driver in scan.Drivers) DriverInventory.Add(driver);
         foreach (var problem in scan.Problems)
         {
-            var installed = scan.Drivers.FirstOrDefault(x =>
-                x.DeviceId.Equals(problem.DeviceId, StringComparison.OrdinalIgnoreCase));
+            // Never use a projected, merged or ambiguous row to qualify a repair.
+            var matches = scan.Instances.Where(x => !string.IsNullOrWhiteSpace(problem.DeviceId) &&
+                x.DeviceId.Equals(problem.DeviceId, StringComparison.OrdinalIgnoreCase)).Take(2).ToArray();
+            var installed = matches is [{ Quantity: 1, IsUnbound: false } instance] ? instance : null;
             problem.InstalledInfName = installed?.InfName ?? "";
             problem.InstalledDriverSigned = installed?.IsSigned == true;
             DriverProblems.Add(problem);
         }
-        foreach (var tool in scan.VendorTools) VendorTools.Add(tool);
+        foreach (var tool in scan.VendorTools)
+            if (DriverSupportPolicy.Advanced(tool,scan.VerifiedApplications) is { } approved) VendorTools.Add(approved);
         RefreshDriverInventoryView();
         NotifyCounts();
         phase?.Complete();
@@ -1579,6 +1727,15 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     private void ClearDriverInventory()
     {
+        NvidiaDisplayChanged?.Invoke(null);
+        RadeonChanged?.Invoke(null);
+        ChipsetPlan = null;
+        ChipsetChanged?.Invoke(null);
+        BoardDevicesChanged?.Invoke([]);
+        _inventoryCheckedAt = null;
+        _inventoryQuery = InventoryQuery.NotRun;
+        _onlineSources = [];
+        _onlineFailed = false;
         DriverInventory.Clear();
         DriverProblems.Clear();
         VendorTools.Clear();
@@ -1593,6 +1750,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         StorageRows.Clear();
         DriverSearchText = "";
         DriverInventoryFilter = "Tutti";
+        DriverStatusFilter = "Tutti";
         CpuName = "Processore non ancora rilevato";
         ComputerName = "";
         HardwareCheckStatus = "Esegui una scansione per controllare automaticamente i driver.";
@@ -1670,34 +1828,36 @@ public sealed class MainViewModel : INotifyPropertyChanged
         OnPropertyChanged(nameof(VisibleUpdateCountLabel));
     }
 
+    private static string InventoryCategory(DriverInventoryItem item)
+    {
+        if (item.IsProcessorOrChipset) return "CPU e chipset";
+        // An NVIDIA audio endpoint is audio. Vendor names are not device classes.
+        return item.DeviceClass.Trim().ToUpperInvariant() switch
+        {
+            "DISPLAY" or "DISPLAYADAPTER" or "DISPLAYADAPTERS" => "Grafica",
+            "MEDIA" or "AUDIOENDPOINT" or "AUDIOPROCESSINGOBJECT" or "AUDIO" => "Audio",
+            "BLUETOOTH" or "BTH" => "Bluetooth",
+            "NET" or "NETWORK" or "NETSERVICE" or "NETTRANS" or "NETCLIENT" => "Rete",
+            "DISKDRIVE" or "HDC" or "SCSIADAPTER" or "STORAGEVOLUME" or "VOLUME" or "CDROM" => "Archiviazione",
+            _ => "Altro"
+        };
+    }
+
     private bool FilterDriverInventory(object value)
     {
         if (value is not DriverInventoryItem item) return false;
-        var category = item.CategoryLabel;
-        var typeMatches = DriverInventoryFilter switch
-        {
-            "Con aggiornamenti" => item.HasUpdate,
-            "CPU e chipset" => item.IsProcessorOrChipset,
-            "Grafica" => category.Contains("display", StringComparison.OrdinalIgnoreCase) ||
-                         item.DeviceName.Contains("graphics", StringComparison.OrdinalIgnoreCase) ||
-                         item.DeviceName.Contains("radeon", StringComparison.OrdinalIgnoreCase) ||
-                         item.DeviceName.Contains("nvidia", StringComparison.OrdinalIgnoreCase),
-            "Audio" => category.Contains("media", StringComparison.OrdinalIgnoreCase) ||
-                       item.DeviceName.Contains("audio", StringComparison.OrdinalIgnoreCase),
-            "Rete" => category.Contains("net", StringComparison.OrdinalIgnoreCase) ||
-                      item.DeviceName.Contains("ethernet", StringComparison.OrdinalIgnoreCase) ||
-                      item.DeviceName.Contains("wi-fi", StringComparison.OrdinalIgnoreCase) ||
-                      item.DeviceName.Contains("wireless", StringComparison.OrdinalIgnoreCase),
-            _ => true
-        };
-        var searchMatches = string.IsNullOrWhiteSpace(DriverSearchText) ||
-                            item.DisplayName.Contains(DriverSearchText, StringComparison.CurrentCultureIgnoreCase) ||
-                            item.CategoryLabel.Contains(DriverSearchText, StringComparison.CurrentCultureIgnoreCase) ||
-                            item.Manufacturer.Contains(DriverSearchText, StringComparison.CurrentCultureIgnoreCase) ||
-                            item.Provider.Contains(DriverSearchText, StringComparison.CurrentCultureIgnoreCase) ||
-                            item.InstalledVersion.Contains(DriverSearchText, StringComparison.OrdinalIgnoreCase) ||
-                            item.DeviceId.Contains(DriverSearchText, StringComparison.OrdinalIgnoreCase);
-        return typeMatches && searchMatches;
+        if (DriverInventoryFilter == "Con aggiornamenti" ? !item.HasUpdate :
+            DriverInventoryFilter != "Tutti" && InventoryCategory(item) != DriverInventoryFilter) return false;
+        if (DriverStatusFilter == "Problems" ? !item.IsProblem :
+            DriverStatusFilter == "Attention" ? item.Assessment is not (DriverAssessment.Review or DriverAssessment.Candidate) :
+            DriverStatusFilter != "Tutti" && item.Assessment.ToString() != DriverStatusFilter) return false;
+
+        var term = DriverSearchText.Trim();
+        bool Match(string? text) => text?.Contains(term, StringComparison.OrdinalIgnoreCase) == true;
+        return term.Length == 0 || Match(item.DisplayName) || Match(item.CategoryLabel) ||
+            Match(item.Manufacturer) || Match(item.Provider) || Match(item.InstalledVersion) ||
+            Match(item.AvailableVersion) || Match(item.AvailableSource) || Match(item.Status) ||
+            Match(item.DeviceId) || Match(item.InfName) || item.HardwareIds.Any(Match);
     }
 
     private void RefreshDriverInventoryView()
@@ -1756,7 +1916,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
                 PendingVerificationPlan = runResult.ReportedTarget is not null && runResult.InstallerSucceeded && !runResult.Verified &&
                     runResult.VerificationStatus is UpdateVerificationStatuses.Unavailable or UpdateVerificationStatuses.PendingRestart &&
                     item is not null && item.Kind != UpdateKind.Driver && WinGetScopeGuard.IsOfficialSource(item.Source)
-                        ? ElevatedUpdateRunner.ToPlanItem(item) : null
+                        ? ElevatedUpdateRunner.ToPlanItem(item) : DeferredDriverVerification.Capture(runResult)
             };
             additions.Add(entry);
         }
@@ -1784,6 +1944,11 @@ public sealed class MainViewModel : INotifyPropertyChanged
             History.Add(entry);
     }
 
+    private static bool RequiresNewScan(string failureReason) => failureReason is
+        UpdateFailureReasons.NoApplicableInstaller or UpdateFailureReasons.InstallerHashMismatch or
+        UpdateFailureReasons.NotApplicable or UpdateFailureReasons.InstallerTechnologyMismatch or
+        UpdateFailureReasons.UpgradeNotSupported or UpdateFailureReasons.ElevationRequired;
+
     private static string BuildReadableHistoryDetails(UpdateItem? item, ItemRunResult runResult)
     {
         var fromVersion = string.IsNullOrWhiteSpace(item?.InstalledVersion)
@@ -1803,8 +1968,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
             return technicalDetail;
         if (runResult.Phase == "winget-preflight" && runResult.Outcome == UpdateOutcomes.ManualRequired)
             return $"{runResult.Name}: {technicalDetail}";
-        if (runResult.Outcome == UpdateOutcomes.Failed && runResult.FailureReason is
-            UpdateFailureReasons.NotApplicable or UpdateFailureReasons.InstallerTechnologyMismatch or UpdateFailureReasons.UpgradeNotSupported or UpdateFailureReasons.ElevationRequired)
+        if (runResult.Outcome == UpdateOutcomes.Failed && RequiresNewScan(runResult.FailureReason))
             return $"{runResult.Name} ({fromVersion} → {toVersion}): {technicalDetail}";
         if (runResult.Outcome.Equals(UpdateOutcomes.NotApplicable, StringComparison.Ordinal))
             return LocalizationService.IsEnglish

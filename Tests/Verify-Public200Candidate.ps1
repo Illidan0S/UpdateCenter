@@ -1,7 +1,7 @@
 [CmdletBinding(DefaultParameterSetName='Candidate')]
 param(
     [Parameter(Mandatory)][string]$PublicDirectory,
-    [ValidateSet('2.0.0','2.0.2','2.1.0')][string]$PublicVersion,
+    [ValidateSet('2.0.0','2.0.2','2.1.0','2.1.1')][string]$PublicVersion,
     [Parameter(Mandatory, ParameterSetName='Candidate')][string]$CandidateDirectory,
     [Parameter(Mandatory, ParameterSetName='Profile')][switch]$ProfileOnly
 )
@@ -17,9 +17,11 @@ $assemblies = Join-Path $scratch 'shipped'
 $compiled = Join-Path $scratch 'compiled'
 $version = ([xml](Get-Content -LiteralPath (Join-Path $PSScriptRoot '../UpdateCenter.csproj') -Raw)).Project.PropertyGroup.Version |
     Where-Object { $_ }
-if (@($version).Count -ne 1 -or $version -cnotin '2.0.2','2.1.0','2.1.1') { throw 'Unsupported public migration target.' }
-if ($version -ceq '2.1.1') {
-    if (-not $PublicVersion) { throw 'Specify the actual predecessor for 2.1.1.' }
+if (@($version).Count -ne 1 -or $version -cnotin '2.0.2','2.1.0','2.1.1','2.1.2') { throw 'Unsupported public migration target.' }
+if ($version -cin '2.1.1','2.1.2') {
+    if (-not $PublicVersion) { throw "Specify the actual predecessor for $version." }
+    $predecessors = if ($version -ceq '2.1.2') { '2.0.2','2.1.0','2.1.1' } else { '2.0.0','2.0.2','2.1.0' }
+    if ($PublicVersion -cnotin $predecessors) { throw "Unexpected predecessor $PublicVersion for $version." }
 }
 else {
     $expected = if ($version -ceq '2.1.0') { '2.0.2' } else { '2.0.0' }
@@ -51,8 +53,9 @@ try {
     }
     & python -B (Join-Path $probe 'read_packages.py') @probeArgs
     if ($LASTEXITCODE -ne 0) { throw "Could not verify $source packages and extract the original app assembly." }
-    # Build only the test driver. The project references the verified, extracted DLLs by path.
-    & dotnet build (Join-Path $probe 'Public200Candidate.csproj') -c Release --nologo --artifacts-path (Join-Path $scratch 'build') -o $compiled "-p:PublicAssemblyDirectory=$assemblies" "-p:PublicVersion=$PublicVersion" "-p:MigrationTarget=$version" -p:NuGetAudit=false
+    # Build only the test driver. No network package source is needed for the extracted assemblies.
+    $offlineSource = [IO.Directory]::CreateDirectory((Join-Path $scratch 'empty-source')).FullName
+    & dotnet build (Join-Path $probe 'Public200Candidate.csproj') -c Release --nologo --artifacts-path (Join-Path $scratch 'build') -o $compiled "-p:PublicAssemblyDirectory=$assemblies" "-p:PublicVersion=$PublicVersion" "-p:MigrationTarget=$version" "-p:RestoreSources=$offlineSource" -p:NuGetAudit=false
     if ($LASTEXITCODE -ne 0) { throw 'The public-binary test driver did not compile.' }
     if ($ProfileOnly) {
         # Inert text only. Exercise the same marker writer as the release, without a PE or a release receipt.

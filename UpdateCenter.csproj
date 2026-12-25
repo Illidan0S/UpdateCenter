@@ -1,4 +1,11 @@
 <Project Sdk="Microsoft.NET.Sdk">
+  <!-- A later ordinary publish without rebuilding must never see trial outputs. -->
+  <PropertyGroup Condition="'$(UpdateCenterIntelTrialCatalog)' != '' or '$(UpdateCenterIntelTrialKey)' != '' or '$(UpdateCenterRealtekTrialCatalog)' != '' or '$(UpdateCenterRealtekTrialKey)' != ''">
+    <DriverTrialFolder>IntelTrial</DriverTrialFolder>
+    <DriverTrialFolder Condition="'$(UpdateCenterRealtekTrialKey)' != '' or '$(UpdateCenterRealtekTrialCatalog)' != ''">RealtekTrial</DriverTrialFolder>
+    <OutputPath>bin\$(DriverTrialFolder)\$(Configuration)\</OutputPath>
+    <IntermediateOutputPath>obj\$(DriverTrialFolder)\$(Configuration)\</IntermediateOutputPath>
+  </PropertyGroup>
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
     <TargetFramework>net10.0-windows10.0.17763.0</TargetFramework>
@@ -14,11 +21,11 @@
     <RootNamespace>UpdateCenter</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\UpdateCenter.ico</ApplicationIcon>
-    <Version>2.1.1</Version>
-    <AssemblyVersion>2.1.1.0</AssemblyVersion>
-    <FileVersion>2.1.1.0</FileVersion>
-    <InformationalVersion>2.1.1</InformationalVersion>
-    <UnsignedReleaseVersion>2.1.1</UnsignedReleaseVersion>
+    <Version>2.1.2</Version>
+    <AssemblyVersion>2.1.2.0</AssemblyVersion>
+    <FileVersion>2.1.2.0</FileVersion>
+    <InformationalVersion>2.1.2</InformationalVersion>
+    <UnsignedReleaseVersion>2.1.2</UnsignedReleaseVersion>
     <!-- WPF owns startup and reads PerMonitorV2 from the manifest. WinForms supplies
          the tray NotifyIcon. See https://github.com/dotnet/wpf/issues/6811. -->
     <NoWarn>$(NoWarn);WFO0003</NoWarn>
@@ -45,6 +52,14 @@
     <Using Remove="System.Windows.Forms" />
     <Resource Include="Assets\UpdateCenter.ico" />
     <EmbeddedResource Include="Assets\driver-catalog.json" />
+    <EmbeddedResource Include="$(UpdateCenterIntelTrialCatalog)" LogicalName="UpdateCenter.IntelTrial"
+                      Condition="'$(UpdateCenterIntelTrialCatalog)' != ''" />
+    <AssemblyMetadata Include="IntelTrialP256" Value="$(UpdateCenterIntelTrialKey)"
+                      Condition="'$(UpdateCenterIntelTrialKey)' != ''" />
+    <EmbeddedResource Include="$(UpdateCenterRealtekTrialCatalog)" LogicalName="UpdateCenter.RealtekTrial"
+                      Condition="'$(UpdateCenterRealtekTrialCatalog)' != ''" />
+    <AssemblyMetadata Include="RealtekTrialP256" Value="$(UpdateCenterRealtekTrialKey)"
+                      Condition="'$(UpdateCenterRealtekTrialKey)' != ''" />
     <Compile Remove="Tests\**\*.cs" />
     <Compile Remove="Agent\**\*.cs" />
     <Compile Remove="Contracts\**\*.cs" />
@@ -55,6 +70,8 @@
   </ItemGroup>
 
   <ItemGroup>
+    <AssemblyMetadata Include="DriverCatalogP256" Value="$(UpdateCenterDriverCatalogPublicKey)"
+                      Condition="'$(UpdateCenterDriverCatalogPublicKey)' != ''" />
     <AssemblyMetadata Include="UnsignedReleaseVersion" Value="$(UnsignedReleaseVersion)"
                       Condition="'$(UnsignedReleaseVersion)' == '$(Version)' And '$(WINDOWS_SIGNING_CERT_SHA256)' == '' And ('$(Version)' == '2.0.0' Or ($([System.Text.RegularExpressions.Regex]::IsMatch('$(Version)', '^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$')) And $([MSBuild]::VersionGreaterThan('$(Version)', '2.0.1')) And '$(GITHUB_REPOSITORY)' == 'Illidan0S/UpdateCenter' And $([System.String]::Equals('$(UNSIGNED_UPDATE_APPROVED_TAG)', 'v$(Version)')) And $([System.String]::Equals('$(RELEASE_TAG)', 'v$(Version)'))))" />
     <AssemblyMetadata Include="ReleasePublisherSha256" Value="$(WINDOWS_SIGNING_CERT_SHA256)"
@@ -63,4 +80,18 @@
     <ProjectReference Include="Core\UpdateCenter.Core.csproj" />
     <ProjectReference Include="RemoteClient\UpdateCenter.RemoteClient.csproj" />
   </ItemGroup>
+  <Target Name="ValidateLocalDriverTrial" BeforeTargets="PrepareForBuild"
+          Condition="'$(UpdateCenterIntelTrialCatalog)' != '' or '$(UpdateCenterIntelTrialKey)' != '' or '$(UpdateCenterRealtekTrialCatalog)' != '' or '$(UpdateCenterRealtekTrialKey)' != ''">
+    <Error Condition="'$(UpdateCenterDriverCatalogPublicKey)' != '' or
+                      (('$(UpdateCenterIntelTrialCatalog)' != '' or '$(UpdateCenterIntelTrialKey)' != '') and
+                       ('$(UpdateCenterIntelTrialCatalog)' == '' or '$(UpdateCenterIntelTrialKey)' == '' or
+                        '$(UpdateCenterRealtekTrialCatalog)' != '' or '$(UpdateCenterRealtekTrialKey)' != '')) or
+                      ('$(UpdateCenterIntelTrialCatalog)' == '' and
+                       ('$(UpdateCenterRealtekTrialCatalog)' == '' or '$(UpdateCenterRealtekTrialKey)' == ''))"
+           Text="A local trial needs one signed catalog and its public key. Do not mix trials or the online feed." />
+  </Target>
+  <Target Name="DoNotPublishLocalDriverTrial" BeforeTargets="Publish;PrepareForPublish"
+          Condition="'$(UpdateCenterIntelTrialCatalog)' != '' or '$(UpdateCenterIntelTrialKey)' != '' or '$(UpdateCenterRealtekTrialCatalog)' != '' or '$(UpdateCenterRealtekTrialKey)' != ''">
+    <Error Text="A local driver trial cannot be published." />
+  </Target>
 </Project>

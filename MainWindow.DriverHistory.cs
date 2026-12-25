@@ -18,49 +18,17 @@ public partial class MainWindow
 
     private void InitializeDriverHistoryUi()
     {
-        // Tag is not a logical child: give the reused header an explicit, stable context.
-        DriversContent.DataContext = _viewModel;
-        // An explicit group survives an empty inventory/filter. WPF owns scrolling,
-        // BringIntoView, selection, sorting and hierarchical row recycling.
-        _viewModel.DriverInventoryView.GroupDescriptions.Add(new DriverPageGroup());
-        DriverInventoryGrid.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler(DriverInventoryGrid_ScrollChanged));
-        DriverProblemsGrid.PreviewMouseWheel += DriverSection_PreviewMouseWheel;
-        DriverVendorScrollViewer.PreviewMouseWheel += DriverSection_PreviewMouseWheel;
-        DriversContent.SizeChanged += (_, _) => PositionDriverColumnHeaders();
+        DriverInventoryGrid.SizeChanged += (_, _) => RefreshDriverColumns();
+        _viewModel.DriverInventory.CollectionChanged += (_, _) =>
+        {
+            if (DriverEvidenceCard.DataContext is DriverInventoryItem row && !_viewModel.DriverInventory.Contains(row))
+                CloseDriverDetails();
+        };
         HistoryGrid.AddHandler(ScrollViewer.ScrollChangedEvent, new ScrollChangedEventHandler(HistoryGrid_ScrollChanged));
         _viewModel.History.CollectionChanged += (_, _) => CloseHistoryDetail();
         LocationChanged += (_, _) => CloseHistoryDetail();
         SizeChanged += (_, _) => CloseHistoryDetail();
         Deactivated += (_, _) => CloseHistoryDetail();
-    }
-
-    private void DriverInventoryGrid_ScrollChanged(object sender, ScrollChangedEventArgs e)
-    {
-        if (ReferenceEquals(e.OriginalSource, DriverInventoryGrid.Template.FindName("DG_ScrollViewer", DriverInventoryGrid))) PositionDriverColumnHeaders();
-    }
-
-    private void DriverSection_PreviewMouseWheel(object sender, MouseWheelEventArgs e)
-    {
-        // Nested ScrollViewers consume wheel input even with vertical scrolling disabled.
-        // Route ordinary vertical wheel input once through the page's native viewer,
-        // retaining WPF/system wheel settings and the virtualized pixel scroll path.
-        if (e.Handled || e.Delta == 0 || Keyboard.Modifiers != ModifierKeys.None) return;
-        if (DriverInventoryGrid.Template.FindName("DG_ScrollViewer", DriverInventoryGrid) is not ScrollViewer { IsVisible: true } viewer) return;
-        viewer.RaiseEvent(new MouseWheelEventArgs(e.MouseDevice, e.Timestamp, e.Delta) { RoutedEvent = Mouse.MouseWheelEvent });
-        e.Handled = true;
-    }
-
-    private void PositionDriverColumnHeaders()
-    {
-        if (DriverInventoryGrid.Template.FindName("DG_ScrollViewer", DriverInventoryGrid) is ScrollViewer viewer &&
-            viewer.Template.FindName("DriverHeadersOffset", viewer) is TranslateTransform offset)
-            offset.Y = DriversContent.ActualHeight - viewer.VerticalOffset;
-    }
-
-    private sealed class DriverPageGroup : GroupDescription
-    {
-        internal DriverPageGroup() => GroupNames.Add("Inventory");
-        public override object GroupNameFromItem(object item, int level, CultureInfo culture) => "Inventory";
     }
 
     private void HistoryDetail_Click(object sender, RoutedEventArgs e)

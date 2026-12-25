@@ -20,7 +20,7 @@ internal static class R1DialogScrollTests
         var thread = new Thread(() => { try { Verify(); } catch (Exception ex) { failure = ex; } });
         thread.SetApartmentState(ApartmentState.STA); thread.Start(); thread.Join();
         if (failure is not null) ExceptionDispatchInfo.Capture(failure).Throw();
-        Console.WriteLine("PASS R1 dialog scrolling: wheel over rows/headers/background in both directions, confirmation boundary chaining, independent progress viewport, 500-row virtualization, native keyboard/scrollbars, fixed footer, resize, IT/EN light/dark; no effects.");
+        Console.WriteLine("PASS R1 dialog scrolling: wheel over rows/headers/background in both directions, independent confirmation and progress viewports, 500-row virtualization, native keyboard/scrollbars, fixed footer, resize, IT/EN light/dark; no effects.");
     }
 
     private static void Verify()
@@ -40,7 +40,7 @@ internal static class R1DialogScrollTests
                     Kind = UpdateKind.Software, Source = "winget", InstalledVersion = "1.0", AvailableVersion = "2.0", Status = "Da aggiornare" }).ToArray();
                 var plan = RunnerPlanSnapshot.Create(new UpdatePlan { Items = items.Select(ElevatedUpdateRunner.ToPlanItem).ToList() }, false);
                 var preflight = new PreflightResult { PowerStatus = "Fixture", DiskStatus = "Fixture" };
-                preflight.Warnings.AddRange(Enumerable.Repeat("Fixture warning with available technical information.", 12));
+                // Oversized preflight checks now have a separate view, covered by ConfirmationLayoutTests.
                 Window window = confirmation
                     ? new UpdateConfirmationWindow([plan], preflight)
                     : new UpdateProgressWindow(new MainViewModel(), items);
@@ -55,30 +55,19 @@ internal static class R1DialogScrollTests
                     }
                     window.Width = 720; window.Height = 500; window.Show(); Pump(window);
                     var grid = (DataGrid)window.FindName(confirmation ? "ItemsGrid" : "OperationItemsGrid");
-                    var page = confirmation ? Visuals<ScrollViewer>(window).Single(s => s.IsAncestorOf(grid)) : null;
-                    if (!confirmation) Check(!Visuals<ScrollViewer>(window).Any(s => s.IsAncestorOf(grid)),
-                        "Progress table must own its scrolling");
+                    Check(!Visuals<ScrollViewer>(window).Any(s => s.IsAncestorOf(grid)), "Table must own its scrolling");
                     var inner = Visuals<ScrollViewer>(grid).First();
                     foreach (var size in new[] { new Size(720, 500), new Size(1240, 790), new Size(720, 500) })
                     {
                         window.Width = size.Width; window.Height = size.Height; Pump(window);
-                        if (page is not null)
-                        {
-                            Check(page.ScrollableHeight > 5, "Fixture requires outer overflow");
-                            Check(double.IsFinite(grid.ActualHeight) && grid.ActualHeight <= grid.MaxHeight + 1, "Grid is measured without a bounded viewport");
-                        }
-                        else
-                        {
-                            var viewport = grid.TransformToAncestor(window).TransformBounds(new Rect(grid.RenderSize));
-                            Check(inner.ViewportHeight > 0 && viewport.Top >= 0 && viewport.Bottom <= window.ActualHeight + 1,
-                                "Progress grid lost its bounded native viewport");
-                        }
+                        var viewport = grid.TransformToAncestor(window).TransformBounds(new Rect(grid.RenderSize));
+                        Check(grid.IsVisible && inner.ViewportHeight > 0 && viewport.Top >= 0 && viewport.Bottom <= window.ActualHeight + 1,
+                            "Table lost its bounded native viewport");
                         if (count == 2) Check(inner.ScrollableHeight == 0, "Small fixture unexpectedly overflows table");
                         if (count == 2) Capture(window, $"{(confirmation ? "summary" : "progress")}-{locale}-{theme}-{size.Width}x{size.Height}");
-                        VerifyBoundaryWheel(window, grid, page, inner, count > 2);
-                        if (count == 500) VerifyLargeGrid(window, grid, page, inner);
-                        if (page is not null) VerifyPageControls(window, page);
-                        else
+                        VerifyBoundaryWheel(window, grid, inner);
+                        if (count == 500) VerifyLargeGrid(window, grid, inner);
+                        if (!confirmation)
                         {
                             var details = (Expander)window.FindName("OperationItemDetailsExpander");
                             details.IsExpanded = true; Pump(window);
@@ -107,7 +96,7 @@ internal static class R1DialogScrollTests
         finally { app.Shutdown(); }
     }
 
-    private static void VerifyBoundaryWheel(Window window, DataGrid grid, ScrollViewer? page, ScrollViewer inner, bool large)
+    private static void VerifyBoundaryWheel(Window window, DataGrid grid, ScrollViewer inner)
     {
         foreach (var delta in new[] { -120, 120 })
         {
@@ -116,40 +105,26 @@ internal static class R1DialogScrollTests
             var targets = new UIElement[] { Visuals<DataGridCell>(grid).First(), header, grid };
             foreach (var target in targets)
             {
-                if (page is null)
-                {
-                    var beforeOffset = inner.VerticalOffset;
-                    var headerTop = header.TransformToAncestor(window).Transform(new Point()).Y;
-                    Wheel(target, delta); Pump(window);
-                    Check(Math.Abs(inner.VerticalOffset - beforeOffset) < .001 &&
-                        Math.Abs(header.TransformToAncestor(window).Transform(new Point()).Y - headerTop) < 1,
-                        $"Progress boundary wheel moved the viewport over {target.GetType().Name}");
-                    continue;
-                }
-                page.ScrollToVerticalOffset(Math.Max(1, page.ScrollableHeight - 50)); Pump(window);
-                var before = page.VerticalOffset; var beforeInner = inner.VerticalOffset;
-                Wheel(page, delta); Pump(window); var expected = page.VerticalOffset - before;
-                Check(Math.Abs(expected) > 0, "Fixture lacks page scroll room");
-                page.ScrollToVerticalOffset(before); Pump(window);
+                var beforeOffset = inner.VerticalOffset;
+                var headerTop = header.TransformToAncestor(window).Transform(new Point()).Y;
                 Wheel(target, delta); Pump(window);
-                Check(Math.Abs(page.VerticalOffset - before - expected) < 1,
-                    $"Wheel trapped/doubled over {target.GetType().Name}, large={large}, delta={delta}, expected={expected}, actual={page.VerticalOffset - before}");
-                Check(Math.Abs(inner.VerticalOffset - beforeInner) < .001, "Boundary wheel moved grid unexpectedly");
+                Check(Math.Abs(inner.VerticalOffset - beforeOffset) < .001 &&
+                    Math.Abs(header.TransformToAncestor(window).Transform(new Point()).Y - headerTop) < 1,
+                    $"Boundary wheel moved the viewport over {target.GetType().Name}");
             }
         }
     }
 
-    private static void VerifyLargeGrid(Window window, DataGrid grid, ScrollViewer? page, ScrollViewer inner)
+    private static void VerifyLargeGrid(Window window, DataGrid grid, ScrollViewer inner)
     {
         Check(grid.EnableRowVirtualization && ScrollViewer.GetCanContentScroll(grid) && VirtualizingPanel.GetVirtualizationMode(grid) == VirtualizationMode.Recycling, "Grid virtualization changed");
         grid.ScrollIntoView(grid.Items[250]); Pump(window);
         Check(Visuals<DataGridRow>(grid).Count() < 50, "500 rows materialized");
         foreach (var delta in new[] { -120, 120 })
         {
-            var before = inner.VerticalOffset; var beforePage = page?.VerticalOffset ?? 0;
+            var before = inner.VerticalOffset;
             Wheel(Visuals<DataGridCell>(grid).First(), delta); Pump(window);
             Check(delta < 0 ? inner.VerticalOffset > before : inner.VerticalOffset < before, "Native grid wheel cannot reach remaining rows");
-            if (page is not null) Check(Math.Abs(page.VerticalOffset - beforePage) < 1, "Grid and page both scrolled away from boundary");
         }
         grid.SelectedIndex = 250; grid.CurrentCell = new DataGridCellInfo(grid.Items[250], grid.Columns[0]);
         grid.ScrollIntoView(grid.Items[250], grid.Columns[0]); Pump(window);
@@ -161,18 +136,6 @@ internal static class R1DialogScrollTests
         Key(cell, System.Windows.Input.Key.Down); Pump(window);
         Check(grid.SelectedIndex == 251 && grid.IsKeyboardFocusWithin,
             $"Native row keyboard navigation/focus changed: selected={grid.SelectedIndex}, current={grid.Items.IndexOf(grid.CurrentCell.Item)}, focusWithin={grid.IsKeyboardFocusWithin}, focused={Keyboard.FocusedElement?.GetType().Name}");
-    }
-
-    private static void VerifyPageControls(Window window, ScrollViewer page)
-    {
-        page.ScrollToTop(); Pump(window); page.Focus();
-        Key(page, System.Windows.Input.Key.PageDown); Pump(window);
-        var afterDown = page.VerticalOffset; Check(afterDown > 0, "PageDown cannot scroll dialog");
-        Key(page, System.Windows.Input.Key.PageUp); Pump(window); Check(page.VerticalOffset < afterDown, "PageUp cannot scroll dialog");
-        var bar = (ScrollBar)page.Template.FindName("PART_VerticalScrollBar", page);
-        ScrollBar.ScrollToBottomCommand.Execute(null, bar); Pump(window);
-        Check(Math.Abs(page.VerticalOffset - page.ScrollableHeight) < 1, "Page scrollbar cannot reach bottom");
-        ScrollBar.ScrollToTopCommand.Execute(null, bar); Pump(window); Check(page.VerticalOffset == 0, "Page scrollbar cannot reach top");
     }
 
     private static void Wheel(UIElement target, int delta)

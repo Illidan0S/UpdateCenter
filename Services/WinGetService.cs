@@ -126,6 +126,8 @@ public sealed partial class WinGetService
 
     private readonly WinGetManifestSafetyService _manifestSafety;
     private const int ShellExecuteInstallFailed = unchecked((int)0x8A150006);
+    private const int NoApplicableInstaller = unchecked((int)0x8A150010);
+    private const int InstallerHashMismatch = unchecked((int)0x8A150011);
     private const int UpdateNotApplicable = unchecked((int)0x8A15002B);
     private const int UpdateInstallTechnologyMismatch = unchecked((int)0x8A15008E);
     private const int InstallUpgradeNotSupported = unchecked((int)0x8A150114);
@@ -469,7 +471,7 @@ public sealed partial class WinGetService
         phase?.Invoke("winget-installer");
         token.ThrowIfCancellationRequested();
         var first = execute(arguments, token, TimeSpan.FromMinutes(90)).GetAwaiter().GetResult();
-        if (first.Success) return first;
+        if (first.Success || RejectedBeforeInstall(first)) return first;
 
         if ((silent && first.ExitCode == ShellExecuteInstallFailed) || IsInstalledPackageMatchFailure(first))
         {
@@ -1004,9 +1006,14 @@ public sealed partial class WinGetService
         _ => result.Success ? UpdateOutcomes.Completed : UpdateOutcomes.Failed
     };
 
+    // A native refusal before installer launch takes precedence over localized output
+    // and over an inventory change caused by another process.
+    internal static bool RejectedBeforeInstall(ProcessResult result) =>
+        result.ExitCode is NoApplicableInstaller or InstallerHashMismatch;
+
     internal static bool IsFileInUseFailure(ProcessResult result)
     {
-        if (result.Success)
+        if (result.Success || RejectedBeforeInstall(result))
             return false;
 
         var output = Normalize(result.StandardOutput + Environment.NewLine + result.StandardError);
@@ -1053,6 +1060,8 @@ public sealed partial class WinGetService
 
     internal static string ClassifyFailureReason(ProcessResult result, bool finalSuccess)
     {
+        if (result.ExitCode == NoApplicableInstaller) return UpdateFailureReasons.NoApplicableInstaller;
+        if (result.ExitCode == InstallerHashMismatch) return UpdateFailureReasons.InstallerHashMismatch;
         if (finalSuccess || result.Success) return UpdateFailureReasons.None;
         if (result.ExitCode == PackagedServiceRequiresAdministrator) return UpdateFailureReasons.ElevationRequired;
         // The specific HRESULT works in every locale. With --version, WinGet can

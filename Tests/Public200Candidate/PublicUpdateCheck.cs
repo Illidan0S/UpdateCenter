@@ -9,7 +9,11 @@ using UpdateCenter.Services;
 
 internal static class PublicUpdateCheck
 {
-#if PUBLIC210
+#if PUBLIC211
+    private const string PublicAssemblyHash = "66A55BD8A34E53967E4586BA43E371A6DBE87D11E2AB97293527B266444D0916";
+    private static readonly SemanticVersion Previous = new(2, 1, 1);
+    internal const string Source = "Public211";
+#elif PUBLIC210
     private const string PublicAssemblyHash = "25A2CDE575AD9226D3A3C2E208F5172AAF87454F8FAE31D9650FAEE787C38F24";
     private static readonly SemanticVersion Previous = new(2, 1, 0);
     internal const string Source = "Public210";
@@ -23,7 +27,9 @@ internal static class PublicUpdateCheck
     internal const string Source = "Public200";
 #endif
 
-#if TARGET211
+#if TARGET212
+    private static readonly SemanticVersion Candidate = new(2, 1, 2);
+#elif TARGET211
     private static readonly SemanticVersion Candidate = new(2, 1, 1);
 #elif PUBLIC202
     private static readonly SemanticVersion Candidate = new(2, 1, 0);
@@ -33,7 +39,10 @@ internal static class PublicUpdateCheck
 
     private static async Task Main(string[] args)
     {
-        var profileOnly = args is [_, _, "--profile-only"] && Candidate == new SemanticVersion(2, 1, 1);
+        var profileOnly = args is [_, _, "--profile-only"];
+        if (profileOnly && Candidate != new SemanticVersion(2, 1, 1) && Candidate != new SemanticVersion(2, 1, 2))
+            throw new InvalidOperationException("Unsupported synthetic migration target.");
+        var targetSuffix = Candidate.ToString().Replace(".", "");
         if (args.Length != 3) throw new ArgumentException("Expected public directory, candidate directory and new receipt path.");
         string? portableReceipt = null;
         string? setupReceipt = null;
@@ -73,7 +82,7 @@ internal static class PublicUpdateCheck
                     "Latest did not select the intended RC package");
                 if (profileOnly)
                 {
-                    Console.WriteLine($"PASS {Source}DetectsSynthetic211{kind}");
+                    Console.WriteLine($"PASS {Source}DetectsSynthetic{targetSuffix}{kind}");
                     using var fixture = File.OpenRead(asset.Path);
                     Task<bool> CheckMarker() => service.CheckUnsignedAuthorizationAsync(Candidate.ToString(), setup, fixture, default);
                     feed.HideMarker = true;
@@ -83,16 +92,16 @@ internal static class PublicUpdateCheck
                     await Reject(CheckMarker);
                     feed.CorruptMarker = false;
                     Require(await CheckMarker(), "Shipped reader rejected the synthetic marker");
-                    Console.WriteLine($"PASS {Source}ChecksSynthetic211Marker{kind}");
+                    Console.WriteLine($"PASS {Source}ChecksSynthetic{targetSuffix}Marker{kind}");
                     if (setup)
                     {
                         VerifySetupHandoff(Path.Combine(AppPaths.UpdatesDirectory, name));
-                        Console.WriteLine($"PASS {Source}PreparesSynthetic211SetupCommand");
+                        Console.WriteLine($"PASS {Source}PreparesSynthetic{targetSuffix}SetupCommand");
                     }
                     continue;
                 }
                 var staged = Path.Combine(AppPaths.UpdatesDirectory, name);
-                Console.WriteLine($"PASS {Source}DetectsRc{Candidate.ToString().Replace(".", "")}{kind}");
+                Console.WriteLine($"PASS {Source}DetectsRc{targetSuffix}{kind}");
                 feed.WrongSidecar = true;
                 // The public download entry point must reject before requesting an EXE.
                 // The transport only serves metadata, checksums and the marker.

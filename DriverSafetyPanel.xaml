@@ -1,0 +1,16 @@
+<UserControl x:Class="UpdateCenter.DriverSafetyPanel"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml">
+    <Border Background="{DynamicResource SurfaceBrush}" BorderBrush="{DynamicResource BorderBrush}"
+            BorderThickness="1" CornerRadius="12" Padding="18,14">
+        <StackPanel>
+            <TextBlock x:Name="SafetyTitle" FontSize="{DynamicResource FontSize15}" FontWeight="SemiBold" TextWrapping="Wrap" />
+            <TextBlock x:Name="SafetyHint" Foreground="{DynamicResource MutedTextBrush}" TextWrapping="Wrap"
+                       FontSize="{DynamicResource FontSize12}" Margin="0,5,0,2" />
+            <WrapPanel>
+                <Button x:Name="ExperimentButton" Style="{StaticResource SecondaryButton}" Margin="0,9,10,0" />
+                <Button x:Name="RecoveryButton" Style="{StaticResource OutlinedButton}" Margin="0,9,0,0" />
+            </WrapPanel>
+        </StackPanel>
+    </Border>
+</UserControl>

@@ -164,6 +164,8 @@ public static class PreflightService
         return (total, known, selectedItems.Count - known);
     }
 
+    internal static bool OnVerifiedAcPower() => TryGetPowerStatus(out var power) && power.ACLineStatus == 1;
+
     private static bool TryGetPowerStatus(out SystemPowerStatus status)
     {
         status = default;

@@ -21,4 +21,10 @@ internal interface IRunnerEffects
         return InstallSoftware(item, silent, interactive);
     }
     ItemRunResult InstallDriver(PlanItem item, Action<int, string> progress);
+    ItemRunResult InstallDriver(PlanItem item, Action<int, string> progress, CancellationToken token, Action beforeDispatch)
+    {
+        token.ThrowIfCancellationRequested();
+        if (item.DriverInstallMode == DriverInstallModes.OfficialInfPackage) beforeDispatch();
+        return InstallDriver(item, progress);
+    }
 }

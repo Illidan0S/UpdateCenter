@@ -27,6 +27,8 @@ public static class UpdateFailureReasons
     public const string InstallerTechnologyMismatch = "InstallerTechnologyMismatch";
     public const string UpgradeNotSupported = "UpgradeNotSupported";
     public const string ElevationRequired = "ElevationRequired";
+    public const string NoApplicableInstaller = "NoApplicableInstaller";
+    public const string InstallerHashMismatch = "InstallerHashMismatch";
 }
 
 public enum ItemExecutionState
@@ -108,6 +110,33 @@ public sealed class UpdatePlan
     public string PauseFile { get; set; } = "";
     public int PauseOwnerProcessId { get; set; }
     public List<PlanItem> Items { get; set; } = [];
+}
+
+internal static class IntelWifiRelease
+{
+    internal const string Kind = "zip-intel-wifi-24.90.0";
+    internal const string Source = "Intel · Wi-Fi 24.90.0 · AX210";
+
+    internal const string Ax210Name = "Intel(R) Wi-Fi 6E AX210 160MHz";
+    internal const string Ax211Name = "Intel(R) Wi-Fi 6E AX211 160MHz";
+
+    internal static string SourceFor(string name) => name switch
+    {
+        Ax210Name => Source,
+        Ax211Name => "Intel · Wi-Fi 24.90.0 · AX211",
+        _ => ""
+    };
+
+    internal static string? Notice(PlanItem item)
+    {
+        if (item.DriverInstallMode != DriverInstallModes.OfficialInfPackage || item.DriverPackageType != Kind ||
+            item.CompatibleHardwareIds is not [string id] || id.Length < 8 ||
+            item.Name is not (Ax210Name or Ax211Name) || item.Source != SourceFor(item.Name)) return null;
+        var model = item.Name == Ax210Name ? "AX210" : "AX211";
+        return Services.LocalizationService.Text(
+            $"{model} · SUBSYS {id[^8..]}. Il pacchetto Intel include una DLL e un file DAT. Configura anche la diagnostica Wi-Fi di Windows (AutoLogger).",
+            $"{model} · SUBSYS {id[^8..]}. The Intel package includes a DLL and a DAT file. It also configures Windows Wi-Fi diagnostics (AutoLogger).");
+    }
 }
 
 public sealed class PlanItem

@@ -41,7 +41,7 @@ internal sealed record WinGetInstallerMetadata(string Id, string Version, IReadO
         // interpreted as absence of dependency effects.
         if (lines[end..].Any(x => x.Length > 0 && "\"'?:&*!".Contains(x[0]))) return null;
         if (lines[end..].Any(x => Regex.IsMatch(x,
-            @"^(PackageIdentifier|PackageVersion|PackageFamilyName|Installers|Scope|Architecture|InstallerType|NestedInstallerType|UpgradeBehavior|InstallerSwitches|ProductCode|ElevationRequirement|MinimumOSVersion|RestrictedCapabilities|UnsupportedOSArchitectures|AppsAndFeaturesEntries)\s*:"))) return null;
+            @"^(PackageIdentifier|PackageVersion|PackageFamilyName|InstallerLocale|Installers|Scope|Architecture|InstallerType|NestedInstallerType|UpgradeBehavior|InstallerSwitches|ProductCode|ElevationRequirement|MinimumOSVersion|RestrictedCapabilities|UnsupportedOSArchitectures|AppsAndFeaturesEntries)\s*:"))) return null;
         var defaults = WinGetDependencyPolicy.ParseDeclarations([.. lines[..header], .. lines[end..]], 0);
         var commonExecutionSwitches = HasExecutionSwitches(lines[..header], 0);
         var otherScopeSwitches = HasExecutionSwitches(lines[..header], 0, scopeOnly: true);
@@ -71,7 +71,8 @@ internal sealed record WinGetInstallerMetadata(string Id, string Version, IReadO
                 Value("MappingDisplayName"),
                 WinGetPortableRecipe.Parse(Value("InstallerType"), Value("NestedInstallerType"), Value("InstallerUrl"),
                     lines[..header], lines[end..], block, indent + 2),
-                Value("InstallerType") == "exe" && SupportsExeLocation(lines[..header], block, indent + 2)));
+                Value("InstallerType") == "exe" && SupportsExeLocation(lines[..header], block, indent + 2),
+                Value("InstallerLocale")));
         }
         return new(root.GetValueOrDefault("PackageIdentifier", ""), root.GetValueOrDefault("PackageVersion", ""), variants);
     }
@@ -229,7 +230,7 @@ internal sealed record WinGetInstallerMetadata(string Id, string Version, IReadO
                 if (!result.TryAdd(list.Groups[1].Value, string.Join('\u001f', values))) return null;
                 continue;
             }
-            var match = Regex.Match(trimmed, @"^(PackageIdentifier|PackageVersion|PackageFamilyName|Architecture|Scope|InstallerType|NestedInstallerType|UpgradeBehavior|InstallerUrl|InstallerSha256|ProductCode|Custom|InstallLocation|ElevationRequirement|MinimumOSVersion)\s*:\s*(.*)$");
+            var match = Regex.Match(trimmed, @"^(PackageIdentifier|PackageVersion|PackageFamilyName|InstallerLocale|Architecture|Scope|InstallerType|NestedInstallerType|UpgradeBehavior|InstallerUrl|InstallerSha256|ProductCode|Custom|InstallLocation|ElevationRequirement|MinimumOSVersion)\s*:\s*(.*)$");
             if (!match.Success) continue;
             var scalarValue = ReadScalar(match.Groups[2].Value);
             if (scalarValue is null || !result.TryAdd(match.Groups[1].Value, scalarValue)) return null;
@@ -266,7 +267,8 @@ internal sealed record WinGetInstallerVariant(string Architecture, string Scope,
     string DisplayVersion = "", string MappingProductCode = "", bool HasVersionMapping = false,
     string MappingUpgradeCode = "", string InstallLocation = "", IReadOnlyList<WinGetPackageDependency>? Dependencies = null,
     string PackageFamilyName = "", bool HasExecutionSwitches = false, bool OnlyNullsoftScopeSwitch = false,
-    string MappingDisplayName = "", WinGetPortableRecipe? Portable = null, bool SupportsExeLocation = false)
+    string MappingDisplayName = "", WinGetPortableRecipe? Portable = null, bool SupportsExeLocation = false,
+    string InstallerLocale = "")
 {
     // Null represents a declaration outside the supported subset, never absence.
     internal bool HasDependencies => Dependencies is not { Count: 0 };

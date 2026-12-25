@@ -28,6 +28,7 @@
     <Compile Include="../../Services/JsonStorage.Recovery.cs" Link="Production/JsonStorage.Recovery.cs" />
     <Compile Include="../../Services/LogService.cs" Link="Production/LogService.cs" />
     <Compile Include="../../Services/LocalizationService.cs" Link="Production/LocalizationService.cs" />
+    <Compile Include="../../Models/IntelConnectivity.cs" Link="Production/IntelConnectivity.cs" />
     <Compile Include="../../Models/UpdateItem.cs" Link="Production/UpdateItem.cs" />
     <Compile Include="../../Models/UpdatePlan.cs" Link="Production/UpdatePlan.cs" />
     <Compile Include="../../Models/WinGetScopeBinding.cs" Link="Production/WinGetScopeBinding.cs" />

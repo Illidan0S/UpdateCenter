@@ -55,6 +55,7 @@ namespace UpdateCenter.Services
     // a replacement test of WinGet's real validation, already covered by M5/M6-B offline.
     public static class WinGetService
     {
+        internal static bool RejectedBeforeInstall(ProcessResult result) => NativeBlock.Deny<bool>("native WinGet result");
         internal static bool RequiresFixedInstallerOptions(WinGetScopeBinding? binding) => binding is not null;
         // The linked runner also exposes overloads for injected commands. Even a supplied
         // delegate must never run here. The host records effects through IRunnerEffects only.
@@ -81,14 +82,37 @@ namespace UpdateCenter.Services
         public static ItemRunResult InstallDriver(PlanItem item, Action<int, string> progress) =>
             NativeBlock.Deny<ItemRunResult>("WUA EULA / download / installation");
     }
+    internal static class RealtekEthernetProfile
+    {
+        internal const string Kind = "cab-realtek-8125-v1";
+        internal static string InfHash => NativeBlock.Deny<string>("official Realtek identity");
+    }
+    internal static class IntelEthernetProfile
+    {
+        internal static string? ActiveInfHash(PlanItem item) => NativeBlock.Deny<string>("official Ethernet identity");
+    }
+    internal static class OfficialExeProfile
+    {
+        internal static bool IsExe(string? kind) => kind is "exe-net-v1" or IntelConnectivity.Bluetooth;
+        internal static string Notice => NativeBlock.Deny<string>("official EXE consent");
+        internal static string? InfDigest(PlanItem item) => NativeBlock.Deny<string>("official EXE identity");
+    }
     public static class OfficialDriverPackageService
     {
         public static void ValidatePlan(PlanItem item) => NativeBlock.Deny<int>("external INF packages are unsupported");
-        public static ItemRunResult Install(PlanItem item, Action<int, string> progress) =>
+        public static void ValidateBeforeConsent(IReadOnlyList<PlanItem> items, CancellationToken token, bool interactivePipe)
+        {
+            if (items.Any(x => x.DriverInstallMode == DriverInstallModes.OfficialInfPackage))
+                NativeBlock.Deny<int>("driver inventory");
+        }
+        internal static ItemRunResult Install(PlanItem item, Action<int, string> progress,
+            CancellationToken token = default, Action? beforeDispatch = null, PipeRunnerConsent? channel = null) =>
             NativeBlock.Deny<ItemRunResult>("driver download / installation");
     }
     public static class WinGetApplicabilityStore
-    { public static bool RecordNotApplicable(PlanItem item) => NativeBlock.Deny<bool>("native applicability persistence"); }
+    {
+        internal static bool RecordHashMismatch(PlanItem item) => NativeBlock.Deny<bool>("native hash persistence");
+        public static bool RecordNotApplicable(PlanItem item) => NativeBlock.Deny<bool>("native applicability persistence"); }
     public static class PreflightService
     {
         public static bool ShouldCreateRestorePoint(IEnumerable<UpdateItem> items, AppSettings settings) =>

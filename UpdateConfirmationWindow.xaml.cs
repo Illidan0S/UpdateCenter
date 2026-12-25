@@ -27,6 +27,9 @@ public partial class UpdateConfirmationWindow : Window
         if (hints is not null && (hints.Count != frozen.Length || frozen.Any(item => hints.Count(hint => hint.Matches(item)) != 1)))
             throw UnifiedConsentGate.RestartRequired();
         var rows = frozen.Select(item => InstallationSummaryRow.From(item, hints?.Single(hint => hint.Matches(item)))).ToArray();
+        // Estimate ordinary two-line rows only. FitToOwner still caps the request
+        // at the actual owner and work area. Wrapped content scrolls in the grid.
+        Height = Math.Clamp(284 + 46d * rows.Length, Height, 1250);
         // The remote/preliminary risk controls are not part of the local dialog.
         ((System.Windows.Controls.Panel)RiskConfirmationPanel.Parent).Children.Remove(RiskConfirmationPanel);
         SummaryText.Text = LocalizationService.Text($"{rows.Length} aggiornamenti selezionati", $"{rows.Length} updates selected");
@@ -34,8 +37,7 @@ public partial class UpdateConfirmationWindow : Window
         ImportantCountText.Text = rows.Count(row => row.IsImportant).ToString();
         SoftwareCountText.Text = frozen.Count(item => item.Kind is nameof(UpdateKind.Software) or nameof(UpdateKind.Runtime)).ToString();
         DriverCountText.Text = frozen.Count(item => item.Kind == nameof(UpdateKind.Driver)).ToString();
-        ConfirmationPurposeText.Text = LocalizationService.Text("Controlla gli aggiornamenti, poi conferma per avviare l'installazione.",
-            "Review the updates, then confirm to start installation.");
+        ConfirmationPurposeText.Visibility = Visibility.Collapsed;
         PowerStatusText.Text = preflight.PowerStatus;
         DiskStatusText.Text = preflight.DiskStatus;
         RestorePointPanel.Visibility = plans.Any(plan => plan.CreateRestorePoint) ? Visibility.Visible : Visibility.Collapsed;
@@ -56,7 +58,7 @@ public partial class UpdateConfirmationWindow : Window
         ItemsGrid.Columns.Add(new System.Windows.Controls.DataGridTemplateColumn
         {
             Header = LocalizationService.Text("Programma", "App"), CellTemplate = (DataTemplate)ItemsGrid.FindResource("InstallationProgramCell"),
-            Width = new System.Windows.Controls.DataGridLength(2, System.Windows.Controls.DataGridLengthUnitType.Star), MinWidth = 150
+            Width = new System.Windows.Controls.DataGridLength(2.4, System.Windows.Controls.DataGridLengthUnitType.Star), MinWidth = 150
         });
         foreach (var (header, binding) in new[] {
             (LocalizationService.Text("Versione attuale", "Current version"), "InstalledVersion"),
@@ -64,7 +66,7 @@ public partial class UpdateConfirmationWindow : Window
             ItemsGrid.Columns.Add(new System.Windows.Controls.DataGridTextColumn { Header = header,
                 Binding = new System.Windows.Data.Binding(binding),
                 Width = new System.Windows.Controls.DataGridLength(1, System.Windows.Controls.DataGridLengthUnitType.Star), MinWidth = 85,
-                ElementStyle = (Style)ItemsGrid.FindResource("OperationsText") });
+                ElementStyle = (Style)ItemsGrid.FindResource("VersionText") });
         ItemsGrid.ItemsSource = rows;
         ConfirmButton.IsEnabled = _preflightCanContinue;
         ConfirmButton.Content = _preflightCanContinue ? LocalizationService.Text("Conferma e aggiorna", "Confirm and update")
@@ -181,8 +183,39 @@ public partial class UpdateConfirmationWindow : Window
         }
     }
 
-    private void ItemsGrid_PreviewMouseWheel(object sender, MouseWheelEventArgs e) =>
-        DialogGridScroll.ForwardAtBoundary(ItemsGrid, ContentScrollViewer, e);
+    private bool? _showChecks;
+
+    private void ReviewSizeChanged(object sender, SizeChangedEventArgs e) => ArrangeReview();
+
+    private void ReviewToggle_Click(object sender, RoutedEventArgs e)
+    {
+        _showChecks = ChecksViewport.Visibility != Visibility.Visible;
+        ArrangeReview();
+    }
+
+    private void ArrangeReview()
+    {
+        // Keep enough room for column headings and several rows. When checks
+        // are longer, display them and the virtualized grid one at a time.
+        // Hidden retains measurement so resizing can restore the inline layout.
+        var wideFooter = ReviewBody.ActualWidth >= 640;
+        System.Windows.Controls.Grid.SetRow(DialogActions, wideFooter ? 0 : 1);
+        System.Windows.Controls.Grid.SetColumn(DialogActions, wideFooter ? 1 : 0);
+        DialogActions.Margin = wideFooter ? new Thickness(12, 0, 0, 0) : new Thickness(0, 5, 0, 0);
+        var separate = ReviewBody.ActualHeight < ReviewSummary.DesiredSize.Height + 225;
+        var hasNotices = BlockingPanel.Visibility == Visibility.Visible ||
+            WarningsPanel.Visibility == Visibility.Visible || RiskConfirmationPanel.Visibility == Visibility.Visible ||
+            RestorePointPanel.Visibility == Visibility.Visible;
+        var checksFirst = _showChecks ?? hasNotices;
+        ReviewToggle.Visibility = separate ? Visibility.Visible : Visibility.Collapsed;
+        ReviewToggle.Content = checksFirst
+            ? LocalizationService.Text("Mostra elenco", "Show list")
+            : LocalizationService.Text("Controlli e avvisi", "Checks and warnings");
+        System.Windows.Controls.Grid.SetRow(ChecksViewport, separate ? 2 : 1);
+        ChecksViewport.Visibility = !separate || checksFirst ? Visibility.Visible : Visibility.Hidden;
+        ChecksViewport.Focusable = separate;
+        ItemsGridBorder.Visibility = separate && checksFirst ? Visibility.Hidden : Visibility.Visible;
+    }
 
     private void TitleBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {

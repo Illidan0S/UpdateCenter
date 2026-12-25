@@ -40,6 +40,23 @@ internal sealed record InstallationSummaryRow(string Name, string InstalledVersi
         if (hint is not null && !hint.Matches(frozen)) throw UnifiedConsentGate.RestartRequired();
         var item = frozen.ToPlanItem();
         var warnings = new List<string>();
+        if (IntelWifiRelease.Notice(item) is { } notice) warnings.Add(notice);
+        if (IntelConnectivity.PackageNotice(item.DriverPackageType) is { } packageNotice) warnings.Add(packageNotice);
+        if (OfficialExeProfile.IsExe(item.DriverPackageType)) warnings.Add(OfficialExeProfile.Notice);
+        if (item.DriverInstallMode == DriverInstallModes.OfficialInfPackage)
+            warnings.Add(item.DriverPackageType == IntelConnectivity.Bluetooth ? IntelConnectivity.DisconnectWarning :
+                LocalizationService.Text(
+                "La scheda di rete potrebbe disconnettersi. Prima di procedere assicurati di poter ripristinare la connessione.",
+                "The network adapter may disconnect. Make sure you can restore connectivity before continuing."));
+        if (item.DriverInstallMode == DriverInstallModes.OfficialInfPackage &&
+            item.DriverPackageType is IntelWifiRelease.Kind or IntelConnectivity.Ethernet or RealtekEthernetProfile.Kind)
+            warnings.Add(LocalizationService.Text(
+                "Prova sperimentale. Servono alimentazione di rete e una seconda connessione. Prima dell’installazione verrà verificato un backup locale. Il recupero è manuale e potrebbe non riuscire.",
+                "Experimental trial. AC power and a second connection are required. A local backup will be verified before installation. Recovery is manual and may fail."));
+        if (item.DriverPackageType == RealtekEthernetProfile.Kind)
+            warnings.Add(LocalizationService.Text(
+                "Realtek Ethernet · Catalogo Microsoft Update. L’aggiornamento può interrompere la connessione via cavo.",
+                "Realtek Ethernet · Microsoft Update Catalog. The update may interrupt your wired connection."));
         if (item.RemovalManifestSha256.Length > 0 || item.WinGetBinding?.Safety == "RemovesPreviousVersion" || hint?.RemovesPreviousVersion == true)
             warnings.Add(LocalizationService.Text(
                 "La versione attuale verrà rimossa prima dell'installazione. Se l'aggiornamento fallisce, potrebbe servire reinstallare il programma.",

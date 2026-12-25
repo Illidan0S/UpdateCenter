@@ -193,9 +193,8 @@ internal static class InstallationSafetyTests
 
     private static void WuaFreshInstalledEvidence()
     {
-        var env = new M5WuaSession { ReturnFresh = true };
-        env.Fresh.IsInstalled = true;
-        var result = WindowsUpdateService.InstallDriver(env.Plan(), null, env.Create);
+        var env = WuaReadbackTests.Session();
+        var result = WuaReadbackTests.Simulate(env);
         Check(result.Success && result.Verified && !env.Before.IsInstalled, "Fresh installed target not verified independently of stale object");
         Check(env.Criteria.Count == 2 && env.Criteria[1].Contains("IsInstalled=1", StringComparison.Ordinal) &&
             env.Criteria[1].Contains("RevisionNumber=4", StringComparison.Ordinal) &&
@@ -213,8 +212,10 @@ internal static class InstallationSafetyTests
     {
         foreach (var success in new[] { true, false })
         {
-            var env = new M5WuaSession { Reboot = true, InstallCode = success ? 2 : 4, InstallItemCode = success ? 2 : 4 };
-            var result = WindowsUpdateService.InstallDriver(env.Plan(), null, env.Create);
+            var env = WuaReadbackTests.Session();
+            env.Reboot = true;
+            env.InstallCode = env.InstallItemCode = success ? 2 : 4;
+            var result = WuaReadbackTests.Simulate(env);
             Check(result.Success == success && result.RestartRequired && !result.Verified &&
                 result.VerificationStatus == UpdateVerificationStatuses.PendingRestart, "Reboot masked installation failure or invented verification");
         }
@@ -277,6 +278,7 @@ internal static class InstallationSafetyTests
 
 public sealed class M5WuaOffer
 {
+    public DateTime DriverVerDate { get; set; }
     public FakeUpdateIdentity Identity { get; } = new();
     public string Title { get; set; } = "Contoso Display 2.0";
     public string DriverClass { get; set; } = "Display";
@@ -296,6 +298,7 @@ public sealed class M5WuaSession
     public int SearchCode { get; set; } = 2;
     public int VerificationCode { get; set; } = 2;
     public bool ReturnFresh { get; set; }
+    public bool DuplicateFresh { get; set; }
     public int DownloadCode { get; set; } = 2;
     public int DownloadItemCode { get; set; } = 2;
     public int DownloadHResult { get; set; }
@@ -303,6 +306,10 @@ public sealed class M5WuaSession
     public int InstallItemCode { get; set; } = 2;
     public int InstallHResult { get; set; }
     public bool Reboot { get; set; }
+    public bool RequiresRestartBefore { get; set; }
+    public bool Busy { get; set; }
+    public bool UnsupportedQuiet { get; set; }
+    public bool QuietObserved { get; set; }
     public int DownloadCalls { get; set; }
     public int InstallCalls { get; set; }
     public List<string> Criteria { get; } = [];
@@ -328,7 +335,8 @@ public sealed class M5WuaSession
         if (!Online || IncludePotentiallySupersededUpdates || ServerSelection != 3 || ServiceID != "7971f918-a847-4430-9279-4a52d1efe18d")
             throw new InvalidOperationException("Approved WUA source/options changed");
         Criteria.Add(criteria);
-        return Criteria.Count == 1 ? new(SearchCode, [Before]) : new(VerificationCode, ReturnFresh ? [Fresh] : []);
+        return Criteria.Count == 1 ? new(SearchCode, [Before]) :
+            new(VerificationCode, DuplicateFresh ? [Fresh, Fresh] : ReturnFresh ? [Fresh] : []);
     }
     public M5WuaExecutor CreateUpdateDownloader() => new(this);
     public M5WuaExecutor CreateUpdateInstaller() => new(this);
@@ -347,9 +355,20 @@ public sealed class M5WuaSearch(int code, M5WuaOffer[] offers)
 }
 public sealed class M5WuaExecutor(M5WuaSession env)
 {
+    private bool quiet;
+    public bool ForceQuiet { get=>quiet; set=>quiet=value && !env.UnsupportedQuiet; }
+    public bool AllowSourcePrompts { get; set; }=true;
+    public bool IsForced { get; set; }
+    public bool IsBusy => env.Busy;
+    public bool RebootRequiredBeforeInstallation => env.RequiresRestartBefore;
     public object? Updates { get; set; }
     public M5WuaOperation Download() { env.DownloadCalls++; return new(env.DownloadCode, env.DownloadItemCode, env.DownloadHResult, false); }
-    public M5WuaOperation Install() { env.InstallCalls++; return new(env.InstallCode, env.InstallItemCode, env.InstallHResult, env.Reboot); }
+    public M5WuaOperation Install()
+    {
+        env.InstallCalls++;
+        env.QuietObserved=ForceQuiet && !AllowSourcePrompts && !IsForced;
+        return new(env.InstallCode, env.InstallItemCode, env.InstallHResult, env.Reboot);
+    }
 }
 public sealed class M5WuaOperation(int code, int itemCode, int hresult, bool reboot)
 {

@@ -35,10 +35,13 @@ internal sealed class RunnerPlanSnapshot
             throw Invalid();
         Items = Array.AsReadOnly(plan.Items.Select(item => new RunnerPlanItem(item)).ToArray());
         var identities = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var adapters = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var frozen in Items)
         {
             var item = frozen.ToPlanItem();
             ValidateItem(item, requireAdministrator);
+            if (item.DriverInstallMode == DriverInstallModes.OfficialInfPackage &&
+                !adapters.Add(item.DriverDeviceId)) throw Invalid();
             if (interactive && WinGetService.RequiresFixedInstallerOptions(item.WinGetBinding)) throw Invalid();
             if (!identities.Add(item.Kind + "\u001f" + item.Id)) throw Invalid();
         }

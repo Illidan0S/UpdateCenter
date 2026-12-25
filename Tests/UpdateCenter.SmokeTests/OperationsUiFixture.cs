@@ -11,7 +11,7 @@ internal static class OperationsUiFixture
         Invoke(vm, "ClearUpdates");
         vm.DriverInventory.Clear(); vm.DriverProblems.Clear(); vm.VendorTools.Clear(); vm.History.Clear();
         vm.SearchText = ""; vm.UpdateTypeFilter = "Tutti";
-        vm.DriverSearchText = ""; vm.DriverInventoryFilter = "Tutti";
+        vm.DriverSearchText = ""; vm.DriverInventoryFilter = "Tutti"; vm.DriverStatusFilter = "Tutti";
         var items = Enumerable.Range(0, count).Select(i => new UpdateItem
         {
             Id = $"QA.NotARealPackage.{i}",
@@ -35,7 +35,9 @@ internal static class OperationsUiFixture
             {
                 DeviceName = $"QA {i:0000} · Device with a long descriptive name — controller and chipset interface",
                 Provider = "QA vendor", DeviceClass = i % 2 == 0 ? "System" : "Display",
-                DeviceId = $"QA\\DEVICE_{i}", InstalledVersion = "10.20.300.4000",
+                DeviceId = i switch { 0 => @"QA\SEARCH", 1 => @"QA\REPAIR", 2 => @"QA\DISABLED", _ => $@"QA\DEVICE_{i}" },
+                DeviceErrorCode = i switch { 0 => 28, 1 => 10, _ => 0 },
+                InstalledVersion = "10.20.300.4000",
                 DriverDate = new DateTime(2026, 10, 1), IsProcessorOrChipset = i % 2 == 0,
                 HasUpdate = i % 3 == 0, AvailableVersion = "11.30.400.5000", AvailableSource = "Windows Update"
             });

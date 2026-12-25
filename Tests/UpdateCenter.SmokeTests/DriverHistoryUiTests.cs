@@ -24,7 +24,7 @@ internal static class DriverHistoryUiTests
         var thread = new Thread(() => { try { Verify(drivers); } catch (Exception ex) { failure = ex; } });
         thread.SetApartmentState(ApartmentState.STA); thread.Start(); thread.Join();
         if (failure is not null) ExceptionDispatchInfo.Capture(failure).Throw();
-        Console.WriteLine(drivers ? "PASS driver page: one vertical viewport, scrolling header, wheel/page/scrollbar commands, 500 rows with bounded realization, sorting/filtering/selection, empty state, IT/EN light/dark 720x500 and 1240x790."
+        Console.WriteLine(drivers ? "PASS driver page: one vertical viewport, fixed header, wheel/page/scrollbar commands, 500 rows with bounded realization, sorting/filtering/selection, empty state, IT/EN light/dark 720x500 and 1240x790."
             : "PASS history details: UIA click, short/long/empty/multiline/diagnostics, selectable text, keyboard scroll, Escape/focus, close, recycling/sort/navigation, IT/EN light/dark 720x500 and 1240x790.");
     }
 
@@ -69,16 +69,11 @@ internal static class DriverHistoryUiTests
         var scrollers = Visuals<ScrollViewer>(page).Where(s => s.ScrollableHeight > 0 && s.VerticalScrollBarVisibility != ScrollBarVisibility.Disabled).ToArray();
         Check(scrollers.Length == 1, $"Expected one active vertical scroller, found {scrollers.Length}.");
         var scroll = scrollers.Single(); scroll.ScrollToTop(); Pump(window);
-        VerifyDriverSectionWheel(window, vm, scroll);
-        scroll.ScrollToTop(); Pump(window);
         var y = header.TransformToAncestor(page).Transform(new Point()).Y;
-        scroll.ScrollToVerticalOffset(100); Pump(window);
-        Check(header.TransformToAncestor(page).Transform(new Point()).Y < y - 50, "Page heading remains fixed while inventory scrolls.");
-        scroll.ScrollToTop(); Pump(window);
-        page.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice, 0, -120) { RoutedEvent = Mouse.MouseWheelEvent }); Pump(window);
-        // Route from content as actual wheel input does, never from an unrelated parent.
-        header.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice, 0, -120) { RoutedEvent = Mouse.MouseWheelEvent }); Pump(window);
-        Check(scroll.VerticalOffset > 0, "Wheel over the heading cannot scroll the page.");
+        Wheel(Visuals<DataGridRow>(grid).First(r => r.IsVisible), -120); Pump(window);
+        Check(scroll.VerticalOffset > 0, "Inventory wheel failed.");
+        Check(Math.Abs(header.TransformToAncestor(page).Transform(new Point()).Y - y) < 1,
+            "The driver summary should stay in view when the inventory scrolls.");
         scroll.PageDown(); Pump(window); var offset = scroll.VerticalOffset;
         scroll.PageUp(); Pump(window); Check(scroll.VerticalOffset < offset, "PageUp cannot return toward the header.");
         var scrollbar = (ScrollBar)scroll.Template.FindName("PART_VerticalScrollBar", scroll);
@@ -110,7 +105,7 @@ internal static class DriverHistoryUiTests
         grid.Items.SortDescriptions.Add(new SortDescription("DeviceName", ListSortDirection.Descending)); Pump(window);
         Check(ReferenceEquals(grid.Items[0], vm.DriverInventory[^1]), "Sorting no longer orders drivers.");
         grid.Items.SortDescriptions.Clear();
-        scroll.ScrollToVerticalOffset(((FrameworkElement)window.FindName("DriversContent")).ActualHeight); Pump(window);
+        scroll.ScrollToTop(); Pump(window);
         var columnHeader = Visuals<DataGridColumnHeader>(grid).First(h => h.IsVisible && ReferenceEquals(h.Column, grid.Columns[0]));
         var beforeHeaderWheel = scroll.VerticalOffset;
         columnHeader.RaiseEvent(new MouseWheelEventArgs(Mouse.PrimaryDevice, 0, -120) { RoutedEvent = Mouse.MouseWheelEvent }); Pump(window);
@@ -126,56 +121,6 @@ internal static class DriverHistoryUiTests
         Check(header.DataContext == vm, "Driver header lost its ViewModel after regrouping.");
         var bounds = header.TransformToAncestor(page).TransformBounds(new Rect(header.RenderSize));
         Check(bounds.Width <= page.ActualWidth && bounds.Left >= -1, "Driver header exceeds the page width.");
-    }
-
-    private static void VerifyDriverSectionWheel(MainWindow window, MainViewModel vm, ScrollViewer pageScroll)
-    {
-        var problems = (DataGrid)window.FindName("DriverProblemsGrid");
-        var vendors = (ScrollViewer)window.FindName("DriverVendorScrollViewer");
-        while (vm.VendorTools.Count < 7)
-            vm.VendorTools.Add(new VendorSupportItem { Name = "QA official support " + vm.VendorTools.Count,
-                Description = "Synthetic support card, never launched.", Url = "https://example.invalid/qa/support" });
-        var savedProblems = vm.DriverProblems.ToArray();
-        foreach (var empty in new[] { true, false })
-        {
-            vm.DriverProblems.Clear();
-            if (!empty) foreach (var problem in savedProblems) vm.DriverProblems.Add(problem);
-            pageScroll.ScrollToTop(); Pump(window);
-            var problemHeader = Visuals<DataGridColumnHeader>(problems).First(h => h.Column == problems.Columns[0]);
-            VerifyWheel(problemHeader, "diagnostic header, empty=" + empty);
-            if (!empty) VerifyWheel(Visuals<DataGridCell>(problems).First(), "diagnostic cell");
-            VerifyWheel(vendors, "official support strip");
-            VerifyWheel(Visuals<TextBlock>(vendors).First(t => t.Text == vm.VendorTools[0].Name), "support card text");
-            VerifyWheel(Visuals<Button>(vendors).First(b => b.DataContext is VendorSupportItem), "support card button");
-        }
-        Check(vendors.ScrollableWidth > 0, "Seven support cards have no horizontal scrolling path.");
-        var horizontalBar = (ScrollBar)vendors.Template.FindName("PART_HorizontalScrollBar", vendors);
-        var verticalBefore = pageScroll.VerticalOffset;
-        ScrollBar.ScrollToRightEndCommand.Execute(null, horizontalBar); Pump(window);
-        Check(vendors.HorizontalOffset > 0 && Math.Abs(pageScroll.VerticalOffset - verticalBefore) < 1,
-            "Horizontal support scrollbar is broken or moves the page vertically.");
-        vendors.ScrollToLeftEnd(); Pump(window);
-
-        void VerifyWheel(UIElement target, string label)
-        {
-            foreach (var delta in new[] { -120, 120 })
-            {
-                // Place each target inside the viewport, with room to scroll both ways.
-                var position = target.TransformToAncestor(pageScroll).Transform(new Point());
-                pageScroll.ScrollToVerticalOffset(pageScroll.VerticalOffset + position.Y - 100); Pump(window);
-                var before = pageScroll.VerticalOffset;
-                Wheel(pageScroll, delta); Pump(window);
-                var expected = pageScroll.VerticalOffset - before;
-                Check(Math.Abs(expected) > 0, "Fixture has no vertical scroll room for " + label);
-                pageScroll.ScrollToVerticalOffset(before); Pump(window);
-                var horizontalBefore = vendors.HorizontalOffset;
-                Wheel(target, delta); Pump(window);
-                Check(Math.Abs(pageScroll.VerticalOffset - before - expected) < 1,
-                    $"Wheel over {label} was swallowed or scrolled twice (delta={delta}, before={before}, expected={expected}, actual={pageScroll.VerticalOffset - before}, width={window.Width}, modifiers={Keyboard.Modifiers}).");
-                Check(Math.Abs(vendors.HorizontalOffset - horizontalBefore) < 1,
-                    "Vertical wheel unexpectedly scrolled official support horizontally.");
-            }
-        }
     }
 
     private static void Wheel(UIElement target, int delta)

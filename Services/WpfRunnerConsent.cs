@@ -199,6 +199,29 @@ internal static class RunnerConsentPresentation
             }
             if (item.DriverInstallMode == DriverInstallModes.OfficialInfPackage)
             {
+                text.AppendLine(item.DriverPackageType == IntelConnectivity.Bluetooth ? IntelConnectivity.DisconnectWarning :
+                    T("La scheda di rete potrebbe disconnettersi. Verifica di poter ripristinare la connessione.",
+                    "The network adapter may disconnect. Make sure you can restore connectivity."));
+                if (IntelWifiRelease.Notice(item) is { } notice) text.AppendLine(notice);
+                if (IntelConnectivity.PackageNotice(item.DriverPackageType) is { } packageNotice) text.AppendLine(packageNotice);
+                if (OfficialExeProfile.IsExe(item.DriverPackageType))
+                {
+                    text.AppendLine(OfficialExeProfile.Notice);
+                    text.AppendLine($"INF SHA-256: {OfficialExeProfile.InfDigest(item)}");
+                    text.AppendLine($"{T("Istanza", "Instance")}: {item.DriverDeviceId}");
+                }
+                else if (item.DriverPackageType == RealtekEthernetProfile.Kind)
+                {
+                    text.AppendLine($"INF SHA-256: {RealtekEthernetProfile.InfHash}");
+                    text.AppendLine($"{T("Istanza", "Instance")}: {item.DriverDeviceId}");
+                    text.AppendLine(T("Realtek Ethernet. Servono un backup verificato e una seconda connessione. Il recupero manuale può fallire.",
+                        "Realtek Ethernet. A verified backup and a second connection are required. Manual recovery may fail."));
+                }
+                else if (item.DriverPackageType == IntelConnectivity.Ethernet)
+                {
+                    text.AppendLine($"INF SHA-256: {IntelEthernetProfile.ActiveInfHash(item)}");
+                    text.AppendLine($"{T("Istanza", "Instance")}: {item.DriverDeviceId}");
+                }
                 text.AppendLine($"Vendor: {item.Vendor}; {item.DriverPackageType}");
                 text.AppendLine($"{T("Pagina ufficiale", "Official page")}: {item.OfficialReleasePageUrl}");
                 text.AppendLine($"Download: {item.OfficialDownloadUrl}");

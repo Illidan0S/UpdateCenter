@@ -165,6 +165,7 @@ internal sealed partial class WinGetScopeGuard
                     "The MSI product code changes and replacement of just this installation is unproven."));
             return (null, UnprovenRecipe());
         }
+        if (LocaleRejection(metadata, identity) is { } localeReason) return (null, localeReason);
         var recipes = metadata.DispatchRecipes(identity.Scope, selected.Type, identity.Architecture);
         // A same-scope selector identifies the registered app; the installer must also bind to its product key.
         if (recipes.Length == 0 || recipes.Any(r => r.HasDependencies || r.Scope != identity.Scope || r.Type != selected.Type ||

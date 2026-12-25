@@ -34,7 +34,21 @@ PUBLIC_210 = {
     "UpdateCenter-Setup-v2.1.0.exe.sha256": "8df01912e95d2a20b62064aa0e2a30e208b07e08383b85ab00f60ff0504ee192",
     "UpdateCenter-v2.1.0-update.json": "dc0080a787984791e10f130461279cd438d91d890c5bd62c2e37b7d5063a5b96",
 }
-PUBLISHED = {"2.0.0": PUBLIC, "2.0.2": PUBLIC_202, "2.1.0": PUBLIC_210}
+PUBLIC_211 = {
+    "UpdateCenter-Setup-v2.1.1.exe": "a02585ca9ee3c241e3e92b489e3a9753024cb7ccc066de9fb09f8e5d5e7a7e72",
+    "UpdateCenter-Setup-v2.1.1.exe.sha256": "6a69c60f9c97d88c0cfe3184c5d16204a9d02076eea2c5b004ee2169dfa4be09",
+    "UpdateCenter-v2.1.1-Portable.exe": "772fc7e7d39deafc4d7bd058c4c79963c861c2e520d000113b4d3fc2115fd105",
+    "UpdateCenter-v2.1.1-Portable.exe.sha256": "aedf0e6de6eadbf3bad8961853329caa6d34989473a6743090028ca23af071ca",
+    "UpdateCenter-v2.1.1-update.json": "faed9d28e678dd5fcb0890976614afca81bc0e81fd604d34da8b805be2f087be",
+}
+PUBLISHED = {"2.0.0": PUBLIC, "2.0.2": PUBLIC_202, "2.1.0": PUBLIC_210, "2.1.1": PUBLIC_211}
+PREDECESSORS = {
+    "2.0.0": (),
+    "2.0.2": ("2.0.0",),
+    "2.1.0": ("2.0.0", "2.0.2"),
+    "2.1.1": ("2.0.0", "2.0.2", "2.1.0"),
+    "2.1.2": ("2.0.2", "2.1.0", "2.1.1"),
+}
 BUNDLE_SIGNATURE = bytes.fromhex(
     "8b1202b96a612038727b930214d7a03213f5b9e6efae3318ee3b2dce24b36aae"
 )
@@ -157,12 +171,10 @@ def check_setup_identity(setup, version):
             raise ValueError("Unexpected product name, version or AppId in compiled Setup")
         offset += 4 + len(expected)
     required = [r"{localappdata}\Programs\UpdateCenter", "/SELFUPDATE"]
-    if version != "2.0.0":
-        required.append(PUBLIC[PORTABLE].upper())
-    if version in ("2.1.0", "2.1.1"):
-        required.append(PUBLIC_202["UpdateCenter-v2.0.2-Portable.exe"].upper())
-    if version == "2.1.1":
-        required.append(PUBLIC_210["UpdateCenter-v2.1.0-Portable.exe"].upper())
+    # The compiled script shares constants with older branches. The 5.1
+    # predicate tests additionally check rejection of excluded predecessors.
+    for previous in PREDECESSORS[version]:
+        required.append(PUBLISHED[previous][f"UpdateCenter-v{previous}-Portable.exe"].upper())
     if any(value.encode("utf-16le") not in data for value in required):
         raise ValueError("Missing destination, self-update switch or predecessor pin in compiled Setup")
     print(f"PASS CompiledSetupIdentity {version} AppId={app_id[1:]} default={required[0]} pins={len(required)-2}")
@@ -186,11 +198,13 @@ def main():
     parser.add_argument("public", type=Path)
     parser.add_argument("--version", required=True, choices=PUBLISHED)
     parser.add_argument("--output", type=Path)
-    parser.add_argument("--target", choices=("2.1.0", "2.1.1"))
+    parser.add_argument("--target", choices=("2.1.0", "2.1.1", "2.1.2"))
     parser.add_argument("--candidate", type=Path)
     parser.add_argument("--smoke", type=Path)
     args = parser.parse_args()
     version = args.version
+    if args.target and version not in PREDECESSORS[args.target]:
+        parser.error(f"Unsupported migration from {version} to {args.target}")
     assets = verify_public(args.public, version)
     if not args.output:
         if args.target or args.candidate or args.smoke:

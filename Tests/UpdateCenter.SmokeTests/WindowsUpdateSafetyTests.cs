@@ -44,11 +44,18 @@ internal static class WindowsUpdateSafetyTests
                 $"{name}: install phase={result.Phase}, EULA={driver.EulaCalls}, collections={session.CollectionCalls}, downloaders={session.DownloaderCalls}, installers={session.InstallerCalls}");
         }
 
-        var allowed = new FakeDriverOffer();
+        var allowed = new FakeDriverOffer { DriverHardwareID = @"PCI\VEN_1234&DEV_5678&SUBSYS_11223344&REV_01" };
         var safeSession = new FakeUpdateSession(allowed);
-        var inventory = new DriverInventoryItem { DeviceName = "Contoso Video", DeviceId = allowed.DriverHardwareID };
+        var inventory = new DriverInventoryItem { DeviceName = "Contoso Video", DeviceClass = "Display",
+            DeviceId = allowed.DriverHardwareID + @"\QA", HardwareIds = [allowed.DriverHardwareID] };
         Check(WindowsUpdateService.ScanDrivers(default, [inventory], safeSession.Create).Updates.Single().WindowsUpdateId ==
             allowed.Identity.UpdateID && inventory.HasUpdate, "A specific display update should remain available");
+        var namesake = new DriverInventoryItem { DeviceName = allowed.DriverModel, DeviceClass = "Display",
+            DeviceId = @"PCI\VEN_1234&DEV_7654\OTHER", HardwareIds = [@"PCI\VEN_1234&DEV_7654"] };
+        var otherSession = new FakeUpdateSession(allowed);
+        var other = WindowsUpdateService.ScanDrivers(default, [namesake], otherSession.Create);
+        Check(other.Updates.Count == 1 && !namesake.HasUpdate && other.Updates[0].AvailableVersion == "—",
+            "A name match or driver date was promoted to exact evidence");
         var safeResult = WindowsUpdateService.InstallDriver(new PlanItem
         {
             WindowsUpdateId = allowed.Identity.UpdateID, WindowsUpdateRevision = 4

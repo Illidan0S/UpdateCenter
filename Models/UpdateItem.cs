@@ -117,6 +117,10 @@ public sealed class UpdateItem : INotifyPropertyChanged
             OnPropertyChanged(nameof(CanRetry));
         }
     }
+    // Scan-only evidence. Never added to the WUA plan, network protocol or persisted DTO.
+    internal string? WindowsDriverHardwareId { get; init; }
+    internal string? WindowsDriverClass { get; init; }
+    internal bool IsVendorDriver => Kind == UpdateKind.Driver && DriverInstallMode == DriverInstallModes.OfficialInfPackage;
     public string? WindowsUpdateId { get; init; }
     public int WindowsUpdateRevision { get; init; }
     public int WindowsUpdateServerSelection { get; init; }
@@ -151,6 +155,12 @@ public sealed class UpdateItem : INotifyPropertyChanged
         ? UpdateCenter.Services.LocalizationService.Text(
             "Questo elemento non è selezionabile in UpdateCenter. Consulta la colonna Stato per i dettagli.",
             "This item cannot be selected in UpdateCenter. See the Status column for details.")
+        : IsVendorDriver && DriverPackageType == IntelConnectivity.Bluetooth
+        ? IntelConnectivity.DisconnectWarning
+        : IsVendorDriver
+        ? UpdateCenter.Services.LocalizationService.Text(
+            "Driver del produttore. Selezionalo singolarmente su questo PC. La rete potrebbe disconnettersi.",
+            "Manufacturer driver. Select it individually on this PC. The network may disconnect.")
         : RequiresRiskConfirmation
         ? UpdateCenter.Services.LocalizationService.Text(
             "Questo installer può rimuovere la versione funzionante prima di installare quella nuova. È richiesta una conferma separata.",

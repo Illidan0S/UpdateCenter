@@ -48,6 +48,13 @@ public partial class App : System.Windows.Application
             return;
         }
 
+        if (e.Args.Length > 0 && e.Args[0] == DriverRecovery.Mode)
+        {
+            ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            Shutdown(DriverRecovery.RunAdmin(e.Args));
+            return;
+        }
+
         if (e.Args.Length == 2 &&
             e.Args[0].Equals("--repair-driver-admin", StringComparison.OrdinalIgnoreCase))
         {

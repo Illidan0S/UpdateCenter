@@ -70,6 +70,303 @@ var isolatedDataRoot = Path.GetFullPath(Path.Combine(
     Path.GetTempPath(), "UpdateCenter.SmokeTests", Guid.NewGuid().ToString("N")));
 AppPaths.InitializeRoot(isolatedDataRoot);
 
+if (args.Length != 0 && args[0].StartsWith("--inventory-", StringComparison.Ordinal))
+{
+    try
+    {
+        if (args is ["--inventory-baseline"]) DriverInventoryBaselineTests.Run();
+        else if (args is ["--inventory-support"]) await DriverSupportTests.RunAsync();
+        else if (args is ["--inventory-vendor-actions"]) VendorApplicationsTests.Run();
+        else if (args is ["--inventory-vendor-detect"]) VendorApplicationsTests.DetectOnly();
+        else if (args is ["--inventory-vendor-ui"]) await VendorActionUiTests.RunAsync();
+        else if (args is ["--inventory-vendor-screens"]) await DriverInventoryUiTests.RunAsync(live:true,vendors:true);
+        else if (args is ["--inventory-vendor-open-nvidia"]) await DriverInventoryUiTests.RunAsync(live:true,vendors:true,openNvidia:true);
+        else if (args is ["--inventory-live-pages"]) await DriverSupportTests.LivePagesAsync();
+        else if (args is ["--inventory-support-ui"]) await DriverSupportUiTests.RunAsync();
+        else if (args is ["--inventory-wua-readback"]) WuaReadbackTests.Run();
+        else if (args is ["--inventory-amd-bundle"]) AmdBundleTests.Run();
+        else if (args is ["--inventory-amd-simulation"]) AmdExecutionSimulation.Run();
+        else if (args is ["--inventory-amd-image",var imagePath]) await AmdBundleTests.VerifyImage(imagePath);
+        else if (args is ["--inventory-amd-preview"]) await DriverInventoryUiTests.RunAsync(preview:true);
+        else if (args is ["--inventory-amd-post"]) await DriverInventoryUiTests.RunAsync(live:true,post:true);
+        else if (args is ["--inventory-online"]) await OnlineDiscoveryTests.RunAsync();
+        else if (args is ["--inventory-adapters"])
+        {
+            ChipsetDiscoveryTests.Run();
+            BoardDiscoveryTests.Run();
+            Console.WriteLine("PASS Realtek PCIe, Lenovo OEM, MSI manual, wrong ID, XML, branch, failure and cancellation.");
+        }
+        else if (args is ["--inventory-engine"]) await DriverInventoryEngineTests.RunAsync();
+        else if (args is ["--inventory-ui"]) await DriverInventoryUiTests.RunAsync();
+        else if (args is ["--inventory-live-ui"]) await DriverInventoryUiTests.RunAsync(live:true);
+        else throw new ArgumentException("Expected an isolated driver inventory test.");
+    }
+    catch (Exception ex) { Console.Error.WriteLine($"FAIL {ex}"); Environment.ExitCode = 1; }
+    return;
+}
+
+if (args.Length != 0 && args[0].StartsWith("--board-", StringComparison.Ordinal))
+{
+    try
+    {
+        if (args is ["--board-profile"]) BoardDeviceTests.Profile();
+        else if (args is ["--board-bluetooth", var bluetoothRoot]) BoardDeviceTests.BluetoothFiles(bluetoothRoot);
+        else if (args is ["--board-ui"]) await BoardDeviceTests.PanelAsync();
+        else if (args is ["--board-files", var boardFiles]) BoardDevicePackageTests.Run(boardFiles);
+        else if (args is ["--board-replay", var boardRow, var localBoard])
+            await BoardDeviceTests.ReplayAsync(boardRow,localBoard);
+        else throw new ArgumentException("Unknown offline board test or missing argument.");
+    }
+    catch (Exception ex) { Console.Error.WriteLine($"FAIL {ex}"); Environment.ExitCode = 1; }
+    return;
+}
+
+if (args.Length != 0 && args[0].StartsWith("--chipset-", StringComparison.Ordinal))
+{
+    try
+    {
+        if (args is ["--chipset-profile"]) AmdChipsetTests.Profile();
+        else if (args is ["--chipset-binding"]) AmdChipsetTests.Binding();
+        else if (args is ["--chipset-ui"]) await AmdChipsetTests.PanelAsync();
+        else if (args is ["--chipset-files", var chipsetFiles]) AmdChipsetPackageTests.Run(chipsetFiles);
+        else if (args is ["--chipset-replay", var chipsetRows, var suite, var localChipset])
+            await AmdChipsetTests.ReplayAsync(chipsetRows,suite,localChipset);
+        else throw new ArgumentException("Unknown offline chipset test or missing argument.");
+    }
+    catch (Exception ex) { Console.Error.WriteLine($"FAIL {ex}"); Environment.ExitCode = 1; }
+    return;
+}
+
+if (args.Length != 0 && args[0].StartsWith("--radeon-", StringComparison.Ordinal))
+{
+    try
+    {
+        if (args is ["--radeon-profile"]) AmdDisplayTests.Profile();
+        else if (args is ["--radeon-binding"]) AmdDisplayTests.Binding();
+        else if (args is ["--radeon-ui"]) await AmdDisplayTests.PanelAsync();
+        else if (args is ["--radeon-files", var radeonFiles]) AmdDisplayPackageTests.Run(radeonFiles);
+        else if (args is ["--radeon-replay", var radeonRow, var localFiles])
+            await AmdDisplayTests.ReplayAsync(radeonRow,localFiles);
+        else throw new ArgumentException("Unknown offline Radeon test or missing argument.");
+    }
+    catch (Exception ex) { Console.Error.WriteLine($"FAIL {ex}"); Environment.ExitCode = 1; }
+    return;
+}
+
+if (args.Length != 0 && args[0].StartsWith("--nvidia-", StringComparison.Ordinal))
+{
+    try
+    {
+        if (args is ["--nvidia-profile"]) NvidiaDisplayTests.Profile();
+        else if (args is ["--nvidia-ui"]) await NvidiaDisplayTests.ClickAsync();
+        else if (args is ["--nvidia-files", var exeFile, var extracted]) NvidiaDisplayPackageTests.Run(exeFile, extracted);
+        else if (args is ["--nvidia-replay", var recordPath, var listing, var localExe])
+            await NvidiaDisplayTests.ReplayAsync(recordPath, listing, localExe);
+        else if (args is ["--nvidia-source", var response]) await NvidiaGameReadySourceTests.RunAsync(response);
+        else throw new ArgumentException("Unknown offline NVIDIA test or missing argument.");
+    }
+    catch (Exception ex) { Console.Error.WriteLine($"FAIL {ex}"); Environment.ExitCode = 1; }
+    return;
+}
+
+if (args is ["--realtek-backup-files", var sourceFiles, var targetFiles, var referenceFiles])
+{
+    try { RealtekTrialTests.Files(sourceFiles, targetFiles, referenceFiles); }
+    catch (Exception ex) { Console.Error.WriteLine($"FAIL {ex}"); Environment.ExitCode = 1; }
+    return;
+}
+
+if (args is ["--realtek-cab", var cabPath])
+{
+    try { RealtekCabinetTests.Run(cabPath); }
+    catch (Exception ex) { Console.Error.WriteLine($"FAIL {ex}"); Environment.ExitCode = 1; }
+    return;
+}
+
+if (args is ["--realtek-trial" or "--realtek-unconfigured" or "--realtek-profile"])
+{
+    try
+    {
+        if (args[0] != "--realtek-profile") await RealtekTrialTests.ClickAsync(args[0] == "--realtek-trial");
+        else await RealtekTrialTests.ProfileAsync();
+    }
+    catch (Exception ex) { Console.Error.WriteLine($"FAIL {ex}"); Environment.ExitCode = 1; }
+    return;
+}
+
+if (args is ["--intel-trial" or "--intel-outcomes" or "--intel-unconfigured" or "--driver-binding" or "--driver-extensions"])
+{
+    try
+    {
+        if (args[0] == "--intel-outcomes") IntelTrialTests.Outcomes();
+        else if (args[0] == "--driver-binding") DriverBindingTests.Run();
+        else if (args[0] == "--driver-extensions") DriverExtensionTests.Run();
+        else await IntelTrialTests.EntryAsync(args[0] == "--intel-trial");
+    }
+    catch (Exception ex) { Console.Error.WriteLine($"FAIL {ex}"); Environment.ExitCode = 1; }
+    return;
+}
+
+if (args is ["--driver-experimental" or "--driver-network-guard" or "--driver-backup" or "--driver-restore" or "--driver-safety-layout"])
+{
+    try
+    {
+        if (args[0] == "--driver-network-guard") DriverNetworkGuardTests.Run();
+        else if (args[0] == "--driver-backup") DriverBackupStoreTests.Run();
+        else if (args[0] == "--driver-restore") DriverRestoreTests.Run();
+        else if (args[0] == "--driver-safety-layout") DriverSafetyLayoutTests.Run();
+        else DriverExperimentalTests.Run();
+    }
+    catch (Exception ex) { Console.Error.WriteLine($"FAIL {ex}"); Environment.ExitCode = 1; }
+    return;
+}
+
+if (args.Length == 1 && args[0] is "--driver-feed" or "--driver-exe" or "--driver-feed-recovery")
+{
+    try
+    {
+        if (args[0] == "--driver-feed") await DriverUpdateIntegrationTests.FeedAsync();
+        else if (args[0] == "--driver-feed-recovery") await DriverUpdateIntegrationTests.RecoveryAsync();
+        else DriverUpdateIntegrationTests.Exe();
+    }
+    catch (Exception ex) { Console.Error.WriteLine($"FAIL {ex}"); Environment.ExitCode = 1; }
+    return;
+}
+
+if (args.Length == 1 && args[0] is "--driver-signature" or "--driver-stage")
+{
+    try
+    {
+        if (args[0] == "--driver-signature") SignedDriverCatalogTests.Run();
+        else OfficialExeStageTests.Run();
+    }
+    catch (Exception ex) { Console.Error.WriteLine($"FAIL {ex}"); Environment.ExitCode = 1; }
+    return;
+}
+
+if (args is ["--intel-ethernet-inf"])
+{
+    try { IntelEthernetInfTests.Run(); }
+    catch (Exception ex) { Console.Error.WriteLine($"FAIL {ex}"); Environment.ExitCode = 1; }
+    return;
+}
+
+if (args is ["--intel-bluetooth-real", var bluetoothExe, var bluetoothFiles])
+{
+    try { IntelBluetoothRealTests.Run(bluetoothExe, bluetoothFiles); }
+    catch (Exception ex) { Console.Error.WriteLine($"FAIL {ex}"); Environment.ExitCode = 1; }
+    return;
+}
+
+if (args is ["--intel-wired-real", var wiredArchive])
+{
+    try { IntelWiredRealTests.Run(wiredArchive); }
+    catch (Exception ex) { Console.Error.WriteLine($"FAIL {ex}"); Environment.ExitCode = 1; }
+    return;
+}
+
+if (args is ["--intel-wifi-synthetic"])
+{
+    try { IntelWifiD8Tests.RunSynthetic(); }
+    catch (Exception ex) { Console.Error.WriteLine($"FAIL {ex}"); Environment.ExitCode = 1; }
+    return;
+}
+
+if (args is ["--intel-connectivity"])
+{
+    try { IntelConnectivityTests.Run(); }
+    catch (Exception ex) { Console.Error.WriteLine($"FAIL {ex}"); Environment.ExitCode = 1; }
+    return;
+}
+
+if (args is ["--deferred-driver"])
+{
+    try { await DeferredDriverTests.RunAsync(); }
+    catch (Exception ex) { Console.Error.WriteLine($"FAIL {ex}"); Environment.ExitCode = 1; }
+    return;
+}
+
+if (args is ["--intel-provisioned", var intelFixture])
+{
+    try { await IntelConnectivityTests.ProvisionedAsync(intelFixture); }
+    catch (Exception ex) { Console.Error.WriteLine($"FAIL {ex}"); Environment.ExitCode = 1; }
+    return;
+}
+
+if (args is ["--driver-provisioned", var fixture])
+{
+    try { await DriverUpdateIntegrationTests.ProvisionedAsync(fixture); }
+    catch (Exception ex) { Console.Error.WriteLine($"FAIL {ex}"); Environment.ExitCode = 1; }
+    return;
+}
+
+if (args is ["--confirmation-layout"])
+{
+    try { ConfirmationLayoutTests.Run(); }
+    catch (Exception ex) { Console.Error.WriteLine($"FAIL {ex}"); Environment.ExitCode = 1; }
+    return;
+}
+
+if (args.Length != 0 && args[0] == "--intel-wifi")
+{
+    try
+    {
+        if (args.Length != 2) throw new ArgumentException("Expected a local Intel 24.90.0 archive path");
+        IntelWifiTests.Run(args[1]);
+    }
+    catch (Exception ex) { Console.Error.WriteLine($"FAIL {ex}"); Environment.ExitCode = 1; }
+    return;
+}
+
+if (args is ["--driver-inf"])
+{
+    try { DriverInfTests.Run(); }
+    catch (Exception ex) { Console.Error.WriteLine($"FAIL {ex}"); Environment.ExitCode = 1; }
+    return;
+}
+
+if (args is ["--driver-archive"])
+{
+    try { DriverArchiveTests.Run(); }
+    catch (Exception ex) { Console.Error.WriteLine($"FAIL {ex}"); Environment.ExitCode = 1; }
+    return;
+}
+
+if (args is ["--driver-guides"])
+{
+    try { await DriverGuideTests.RunAsync(); }
+    catch (Exception ex) { Console.Error.WriteLine($"FAIL {ex}"); Environment.ExitCode = 1; }
+    return;
+}
+
+if (args is ["--driver-policy"])
+{
+    try { await DriverPolicyTests.RunAsync(); }
+    catch (Exception ex) { Console.Error.WriteLine($"FAIL {ex}"); Environment.ExitCode = 1; }
+    return;
+}
+
+if (args is ["--winget-rejections"])
+{
+    try { await WinGetRejectionTests.RunAsync(); }
+    catch (Exception ex) { Console.Error.WriteLine($"FAIL {ex}"); Environment.ExitCode = 1; }
+    return;
+}
+
+if (args is ["--winget-locale"])
+{
+    try { await WinGetLocaleTests.RunAsync(); }
+    catch (Exception ex) { Console.Error.WriteLine($"FAIL {ex}"); Environment.ExitCode = 1; }
+    return;
+}
+
+if (args is ["--release-integrity"])
+{
+    try { await ReleaseIntegrityTests.RunAsync(); }
+    catch (Exception ex) { Console.Error.WriteLine($"FAIL {ex}"); Environment.ExitCode = 1; }
+    return;
+}
+
 if (args is ["--home-layout"])
 {
     try { HomeLayoutTests.Run(); }
@@ -142,27 +439,28 @@ if (args.Length != 0 && args[0].StartsWith("--migration-", StringComparison.Ordi
     try
     {
         AppPathsHardeningTests.Run(isolatedDataRoot);
-        if (args is ["--migration-notes-211", var notes])
+        if (args is ["--migration-notes-212", var notes])
         {
             MigrationReceiverTests.CheckReleaseNotes(File.ReadAllText(notes));
-            Console.WriteLine("PASS MigrationNotes211");
+            Console.WriteLine("PASS MigrationNotes212");
         }
-        else if (args is ["--migration-contract-211"])
+        else if (args is ["--migration-contract-212"])
         {
-            MigrationReceiverTests.CheckContract211();
-            Console.WriteLine("PASS MigrationContract211");
+            MigrationReceiverTests.CheckContract212();
+            Console.WriteLine("PASS MigrationContract212");
         }
-        else if (args is ["--migration-profile-211", var version])
+        else if (args is ["--migration-profile-212", var version])
         {
-            var profile = MigrationReceiverTests.Predecessor(version, "2.1.1");
+            var profile = MigrationReceiverTests.Predecessor(version, "2.1.2");
             MigrationDataTests.Run(profile, () => { });
-            Console.WriteLine($"PASS MigrationProfile211 {version}");
+            Console.WriteLine($"PASS MigrationProfile212 {version}");
         }
         else
         {
             var (from, to, previous, target) = args switch
             {
                 ["--migration-210", var src, var dst] => (src, dst, "2.0.2", "2.1.0"),
+                ["--migration-212", var src, var dst, var v] => (src, dst, v, "2.1.2"),
                 ["--migration-211", var src, var dst, var v] => (src, dst, v, "2.1.1"),
                 _ => throw new ArgumentException("Expected a migration command with public and candidate directories.")
             };
@@ -2230,15 +2528,9 @@ if (integratedGpuInfo.GpuMemoryUsageHeading != "MEMORIA GPU CONDIVISA IN USO" ||
 
 var nvidiaAppKnownPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
     "NVIDIA Corporation", "NVIDIA app", "CEF", "NVIDIA App.exe");
-if (File.Exists(nvidiaAppKnownPath))
-{
-    var findNvidiaApp = typeof(HardwareInventoryService).GetMethod(
-        "FindNvidiaAppExecutable", BindingFlags.Static | BindingFlags.NonPublic)
-        ?? throw new InvalidOperationException("Rilevamento NVIDIA App non trovato.");
-    var detectedNvidiaApp = Convert.ToString(findNvidiaApp.Invoke(null, null));
-    if (!string.Equals(detectedNvidiaApp, nvidiaAppKnownPath, StringComparison.OrdinalIgnoreCase))
-        throw new InvalidOperationException("NVIDIA App installata non è stata rilevata.");
-}
+if (VendorApplications.Detect().Contains(VendorApplication.Nvidia) &&
+    (!File.Exists(nvidiaAppKnownPath) || VendorApplications.ExpectedPath(VendorApplication.Nvidia)!=nvidiaAppKnownPath))
+    throw new InvalidOperationException("Percorso di NVIDIA App non verificato.");
 
 var quickHardware = await new QuickHardwareDataService(
     new HardwareInventoryService(),
