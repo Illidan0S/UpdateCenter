@@ -4,57 +4,74 @@
 
 Update Center riunisce in un’unica app per Windows gli aggiornamenti di programmi, driver e runtime. Scegli tu cosa installare e confermi il riepilogo prima di iniziare.
 
-[Ultima release pubblicata e checksum](https://github.com/Illidan0S/UpdateCenter/releases/latest) · [Note 2.1.3 in italiano e inglese](docs/RELEASE-2.1.3.md)
+[Scarica la versione più recente e i checksum](https://github.com/Illidan0S/UpdateCenter/releases/latest)
 
-## Novità della 2.1.3
+## Cosa è cambiato dalla 2.1.1 alla 2.1.3
 
-- **Scansione.** I programmi e i driver vengono cercati in parallelo appena è disponibile l’inventario necessario. Le dimensioni mancanti dei pacchetti compatibili vengono richieste quando rivedi la selezione. Puoi controllare solo i driver o riprovare le fonti che hanno segnalato problemi.
-- **Scelta nell’elenco.** Le voci da confermare restano separate e inizialmente deselezionate. Puoi leggere l’avviso e includerle una per una prima di rivedere il piano di installazione.
+### Dalla 2.1.2 alla 2.1.3
+
+- **Scansione.** La ricerca dei driver inizia appena è pronto l’inventario dei dispositivi, mentre proseguono i controlli dei programmi e dei dischi. La stima facoltativa delle dimensioni per i download selezionati viene richiesta quando rivedi la selezione.
+- **Controlli mirati.** Controlla solo i driver conservando le scelte sui programmi. In **Dettagli scansione** vedi quali fonti hanno risposto, la durata dei controlli e la differenza tra ultimo tentativo e ultima scansione completa. Puoi riprovare i controlli falliti.
+- **Scelta nell’elenco.** **Seleziona standard** agisce sulle righe standard visibili. Le voci con avvertenze restano inizialmente deselezionate in **Da scegliere singolarmente**. Se un filtro nasconde qualche scelta, l’elenco lo segnala. Con **Rivedi selezione** controlli e confermi il piano di installazione.
+- **Interfaccia.** La Home mette in evidenza l’azione disponibile. Hardware e gestione della rete si trovano in **Strumenti**. La vista avanzata mostra le colonne aggiuntive e le finestre di conferma usano etichette specifiche per le azioni.
 - **Rimanda 7 giorni.** Per i programmi idonei puoi rinviare una singola versione. In **Rimandati** puoi mostrarla di nuovo in anticipo.
 - **Cronologia.** Apri **Cosa è cambiato** per confrontare le ultime due scansioni complete senza avvisi. La pulizia della cronologia conserva le verifiche in sospeso.
 - **Strumenti → Hardware.** Puoi controllare gli aggiornamenti ordinari di Windows separatamente. L’installazione resta in Windows Update.
 
-## Novità della 2.1.2
+[Note della 2.1.3 in italiano e inglese](docs/RELEASE-2.1.3.md)
 
-- **Aggiornamenti software.** Controlli sulla lingua dell’installer, conflitti tra impronte SHA-256 e versioni alternative compatibili.
+### Dalla 2.1.1 alla 2.1.2
+
+- **Aggiornamenti software.** Quando riconosce la lingua installata, Update Center la confronta con gli installer disponibili. Se l’impronta SHA-256 diverge da quella del manifesto WinGet, blocca il file. Un’eventuale versione intermedia deve superare gli stessi controlli.
 - **Home e conferma.** Le tabelle ultrawide si concentrano sulle azioni disponibili. Il riepilogo di installazione offre più spazio all’elenco.
 - **Driver e chipset.** L’inventario mostra anche i dispositivi senza driver. Sui modelli supportati confronta le versioni con le fonti ufficiali disponibili. In **Da verificare** trovi il collegamento al supporto quando disponibile. Update Center installa automaticamente solo i driver idonei offerti da Windows Update, dopo la tua conferma.
 - **App dei produttori.** Dai dettagli e dalle opzioni avanzate puoi aprire NVIDIA App, AMD Software: Adrenalin Edition o Logitech G HUB, se presenti e verificati. Altrimenti trovi la pagina ufficiale. La gestione delle GPU resta al produttore.
 
-[Limiti dei profili driver](docs/DRIVER-CATALOG-V1.md) · [Versione precedente](docs/RELEASE-2.1.1.md)
+[Note della 2.1.2 in italiano e inglese](docs/RELEASE-2.1.2.md) · [Limiti dei profili driver](docs/DRIVER-CATALOG-V1.md)
 
-## Benchmark storico di WinGet nella 2.1.0
+Già dalla 2.1.1 puoi mettere in pausa la coda o annullare gli aggiornamenti rimanenti. L’operazione in corso termina e viene verificata. La cronologia registra gli esiti e la finestra di avanzamento mantiene visibili i comandi e i dettagli. [Note della 2.1.1](docs/RELEASE-2.1.1.md)
 
-| Benchmark offline | Prima (M4) | Dopo (M5) | Variazione |
-|:---|---:|---:|---:|
-| Comandi WinGet per scansione | 78 | **52** | −33,3% |
-| Richieste di dettagli | 47 | **21** | −55,3% |
-| Tempo con archivio vuoto (standard) | 20,32 ms | **13,84 ms** | −31,9% |
-| Tempo senza archivio delle esclusioni | 975,43 ms | **15,41 ms** | −98,4% |
+## Tempi di scansione
 
-Il test confronta il motore prima e dopo le ottimizzazioni M5 (da M4 a M5). Usa 16 manifest reali, un inventario simulato e risposte WinGet simulate e immediate. I tempi sono le mediane di 31 scansioni per scenario, dopo 5 esecuzioni di riscaldamento.
+| Misura | 2.1.2 | 2.1.3 |
+|---|---:|---:|
+| Scansione completa sullo stesso PC | 166,94 s | **149,57 s** |
+| Prima riga sullo stesso PC | 85,37 s | 87,13 s |
+| Scansione completa con fonti simulate | 729 ms | **635 ms** |
 
-Nel caso standard l’archivio delle esclusioni è presente e vuoto. Quando manca, la 2.1.0 evita di attenderne la creazione. Questo spiega il calo del 98,4% in quel caso specifico. Le misure escludono i tempi di rete e di esecuzione di WinGet. Il guadagno sul tuo PC può variare.
+Le misure sono mediane di quattro scansioni reali e 21 simulate per versione. Le scansioni reali hanno restituito le stesse 27 offerte. Cache, rete e carico del PC possono cambiare i tempi. [Come riprodurre le prove](Tests/Compare213/README.md) · [Benchmark storico di WinGet nella 2.1.0](docs/RELEASE-2.1.0.md)
 
 ## Schermate
 
-La Home e l’elenco iniziale mostrano la 2.1.3 con gli stessi tre programmi di esempio. Per riprodurre le schermate e misurare le due versioni consulta le [istruzioni di confronto](Tests/Compare213/README.md).
+Catture di Update Center 2.1.3 con programmi, dispositivi e risultati dimostrativi. Seleziona una schermata per ingrandirla.
 
-[![Home della 2.1.3 dopo la scansione](docs/images/2.1.3/home.png)](docs/images/2.1.3/home.png)
+| Home | Driver e chipset |
+|:---:|:---:|
+| [![Home con accesso ai risultati e dettagli della scansione](docs/images/2.1.3/home.png)](docs/images/2.1.3/home.png) | [![Inventario con filtri e pulsante Controlla driver](docs/images/2.1.3/driver.png)](docs/images/2.1.3/driver.png) |
 
-La schermata dei driver mostra la 2.1.2 con dati di esempio. Le immagini successive illustrano la 2.1.0.
+| Hardware e verifica di Windows | Cronologia |
+|:---:|:---:|
+| [![Hardware con controllo separato di Windows Update](docs/images/2.1.3/hardware.png)](docs/images/2.1.3/hardware.png) | [![Cronologia con Cosa è cambiato](docs/images/2.1.3/cronologia.png)](docs/images/2.1.3/cronologia.png) |
 
-[![Inventario driver con dati dimostrativi](docs/images/2.1.2/driver.png)](docs/images/2.1.2/driver.png)
+| Gestione rete |
+|:---:|
+| [![Gestione rete nel menu Strumenti con PC dimostrativi](docs/images/2.1.3/rete-locale.png)](docs/images/2.1.3/rete-locale.png) |
 
-Temperature, utilizzo e altri dati sono dimostrativi. La schermata LAN usa indirizzi IP riservati agli esempi. Seleziona una schermata per ingrandirla.
+<details>
+<summary>Confronto visivo fra 2.1.2 e 2.1.3</summary>
 
-| Aggiornamenti · tema chiaro | Informazioni hardware | Gestione LAN |
-|:---:|:---:|:---:|
-| [![Selezione degli aggiornamenti in tema chiaro](docs/images/2.1.0/aggiornamenti-chiaro.png)](docs/images/2.1.0/aggiornamenti-chiaro.png) | [![Hardware in tema scuro con Ryzen 7 7800X3D, 32 GB di RAM, RTX 4070 Ti e schermo a 175 Hz](docs/images/2.1.0/hardware.png)](docs/images/2.1.0/hardware.png) | [![PC autorizzati e aggiornamenti nella rete locale](docs/images/2.1.0/rete-locale.png)](docs/images/2.1.0/rete-locale.png) |
+| Schermata | 2.1.2 | 2.1.3 |
+|:---|:---:|:---:|
+| Home | [![Home della 2.1.2](docs/images/2.1.2/home.png)](docs/images/2.1.2/home.png) | [![Home della 2.1.3](docs/images/2.1.3/home.png)](docs/images/2.1.3/home.png) |
+| Aggiornamenti | [![Un unico elenco nella 2.1.2](docs/images/2.1.2/aggiornamenti.png)](docs/images/2.1.2/aggiornamenti.png) | [![Scelte individuali con avviso nell’elenco della 2.1.3](docs/images/2.1.3/aggiornamenti.png)](docs/images/2.1.3/aggiornamenti.png) |
+
+Entrambe le versioni mostrano le stesse tre offerte, fra cui Futuremark SystemInfo. [Come riprodurre il confronto](Tests/Compare213/README.md)
+
+</details>
 
 ## Come aggiornare
 
-Dalla **2.1.2**, **2.1.1**, **2.1.0 corretta**, **2.0.2** e **2.0.0 corretta**, usa **Impostazioni → Aggiornamenti di Update Center → Controlla ora**. Quando la versione sarà disponibile su GitHub, l’app proporrà l’aggiornamento diretto mantenendo il formato Setup o Portable.
+Dalla **2.1.2**, **2.1.1**, **2.1.0 corretta**, **2.0.2** e **2.0.0 corretta**, usa **Impostazioni → Aggiornamenti di Update Center → Controlla ora** per passare direttamente alla 2.1.3. L’app mantiene il formato Setup o Portable, le impostazioni, la cronologia e gli abbinamenti di rete.
 
 Per le altre versioni segui le [istruzioni di aggiornamento manuale](docs/RELEASE-2.1.3.md#come-aggiornare).
 
