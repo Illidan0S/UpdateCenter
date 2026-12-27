@@ -8,7 +8,7 @@ using UpdateCenter.Services;
 
 namespace UpdateCenter.ViewModels;
 
-public sealed class MainViewModel : INotifyPropertyChanged
+public sealed partial class MainViewModel : INotifyPropertyChanged
 {
     private readonly ScanServices _scans;
     private readonly SystemHardwareService _systemHardware = new();
@@ -23,6 +23,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private bool _hasStartedScan;
     private bool _scanSelectionOverridden;
     private bool _applyingInitialSelection;
+    private bool _publishingUpdates;
     private readonly HashSet<UpdateItem> _scanSelectionTouched = [];
     private readonly Dictionary<UpdateItem, bool> _observedSelections = [];
     private bool _isBlockedUpdatesExpanded;
@@ -87,6 +88,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
             }
             section.CollectionChanged += (_, _) =>
             {
+                if (_publishingUpdates) return; // NotifyCounts publishes both headers after the batch.
                 OnPropertyChanged(nameof(ManagedUpdatesHeader));
                 OnPropertyChanged(nameof(BlockedUpdatesHeader));
             };
@@ -120,10 +122,12 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public ICollectionView UpdatesView { get; }
     public ICollectionView ManagedUpdatesView { get; }
     public ICollectionView BlockedUpdatesView { get; }
-    public string ManagedUpdatesHeader => T($"Aggiornamenti gestibili ({ManagedUpdatesView.Cast<object>().Count()})",
-        $"Manageable updates ({ManagedUpdatesView.Cast<object>().Count()})");
-    public string BlockedUpdatesHeader => T($"Non gestibili automaticamente ({BlockedUpdatesView.Cast<object>().Count()})",
-        $"Not automatically manageable ({BlockedUpdatesView.Cast<object>().Count()})");
+    private static int ViewCount(ICollectionView view) =>
+        view is CollectionView collection ? collection.Count : view.Cast<object>().Count();
+    public string ManagedUpdatesHeader => T($"Aggiornamenti gestibili ({ViewCount(ManagedUpdatesView)})",
+        $"Manageable updates ({ViewCount(ManagedUpdatesView)})");
+    public string BlockedUpdatesHeader => T($"Non gestibili automaticamente ({ViewCount(BlockedUpdatesView)})",
+        $"Not automatically manageable ({ViewCount(BlockedUpdatesView)})");
     public bool IsBlockedUpdatesExpanded
     {
         get => _isBlockedUpdatesExpanded;
@@ -142,6 +146,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
             _isBusy = value;
             OnPropertyChanged();
             OnPropertyChanged(nameof(CanScan));
+            OnPropertyChanged(nameof(CanRetryFailedSources));
             OnPropertyChanged(nameof(CanUpdate));
             OnPropertyChanged(nameof(CanPauseUpdates));
             OnPropertyChanged(nameof(CanCancelRemaining));
@@ -280,8 +285,9 @@ public sealed class MainViewModel : INotifyPropertyChanged
     }
 
     public int AvailableCount => Updates.Count;
+    public bool HasScanResults => AvailableCount != 0;
     public int SelectedCount => Updates.Count(x => x.CanInstall && x.IsSelected);
-    public int VisibleUpdateCount => UpdatesView.Cast<object>().Count();
+    public int VisibleUpdateCount => ViewCount(UpdatesView);
     public string UpdateAvailabilityLabel
     {
         get
@@ -344,10 +350,19 @@ public sealed class MainViewModel : INotifyPropertyChanged
     {
         get
         {
+            if (IsScanRunning) return ScanSourcesSummary;
+            if (_hasStartedScan && !LastScanFinalized && Updates.Count > 0)
+                return T("Risultati parziali. Avvia una nuova scansione.", "Partial results. Start a new scan.");
+            if (LastScanFinalized && HasFailedSources)
+                return T("Verifica incompleta. Riprova i controlli mancanti.", "Incomplete check. Retry the missing checks.");
+            if (LastScanFinalized && !_hasCurrentScan)
+                return T("Controllo dei driver completato. Avvia la scansione completa per il software.",
+                    "Driver check complete. Run a full scan to check software.");
             if (!_hasCurrentScan)
                 return T("Avvia una scansione per ottenere risultati aggiornati.", "Start a scan to get current results.");
             if (AvailableCount == 0)
-                return T("Nessun aggiornamento disponibile al momento.", "No updates are currently available.");
+                return PostponedSummary ?? T("Elenco vuoto. Per il sistema, apri Windows Update.",
+                    "List empty. For system updates, open Windows Update.");
             var summary = T($"{SoftwareUpdateCount} software, {DriverUpdateCount} driver e {RuntimeUpdateCount} runtime da controllare.",
                 $"{SoftwareUpdateCount} software, {DriverUpdateCount} driver and {RuntimeUpdateCount} runtime updates to review.");
             var issue = Updates.Select(x => x.WinGetClientIssue).FirstOrDefault(x => x.Length > 0);
@@ -364,9 +379,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public IReadOnlyList<UpdateItem> HomeOtherPreview { get; private set; } = [];
     public bool HasHomeOthers => HomeOtherPreview.Count > 0;
     public int HomeActionableCount => Updates.Count(x => x.CanInstall);
-    public int HomeAvailableCount => _homeTableCapacity > 0 ? HomeActionableCount : AvailableCount;
-    public string HomeAvailableLabel => _homeTableCapacity > 0
-        ? T("Aggiornabili dall’app", "Updatable in the app") : T("Aggiornamenti", "Updates");
+    public int HomeAvailableCount => HomeActionableCount;
+    public string HomeAvailableLabel => T("Aggiornabili dall’app", "Updatable in the app");
     public string HomeAvailability
     {
         get
@@ -506,8 +520,14 @@ public sealed class MainViewModel : INotifyPropertyChanged
                 "Weekly" => TimeSpan.FromDays(7),
                 _ => TimeSpan.MaxValue
             };
-            return interval != TimeSpan.MaxValue &&
-                   (Settings.LastScanUtc is not DateTime last || DateTime.UtcNow - last >= interval);
+            if (interval == TimeSpan.MaxValue) return false;
+            var now = DateTime.UtcNow;
+            // Legacy installations recorded the last finished scan only. A partial attempt
+            // must neither postpone the next check for a week nor restart it every minute.
+            var last = Settings.LastCompleteScanUtc ?? (Settings.LastScanAttemptUtc is null ? Settings.LastScanUtc : null);
+            return (last is null || now - last >= interval) &&
+                (Settings.LastScanAttemptUtc is not DateTime attempt || now - attempt >= TimeSpan.FromHours(1)) &&
+                (_lastFullAttempt is null || now - _lastFullAttempt >= TimeSpan.FromHours(1));
         }
     }
 
@@ -574,7 +594,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
     private readonly SemaphoreSlim _pendingVerificationGate = new(1, 1);
 
     internal async Task ResumePendingVerificationAsync(CancellationToken token = default,
-        Task<QuickHardwareSnapshot>? scan = null)
+        Task<QuickHardwareSnapshot>? scan = null, bool includeSoftware = true)
     {
         if (!await _pendingVerificationGate.WaitAsync(0, token)) return;
         try
@@ -599,7 +619,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
                 }
                 changed = await DeferredDriverVerification.ReconcileAsync(drivers, Inventory, token);
             }
-            if (await DeferredWinGetVerification.ReconcileAsync(software, token) || changed)
+            if (includeSoftware && await DeferredWinGetVerification.ReconcileAsync(software, token) || changed)
                 ReplaceHistory(JsonStorage.ReconcileHistory(snapshots, pending));
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { }
@@ -607,260 +627,10 @@ public sealed class MainViewModel : INotifyPropertyChanged
         finally { _pendingVerificationGate.Release(); }
     }
 
-    public async Task ScanAsync()
-    {
-        if (IsBusy) return;
-        using var diagnostics = ScanDiagnostics.Start();
-        _initialSelectionPending = true;
-        _hasStartedScan = true;
-        _scanSelectionOverridden = false;
-        _scanSelectionTouched.Clear();
-        _revealedBlockedQuery = null;
-        IsBlockedUpdatesExpanded = false;
-        using var scanCancellation = new CancellationTokenSource();
-        _scanCancellation = scanCancellation;
-        var token = scanCancellation.Token;
-        _startupInventorySuperseded = true;
-        IsBusy = true;
-        Progress = 0;
-        IsProgressIndeterminate = true;
-        ScannedCount = 0;
-        _hasCurrentScan = false;
-        OnPropertyChanged(nameof(HomeScanSummary));
-        StatusText = T("Scansione in corso", "Scan in progress");
-        CurrentItemText = T("Preparazione dei servizi di aggiornamento…", "Preparing update services…");
-        ClearUpdates();
-        ClearHardware();
-        HardwareCheckStatus = T("Controllo automatico dei driver in corso…", "Automatic driver check in progress…");
-        IsScanRunning = true;
-        var completed = false;
-        var warnings = new List<string>();
-        QuickHardwareSnapshot? snapshot = null;
-        HardwareScanResult? hardwareScan = null;
-        OfficialDriverCatalogScanResult? vendorOffers = null;
-        bool catalogFailed = false;
-
-        try
-        {
-            var quickHardwareTask = ScanDiagnostics.ObserveAsync("provider.quick-hardware", () => _scans.QuickHardware(token), token);
-            token.ThrowIfCancellationRequested();
-            await SetScanPhaseAsync("Ricerca degli aggiornamenti software…", "Searching for software updates…", token);
-            try
-            {
-                var software = await ScanDiagnostics.ObserveAsync("provider.software",
-                    () => _scans.Software(Settings.IncludeUnknownVersions, Settings.SilentSoftwareInstall, token), token);
-                ScanDiagnostics.Count("software.returned", software.Count);
-                await AddScanUpdatesAsync(software, token);
-                ScannedCount += software.Count;
-                await ResumePendingVerificationAsync(token, quickHardwareTask);
-            }
-            catch (Exception ex)
-            {
-                token.ThrowIfCancellationRequested();
-                warnings.Add(ex.Message);
-                LogService.Write("Scansione software fallita.", ex);
-            }
-
-            token.ThrowIfCancellationRequested();
-            await SetScanPhaseAsync("Inventario di processore, chipset e driver installati…", "Inventorying processor, chipset and installed drivers…", token);
-            try
-            {
-                using (var wait = ScanDiagnostics.Begin("wait.quick-hardware", token))
-                {
-                    snapshot = await quickHardwareTask;
-                    wait?.Complete();
-                }
-                token.ThrowIfCancellationRequested();
-                ScanDiagnostics.Count("hardware.snapshot-reused", snapshot.Hardware is null ? 0 : 1);
-                hardwareScan = snapshot.Hardware ?? await ScanDiagnostics.ObserveAsync("provider.hardware-fallback",
-                    () => _scans.Hardware(token), token);
-            }
-            catch (Exception ex)
-            {
-                token.ThrowIfCancellationRequested();
-                warnings.Add(ex.Message);
-                LogService.Write("Inventario hardware fallito.", ex);
-            }
-
-            token.ThrowIfCancellationRequested();
-            await SetScanPhaseAsync("Ricerca degli aggiornamenti driver…", "Searching for driver updates…", token);
-            var discovery = hardwareScan == null ? null : DiscoverAsync(hardwareScan, token);
-            DriverScanResult? microsoftOffers = null;
-            try
-            {
-                var driverScan = await ScanDiagnostics.ObserveAsync("provider.windows-update",
-                    () => _scans.Drivers(token, hardwareScan?.Instances), token);
-                microsoftOffers = driverScan;
-                ScanDiagnostics.Count("windows-update.returned", driverScan.Updates.Count);
-                ScanDiagnostics.Count("windows-update.source-warnings", driverScan.SourceWarnings.Count);
-                await AddScanUpdatesAsync(driverScan.Updates, token);
-                ScannedCount += driverScan.Updates.Count;
-                if (driverScan.SourceWarnings.Count > 0)
-                    warnings.Add("Alcune sorgenti driver Microsoft non erano disponibili.");
-            }
-            catch (Exception ex)
-            {
-                token.ThrowIfCancellationRequested();
-                warnings.Add(ex.Message);
-                LogService.Write("Scansione driver fallita.", ex);
-                HardwareCheckStatus = T("Controllo automatico dei driver non completato.", "The automatic driver check did not complete.");
-            }
-
-            if (hardwareScan is not null)
-            {
-                token.ThrowIfCancellationRequested();
-                await SetScanPhaseAsync("Confronto con il catalogo verificato dei produttori…", "Comparing with the verified manufacturer catalog…", token);
-                try
-                {
-                    var catalogScan = await ScanDiagnostics.ObserveAsync("provider.catalog",
-                        () => _scans.Catalog(hardwareScan.Instances, token), token);
-                    DriverTrial.Filter(catalogScan.Updates);
-                    OfficialDriverPolicy.ResolveSources(catalogScan.Updates, microsoftOffers?.Updates ?? [],
-                        hardwareScan.Instances, microsoftOffers?.SourceWarnings.Count == 0 && catalogScan.Warnings.Count == 0);
-                    ScanDiagnostics.Count("catalog.returned", catalogScan.Updates.Count);
-                    ScanDiagnostics.Count("catalog.warnings", catalogScan.Warnings.Count);
-                    await AddScanUpdatesAsync(catalogScan.Updates, token);
-                    ScannedCount += catalogScan.Updates.Count;
-                    vendorOffers = catalogScan;
-                    if (catalogScan.Warnings.Count > 0)
-                        warnings.Add("Alcune voci del catalogo driver sono state scartate perché non verificabili.");
-                }
-                catch (Exception ex)
-                {
-                    token.ThrowIfCancellationRequested();
-                    warnings.Add(ex.Message);
-                    catalogFailed = true;
-                    LogService.Write("Catalogo driver ufficiali non disponibile.", ex);
-                }
-
-            }
-
-            if (hardwareScan is not null)
-            {
-                token.ThrowIfCancellationRequested();
-                hardwareScan.Online = await discovery!;
-                token.ThrowIfCancellationRequested();
-                ApplyHardware(hardwareScan, microsoftOffers, vendorOffers, windowsAttempted: true, catalogFailed: catalogFailed);
-                ScanDiagnostics.Count("hardware.drivers", DriverCount);
-                ScannedCount += DriverCount;
-                HardwareCheckStatus = InventoryCoverage;
-            }
-            else
-            {
-                _inventoryQuery = InventoryQuery.Unavailable;
-                HardwareCheckStatus = InventoryCoverage;
-                OnPropertyChanged(nameof(InventoryCoverage));
-            }
-
-            token.ThrowIfCancellationRequested();
-            await SetScanPhaseAsync("Controllo runtime condivisi e salute dello storage…", "Checking shared runtimes and storage health…", token);
-            try
-            {
-                var dependencies = await ScanDiagnostics.ObserveAsync("provider.dependencies",
-                    () => _scans.Dependencies(token), token);
-                ScanDiagnostics.Count("dependencies.returned", dependencies.Count);
-                foreach (var dependency in dependencies)
-                {
-                    GameDependencies.Add(dependency);
-                }
-                var requiredMissing = GameDependencies.Count(x => !x.IsAvailable && !x.IsOptional);
-                var optionalMissing = GameDependencies.Count(x => !x.IsAvailable && x.IsOptional);
-                GameDependencyStatus = requiredMissing == 0
-                    ? optionalMissing == 0
-                        ? T("Tutti i runtime controllati risultano disponibili.", "All checked runtimes are available.")
-                        : T($"Dipendenze principali disponibili; {optionalMissing} componenti opzionali non rilevati.", $"Core dependencies are available; {optionalMissing} optional components were not detected.")
-                    : T($"{requiredMissing} dipendenze principali non rilevate.", $"{requiredMissing} core dependencies were not detected.");
-                ScannedCount += dependencies.Count;
-            }
-            catch (Exception ex)
-            {
-                token.ThrowIfCancellationRequested();
-                warnings.Add(ex.Message);
-                GameDependencyStatus = T("Controllo dei runtime non completato.", "Runtime check did not complete.");
-                LogService.Write("Scansione runtime fallita.", ex);
-            }
-
-            try
-            {
-                token.ThrowIfCancellationRequested();
-                ScannedCount += await RefreshStorageHealthAsync(token, snapshot?.Storage);
-            }
-            catch (Exception ex)
-            {
-                token.ThrowIfCancellationRequested();
-                warnings.Add(ex.Message);
-                StorageHealthStatus = T("Controllo della salute dello storage non completato.", "Storage health check did not complete.");
-                LogService.Write("Controllo salute storage fallito.", ex);
-            }
-
-            token.ThrowIfCancellationRequested();
-            await SetScanPhaseAsync("Finalizzazione e pubblicazione dei risultati…", "Finalizing and publishing results…", token);
-            var previousScanUtc = Settings.LastScanUtc;
-            Settings.LastScanUtc = DateTime.UtcNow;
-            try
-            {
-                using var phase = ScanDiagnostics.Begin("persist.settings", token);
-                JsonStorage.SaveSettings(Settings);
-                phase?.Complete();
-            }
-            catch
-            {
-                Settings.LastScanUtc = previousScanUtc;
-                throw;
-            }
-            _hasCurrentScan = true;
-            OnPropertyChanged(nameof(LastScanLabel));
-            OnPropertyChanged(nameof(HomeScanSummary));
-            StatusText = warnings.Count > 0 && Updates.Count == 0
-                ? T("Scansione incompleta", "Incomplete scan")
-                : warnings.Count > 0
-                    ? T("Scansione completata con avvisi", "Scan completed with warnings")
-                : Updates.Count == 0
-                    ? T("Il PC risulta aggiornato", "The PC is up to date")
-                    : T($"{Updates.Count} aggiornamenti disponibili", $"{Updates.Count} updates available");
-            CurrentItemText = warnings.Count == 0
-                ? T(
-                    "Scansione completata. I risultati sono pronti per la verifica.",
-                    "Scan completed. Results are ready to review.")
-                : T(
-                    $"Scansione completata con avvisi: {string.Join(" · ", warnings)}",
-                    $"Scan completed with warnings: {string.Join(" · ", warnings)}");
-            ApplyInitialScanSelection();
-            ShowUpdatesActivity = warnings.Count > 0;
-            completed = true;
-            diagnostics?.Complete(warnings.Count == 0 ? "success" : "partial");
-        }
-        catch (OperationCanceledException)
-        {
-            diagnostics?.Complete("cancelled");
-            StatusText = T("Scansione annullata", "Scan cancelled");
-            CurrentItemText = T("Puoi avviare una nuova scansione.", "You can start a new scan.");
-            HardwareCheckStatus = T("Controllo automatico annullato.", "Automatic check cancelled.");
-        }
-        catch (Exception ex)
-        {
-            diagnostics?.Complete("error");
-            StatusText = T("Scansione non riuscita", "Scan failed");
-            CurrentItemText = T("Risultati non finalizzati. Puoi riprovare la scansione.", "Results were not finalized. You can retry the scan.");
-            LogService.Write("Finalizzazione della scansione fallita.", ex);
-        }
-        finally
-        {
-            _scanCancellation = null;
-            _initialSelectionPending = false;
-            IsScanRunning = false;
-            IsBusy = false;
-            NotifyCounts();
-            IsProgressIndeterminate = false;
-            if (completed) Progress = 100;
-            ScanDiagnostics.Count("scan.warnings", warnings.Count);
-            ScanDiagnostics.Count("updates.final", Updates.Count);
-        }
-    }
-
     public void CancelScan()
     {
         if (!IsScanRunning) return;
+        _untilCancelled = _measuringScan ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
         IsScanRunning = false;
         StatusText = T("Annullamento in corso", "Cancelling scan");
         CurrentItemText = T("Annullamento richiesto. Attendo la conclusione dell'operazione in corso…", "Cancellation requested. Waiting for the current operation to return…");
@@ -1145,6 +915,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
     public async Task RefreshDriverDiagnosticsAsync()
     {
         if (IsBusy) return;
+        _driverEvidence = null;
         IsBusy = true;
         HardwareCheckStatus = T("Verifica del driver riparato in corso…", "Verifying repaired driver…");
         try
@@ -1388,6 +1159,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
                 x.InstallerSucceeded))
             return;
 
+        _driverEvidence = null;
         foreach (var previous in Updates.Where(x => x.IsVendorDriver))
         {
             previous.CanInstall = false;
@@ -1411,8 +1183,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
             var warnings = new List<string>();
             try
             {
-                microsoft = await _scans.Drivers(
-                    CancellationToken.None, hardware.Instances);
+                microsoft = CurrentRevisions(await _scans.Drivers(
+                    CancellationToken.None, hardware.Instances));
                 refreshedUpdates.AddRange(microsoft.Updates);
                 warnings.AddRange(microsoft.SourceWarnings);
             }
@@ -1444,10 +1216,14 @@ public sealed class MainViewModel : INotifyPropertyChanged
             // verificate e aggiunge i risultati nuovi senza duplicati.
             if (warnings.Count == 0)
                 ClearDriverUpdates();
+            else if (microsoft is not null)
+                RetireSupersededDrivers(microsoft);
             DriverTrial.Filter(refreshedUpdates);
             OfficialDriverPolicy.ResolveSources(refreshedUpdates, refreshedUpdates, hardware.Instances, warnings.Count == 0);
             ClearDriverInventory();
             hardware.Online = await DiscoverAsync(hardware, CancellationToken.None);
+            if (hardware.Online.Any(x => x.State == OnlineState.Failed))
+                warnings.Add(T("Verifica incompleta sul sito di un produttore.", "A manufacturer check was incomplete."));
             ApplyHardware(hardware, microsoft, official, windowsAttempted: true, catalogFailed: official is null);
             AddUpdates(refreshedUpdates);
 
@@ -1476,9 +1252,16 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     private void ClearDriverUpdates()
     {
-        foreach (var item in Updates.Where(x => x.Kind == UpdateKind.Driver).ToList())
+        RemoveUpdates(x => x.Kind == UpdateKind.Driver);
+    }
+
+    private void RemoveUpdates(Func<UpdateItem, bool> predicate)
+    {
+        foreach (var item in Updates.Where(predicate).ToList())
         {
             item.PropertyChanged -= UpdateItemOnPropertyChanged;
+            _observedSelections.Remove(item);
+            _scanSelectionTouched.Remove(item);
             Updates.Remove(item);
         }
         NotifyCounts();
@@ -1486,9 +1269,11 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     public void NotifyCounts()
     {
+        NotifyVisibleSelection();
         OnPropertyChanged(nameof(ManagedUpdatesHeader));
         OnPropertyChanged(nameof(BlockedUpdatesHeader));
         OnPropertyChanged(nameof(AvailableCount));
+        OnPropertyChanged(nameof(HasScanResults));
         OnPropertyChanged(nameof(UpdateAvailabilityLabel));
         OnPropertyChanged(nameof(HomeActionableCount));
         OnPropertyChanged(nameof(HomeAvailability));
@@ -1532,6 +1317,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
 
     public void NotifyLanguageChanged()
     {
+        NotifyScanState();
         OnPropertyChanged(nameof(ManagedUpdatesHeader));
         OnPropertyChanged(nameof(BlockedUpdatesHeader));
         OnPropertyChanged(nameof(ProgressText));
@@ -1599,15 +1385,36 @@ public sealed class MainViewModel : INotifyPropertyChanged
         NotifyCounts();
     }
 
-    private async Task AddScanUpdatesAsync(IEnumerable<UpdateItem> updates, CancellationToken token)
+    private async Task AddScanUpdatesAsync(IReadOnlyList<UpdateItem> updates, CancellationToken token, bool software = false)
     {
+        token.ThrowIfCancellationRequested();
+        if (updates.Count == 0) return;
         await SetScanPhaseAsync("Aggregazione e pubblicazione degli aggiornamenti…", "Aggregating and publishing updates…", token);
-        AddUpdates(updates);
+        var oldCount = Updates.Count;
+        AppendBatch(updates, software);
+        if (Updates.Count > oldCount) RecordLatency(ref _untilFirstBatch, "scan.first-published-batch-ms");
     }
 
-    private void AddUpdates(IEnumerable<UpdateItem> updates)
+    private void AddUpdates(IEnumerable<UpdateItem> updates) => AppendBatch(updates, false);
+
+    private void AppendBatch(IEnumerable<UpdateItem> updates, bool software)
     {
         using var phase = ScanDiagnostics.Begin("aggregation.updates");
+        // ObservableCollection already tells every WPF view how to filter and position
+        // each insertion. Forcing a Reset here rebuilds the same sorted views three times.
+        _publishingUpdates = true;
+        try { InsertRows(updates, software); }
+        finally { _publishingUpdates = false; }
+        RevealBlockedMatches();
+        NotifyCounts();
+        phase?.Complete();
+    }
+
+    private void InsertRows(IEnumerable<UpdateItem> updates, bool software)
+    {
+        if (updates.TryGetNonEnumeratedCount(out var count) && count == 0) return;
+        // Providers may finish in either order. The queue stays software, Microsoft, catalog.
+        var index = software ? Updates.TakeWhile(x => x.Kind != UpdateKind.Driver).Count() : Updates.Count;
         // Rebuild from the actual collection for each batch: scans, removals and
         // incremental driver refreshes must not retain an identity cache.
         var idsByKind = new Dictionary<UpdateKind, HashSet<string>>();
@@ -1640,6 +1447,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
                 ScanDiagnostics.Count("aggregation.duplicates", 1);
                 continue;
             }
+            if (item.Id is not null && item.Kind != UpdateKind.Driver && IsDeferredVersion(item)) continue;
             // Capture provider decisions before publishing the item to the UI.
             // Count only new rows: diagnostics sessions accumulate across batches.
             ScanDiagnostics.Count("updates.initial-selected", item.CanInstall && item.IsSelected ? 1 : 0);
@@ -1651,11 +1459,8 @@ public sealed class MainViewModel : INotifyPropertyChanged
             if (_hasStartedScan) item.IsSelected = false;
             _observedSelections[item] = item.IsSelected;
             item.PropertyChanged += UpdateItemOnPropertyChanged;
-            Updates.Add(item);
+            Updates.Insert(index++, item);
         }
-        RefreshUpdatesView();
-        NotifyCounts();
-        phase?.Complete();
     }
 
     private void ClearUpdates()
@@ -1693,7 +1498,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
         if (!windowsAttempted) scan.Online = [];
         _onlineSources = scan.Online.Where(x=>x.State is OnlineState.Candidate or OnlineState.Checked or OnlineState.Metadata)
             .Select(x=>x.Source.Split(' ')[0]).Distinct().ToArray();
-        _onlineFailed = scan.Online.Any(x=>x.State == OnlineState.Failed);
+        _onlineFailed = catalogFailed || catalog?.Warnings.Count > 0 || scan.Online.Any(x=>x.State == OnlineState.Failed);
         _inventoryQuery = !windowsAttempted ? InventoryQuery.NotRun :
             windows is null || windows.SourcesChecked.Count == 0 ? InventoryQuery.Failed :
             windows.SourceWarnings.Count != 0 ? InventoryQuery.Partial : InventoryQuery.Complete;
@@ -1770,7 +1575,7 @@ public sealed class MainViewModel : INotifyPropertyChanged
                     _scanSelectionTouched.Add(item);
                 _observedSelections[item] = item.IsSelected;
             }
-            NotifyCounts();
+            if (!_applyingInitialSelection && !_changingVisibleStandard) NotifyCounts();
         }
         else if (e.PropertyName is nameof(UpdateItem.CanInstall) or nameof(UpdateItem.RequiresRiskConfirmation))
         {
@@ -1816,16 +1621,22 @@ public sealed class MainViewModel : INotifyPropertyChanged
         TryRefreshCollectionView(UpdatesView, "updates");
         TryRefreshCollectionView(ManagedUpdatesView, "managed-updates");
         TryRefreshCollectionView(BlockedUpdatesView, "blocked-updates");
+        NotifyVisibleSelection();
         OnPropertyChanged(nameof(ManagedUpdatesHeader));
         OnPropertyChanged(nameof(BlockedUpdatesHeader));
+        RevealBlockedMatches();
+        OnPropertyChanged(nameof(VisibleUpdateCount));
+        OnPropertyChanged(nameof(VisibleUpdateCountLabel));
+    }
+
+    private void RevealBlockedMatches()
+    {
         if (!string.IsNullOrWhiteSpace(SearchText) && ManagedUpdatesView.IsEmpty && !BlockedUpdatesView.IsEmpty &&
             _revealedBlockedQuery != SearchText)
         {
             _revealedBlockedQuery = SearchText;
             IsBlockedUpdatesExpanded = true;
         }
-        OnPropertyChanged(nameof(VisibleUpdateCount));
-        OnPropertyChanged(nameof(VisibleUpdateCountLabel));
     }
 
     private static string InventoryCategory(DriverInventoryItem item)
@@ -1852,12 +1663,21 @@ public sealed class MainViewModel : INotifyPropertyChanged
             DriverStatusFilter == "Attention" ? item.Assessment is not (DriverAssessment.Review or DriverAssessment.Candidate) :
             DriverStatusFilter != "Tutti" && item.Assessment.ToString() != DriverStatusFilter) return false;
 
-        var term = DriverSearchText.Trim();
-        bool Match(string? text) => text?.Contains(term, StringComparison.OrdinalIgnoreCase) == true;
-        return term.Length == 0 || Match(item.DisplayName) || Match(item.CategoryLabel) ||
-            Match(item.Manufacturer) || Match(item.Provider) || Match(item.InstalledVersion) ||
-            Match(item.AvailableVersion) || Match(item.AvailableSource) || Match(item.Status) ||
-            Match(item.DeviceId) || Match(item.InfName) || item.HardwareIds.Any(Match);
+        var term = DriverSearchText.AsSpan().Trim();
+        if (term.IsEmpty) return true;
+        static bool Match(string? text, ReadOnlySpan<char> query) =>
+            text.AsSpan().Contains(query, StringComparison.OrdinalIgnoreCase);
+
+        if (Match(item.DisplayName, term) || Match(item.CategoryLabel, term) ||
+            Match(item.Manufacturer, term) || Match(item.Provider, term) || Match(item.InstalledVersion, term) ||
+            Match(item.AvailableVersion, term) || Match(item.AvailableSource, term) || Match(item.Status, term) ||
+            Match(item.DeviceId, term) || Match(item.InfName, term)) return true;
+
+        var ids = item.HardwareIds;
+        ArgumentNullException.ThrowIfNull(ids, "source");
+        foreach (var id in ids)
+            if (Match(id, term)) return true;
+        return false;
     }
 
     private void RefreshDriverInventoryView()

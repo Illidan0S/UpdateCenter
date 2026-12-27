@@ -39,6 +39,9 @@ public partial class MainWindow : Window
         VersionText.Text = $"v{typeof(MainWindow).Assembly.GetName().Version!.ToString(3)}";
         _viewModel = fixtureModel ?? new MainViewModel();
         DataContext = _viewModel;
+        HomeViewUpdatesButton.IsVisibleChanged += (_, _) => UpdateHomeActions();
+        HomeRetryButton.IsVisibleChanged += (_, _) => UpdateHomeActions();
+        InitializeUpdateGroups();
         DriverSafety.BindTrial(_viewModel, ConfirmDriverTrial);
         NvidiaDisplay.Bind(_viewModel);
         BoardDevices.Bind(_viewModel, BoardDeviceProfile.VerifyFiles, OpenProfilePage);
@@ -104,10 +107,13 @@ public partial class MainWindow : Window
         if (_updateStartup is not null) await _updateStartup;
         _scheduledScanTimer.Start();
         _ = CheckForAppUpdatesAsync(false);
-        _ = _viewModel.EnsureQuickHardwareDataAsync();
-        _ = _viewModel.ResumePendingVerificationAsync();
         if (_viewModel.Settings.ScanAtStartup || _viewModel.IsScheduledScanDue)
             await RunScanAsync(navigateToResults: false);
+        else
+        {
+            _ = _viewModel.EnsureQuickHardwareDataAsync();
+            _ = _viewModel.ResumePendingVerificationAsync();
+        }
     }
 
     private void Minimize_Click(object sender, RoutedEventArgs e) => SystemCommands.MinimizeWindow(this);
@@ -193,7 +199,9 @@ public partial class MainWindow : Window
         HistoryPage.Visibility = Visibility.Collapsed;
         NetworkPage.Visibility = Visibility.Collapsed;
         SettingsPage.Visibility = Visibility.Collapsed;
+        if (page == NetworkPage || page == SystemInfoPage) ToolsMenu.IsExpanded = true;
         page.Visibility = Visibility.Visible;
+        _navigationVersion++;
         _currentPageTitle = title;
         UpdateNavigationLabels();
         if (ReferenceEquals(page, SystemInfoPage))
@@ -213,12 +221,20 @@ public partial class MainWindow : Window
 
     private async Task RunScanAsync(bool navigateToResults)
     {
-        if (_viewModel.IsBusy) return;
-        ShowPage(HomePage, "Home");
+        if (_viewModel.IsBusy || _preparingSummary || _driverRepairInProgress) return;
+        var origin = _navigationVersion;
         await _viewModel.ScanAsync();
         ShowUpdatesNotification();
-        if (navigateToResults && _viewModel.AvailableCount > 0)
+        // Keep scheduled scans in the background. Respect any navigation since a manual start.
+        if (navigateToResults && origin == _navigationVersion && HomePage.IsVisible &&
+            _viewModel.LastScanFinalized && _viewModel.AvailableCount > 0)
             ShowPage(UpdatesPage, "Aggiornamenti");
+    }
+
+    private async void RetrySources_Click(object sender, RoutedEventArgs e)
+    {
+        if (!_viewModel.CanRetryFailedSources || _preparingSummary || _driverRepairInProgress) return;
+        await _viewModel.RetryFailedSourcesAsync();
     }
 
     private void CancelScan_Click(object sender, RoutedEventArgs e) => _viewModel.CancelScan();
@@ -299,11 +315,8 @@ public partial class MainWindow : Window
         _viewModel.Network.ApplyRiskDecision(selected, includeRiskyUpdates: !confirmation.ExcludeRiskyItems);
         if (!selected.Any(x => x.IsSelected && x.CanInstall))
         {
-            MessageBox.Show(
-                LocalizationService.Text("Dopo aver escluso gli aggiornamenti con rimozione preventiva non rimangono elementi da installare.", "After excluding updates with prior removal, no items remain to install."),
-                LocalizationService.Text("Gestione rete", "Network management"),
-                MessageBoxButton.OK,
-                MessageBoxImage.Information);
+            DecisionDialog.Inform(this, LocalizationService.Text("Gestione rete", "Network management"),
+                LocalizationService.Text("Dopo aver escluso gli aggiornamenti con rimozione preventiva non rimangono elementi da installare.", "After excluding updates with prior removal, no items remain to install."));
             return;
         }
         await startUpdates();
@@ -323,9 +336,8 @@ public partial class MainWindow : Window
         var executable = Environment.ProcessPath;
         if (string.IsNullOrWhiteSpace(executable))
         {
-            MessageBox.Show(
-                LocalizationService.Text("Impossibile individuare l'eseguibile di Update Center.", "Cannot locate the Update Center executable."),
-                LocalizationService.Text("Gestione rete", "Network management"));
+            DecisionDialog.Inform(this, LocalizationService.Text("Gestione rete", "Network management"),
+                LocalizationService.Text("Impossibile individuare l'eseguibile di Update Center.", "Cannot locate the Update Center executable."));
             return;
         }
 
@@ -347,25 +359,15 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            MessageBox.Show(
-                LocalizationService.Text($"Impossibile aprire la configurazione del componente di rete:\n\n{ex.Message}", $"Cannot open network component configuration:\n\n{ex.Message}"),
-                LocalizationService.Text("Gestione rete", "Network management"),
-                MessageBoxButton.OK, MessageBoxImage.Error);
+            DecisionDialog.Inform(this, LocalizationService.Text("Gestione rete", "Network management"),
+                LocalizationService.Text($"Impossibile aprire la configurazione del componente di rete:\n\n{ex.Message}", $"Cannot open network component configuration:\n\n{ex.Message}"));
         }
     }
-    private void SelectAll_Click(object sender, RoutedEventArgs e) =>
-        _viewModel.SelectAllWithConfirmation(item => MessageBox.Show(this,
-            $"{item.Name}\n{item.InstalledVersion} → {item.AvailableVersion}\n{item.Source}\n\n" +
-            item.PriorityDescription + "\n\n" +
-            LocalizationService.Text(
-                "Vuoi includere questo aggiornamento nella selezione? Il consenso all'installazione verrà richiesto prima dell'esecuzione.",
-                "Include this update in the selection? Installation consent will be requested before execution."),
-            LocalizationService.Text("Conferma selezione", "Confirm selection"),
-            MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes);
-    private void DeselectAll_Click(object sender, RoutedEventArgs e) => _viewModel.SetAllSelected(false);
+    private void SelectAll_Click(object sender, RoutedEventArgs e) => _viewModel.SetVisibleStandardSelected(true);
+    private void DeselectAll_Click(object sender, RoutedEventArgs e) => _viewModel.SetVisibleStandardSelected(false);
 
     private async void InstallSelected_Click(object sender, RoutedEventArgs e) =>
-        await RunUpdatesAsync(_viewModel.SelectedItems);
+        await RunUpdatesAsync(_viewModel.SelectedItems, requireSameSelection: true);
 
     private void UpdateStatus_Click(object sender, RoutedEventArgs e)
     {
@@ -500,9 +502,26 @@ public partial class MainWindow : Window
             await RunUpdatesAsync([item]);
     }
 
-    private async Task RunUpdatesAsync(IReadOnlyList<UpdateItem> items)
+    private async Task RunUpdatesAsync(IReadOnlyList<UpdateItem> items, bool requireSameSelection = false)
     {
-        if (items.Count == 0 || _viewModel.IsBusy) return;
+        if (items.Count == 0 || _viewModel.IsBusy || _preparingSummary || _driverRepairInProgress) return;
+        var origin = _navigationVersion;
+        _preparingSummary = true;
+        InstallUpdatesButton.IsEnabled = false;
+        InstallUpdatesButton.SetCurrentValue(ContentControl.ContentProperty, _viewModel.UiLabels["Preparing"]);
+        try
+        {
+            await DeferredDownloadSize.FillAsync(items, CancellationToken.None);
+        }
+        finally
+        {
+            _preparingSummary = false;
+            InstallUpdatesButton.SetBinding(IsEnabledProperty, nameof(MainViewModel.CanUpdate));
+            InstallUpdatesButton.SetBinding(ContentControl.ContentProperty, "UiLabels[Review]");
+        }
+        if (_viewModel.IsBusy || !IsVisible || origin != _navigationVersion ||
+            items.Any(item => !item.CanInstall || !_viewModel.Updates.Contains(item)) ||
+            requireSameSelection && !_viewModel.SelectedItems.SequenceEqual(items)) return;
 
         var summaryHints = items.Select(item => new InstallationSummaryHint(item)).ToArray();
         var preflight = PreflightService.Check(items);
@@ -590,6 +609,9 @@ public partial class MainWindow : Window
         var scrollOffset = SettingsScrollViewer.VerticalOffset;
         UpdateSettingsCardTheme(SettingsPage, "Settings");
         UpdateSettingsCardTheme(HomeContent, "Settings");
+        InstallUpdatesButton.SetResourceReference(FrameworkElement.StyleProperty,
+            ThemeService.IsDark ? "HomeScanButtonDark" : "HomeScanButtonLight");
+        UpdateHomeActions();
         UpdateSettingsCardTheme(UpdatesPage, "Operations");
         UpdateSettingsCardTheme(HardwarePage, "Operations");
         UpdateSettingsCardTheme(HistoryPage, "Operations");
@@ -695,6 +717,9 @@ public partial class MainWindow : Window
 
     private void UpdateOperationsLabels()
     {
+        Resources["IndividualChoiceText"] = LocalizationService.Text("Da scegliere singolarmente", "Choose individually");
+        Resources["SnoozeText"] = LocalizationService.Text("Rimanda", "Defer");
+        Resources["DetailsLinkText"] = LocalizationService.Text("Dettagli", "Details");
         Resources["OperationsReleaseNotesText"] = LocalizationService.Text("Novità", "What’s new");
         Resources["OperationsChooseCopyText"] = LocalizationService.Text("Scegli copia", "Choose copy");
         Resources["OperationsReleaseNotesLabel"] = LocalizationService.Text("Novità della versione", "Release notes");
@@ -743,6 +768,15 @@ public partial class MainWindow : Window
         }
     }
 
+    private void UpdateHomeActions()
+    {
+        var primary = _viewModel.CanRetryFailedSources ? HomeRetryButton :
+            _viewModel.HasScanResults ? HomeViewUpdatesButton : HomeScanButton;
+        var accent = ThemeService.IsDark ? "HomeScanButtonDark" : "HomeScanButtonLight";
+        foreach (var button in new[] { HomeScanButton, HomeViewUpdatesButton, HomeRetryButton })
+            button.SetResourceReference(FrameworkElement.StyleProperty, button == primary ? accent : "SettingsButton");
+    }
+
     internal static void AttachHomeLayout(ScrollViewer page)
     {
         var board = (Grid)page.FindName(nameof(HomeBoard));
@@ -753,9 +787,6 @@ public partial class MainWindow : Window
         var metrics = (Grid)page.FindName(nameof(HomeMetrics));
         var available = (Border)page.FindName(nameof(HomeAvailableCard));
         var selected = (Border)page.FindName(nameof(HomeSelectedCard));
-        var lastScan = (Grid)page.FindName(nameof(HomeLastScanLayout));
-        var details = (StackPanel)page.FindName(nameof(HomeLastScanDetails));
-        var action = (System.Windows.Controls.Button)page.FindName(nameof(HomeViewUpdatesButton));
 
         var preview = (ItemsControl)page.FindName(nameof(HomeSelectionPreview));
         var others = (ItemsControl)page.FindName(nameof(HomeOtherPreview));
@@ -768,6 +799,8 @@ public partial class MainWindow : Window
         (bool Panoramic, bool Tall)? mode = null;
         (int Card, int Group, int Row) extra = default;
         bool dense = false;
+        (Size Viewport, double Notice, int Rows, int Groups)? fitContext = null;
+        (int Card, int Group, int Row)? previousSpacing = null;
         void SetSpacing(int card, int group, int row)
         {
             extra = (card, group, row);
@@ -786,6 +819,7 @@ public partial class MainWindow : Window
             int groups = (preview.Items.Count > 0 ? 1 : 0) + (others.Items.Count > 0 ? 1 : 0);
             if (groups == 0)
             {
+                fitContext = null;
                 if (extra != default) SetSpacing(0, 0, 0);
                 return;
             }
@@ -799,14 +833,27 @@ public partial class MainWindow : Window
             var lastTable = others.Items.Count > 0 ? otherCard : selection;
             double right = tables.DesiredSize.Height - lastTable.Margin.Bottom
                 - 2 * (groups * extra.Group + rows * extra.Row);
-            int card = (int)Math.Clamp((height - left) / (2 * bands), 0, 20);
+            // At 125% DPI, 20 extra DIP on each side push the large-text
+            // summary past its height budget. Keep the extra space at medium size.
+            var cardLimit = board.TryFindResource("FontSize13") is double font && font > 16 ? 19 : 20;
+            int card = (int)Math.Clamp((height - left) / (2 * bands), 0, cardLimit);
             // Aim for the bottom of the summary even when a translation wraps to fewer lines.
             // Allow half a row step for rounding the padding down to whole units.
             double target = Math.Min(height, left + 2 * bands * card + rows);
             double space = Math.Max(0, target - right);
             int group = (int)Math.Min(12, 1.5 * space / (3 * groups + 2 * rows));
             int row = (int)Math.Clamp((space - 2 * groups * group) / (2 * rows), 0, 26);
-            if (extra != (card, group, row)) SetSpacing(card, group, row);
+            // At fractional DPI, adding one DIP to each row can take more
+            // physical pixels than removing it frees in our estimate. If the
+            // same viewport alternates between two fits, keep the smaller one.
+            var context = (page.RenderSize, notice.DesiredSize.Height, rows, groups);
+            if (context != fitContext) previousSpacing = null;
+            fitContext = context;
+            if (extra == (card, group, row)) return;
+            if (previousSpacing == (card, group, row) &&
+                extra.CompareTo((card, group, row)) < 0) return;
+            previousSpacing = extra;
+            SetSpacing(card, group, row);
         }
 
         void UpdateDensity()
@@ -848,6 +895,7 @@ public partial class MainWindow : Window
                 tables.Children.Remove(selection);
                 summary.Children.Add(selection);
             }
+            fitContext = null;
             mode = (expanded, tall);
             board.ColumnDefinitions[0].MaxWidth = expanded ? 1040 : double.PositiveInfinity;
             board.ColumnDefinitions[1].Width = new GridLength(expanded ? 16 : 0);
@@ -860,7 +908,6 @@ public partial class MainWindow : Window
             Grid.SetRow(available, tall ? 1 : 0);
             Grid.SetColumn(available, tall ? 0 : 2);
             available.Margin = tall ? new Thickness(0, 14, 0, 0) : new Thickness(0);
-            board.Resources["HomeAvailabilityVisibility"] = tall ? Visibility.Visible : Visibility.Collapsed;
             metrics.ColumnDefinitions[3].Width = new GridLength(expanded ? 0 : 12);
             metrics.ColumnDefinitions[4].Width = expanded ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
             Grid.SetRow(selected, tall ? 2 : expanded ? 1 : 0);
@@ -896,17 +943,6 @@ public partial class MainWindow : Window
             Grid.SetRow(summary, wide ? 0 : 1);
             Grid.SetColumn(summary, wide ? 2 : 0);
         };
-        lastScan.SizeChanged += (_, e) =>
-        {
-            if (!e.WidthChanged) return;
-            var stacked = e.NewSize.Width < 650;
-            lastScan.RowDefinitions[1].Height = stacked ? GridLength.Auto : new GridLength(0);
-            Grid.SetRow(action, stacked ? 1 : 0);
-            Grid.SetColumn(action, stacked ? 0 : 1);
-            Grid.SetColumnSpan(details, stacked ? 2 : 1);
-            action.HorizontalAlignment = HorizontalAlignment.Left;
-            action.Margin = stacked ? new Thickness(0, 12, 0, 0) : new Thickness(20, 0, 0, 0);
-        };
     }
 
     private void MainWindow_SizeChanged(object sender, SizeChangedEventArgs e) => ApplyResponsiveLayout();
@@ -917,7 +953,6 @@ public partial class MainWindow : Window
         var iconOnly = ActualWidth < 900;
         var compact = ActualWidth < 1120;
         var narrow = ActualWidth < 1000;
-        var stackedUpdatesFooter = ActualWidth < 1120;
         var stackedNetworkActions = ActualWidth < 860;
         var stackedNetworkPageHeader = ActualWidth < 1320;
         var stackedNetworkDeviceHeader = ActualWidth < 1280;
@@ -992,13 +1027,8 @@ public partial class MainWindow : Window
         NetworkResultNameColumn.MinWidth = 230;
         NetworkVersionsColumn.MinWidth = 210;
         UpdateFilterColumn.Width = new GridLength(iconOnly ? 130d : narrow ? 145d : 165d);
-        UpdatesFooterSecondRow.Height = stackedUpdatesFooter ? GridLength.Auto : new GridLength(0);
-        Grid.SetRow(UpdatesFooterRight, stackedUpdatesFooter ? 1 : 0);
-        Grid.SetColumn(UpdatesFooterRight, stackedUpdatesFooter ? 0 : 2);
-        Grid.SetColumnSpan(UpdatesFooterRight, stackedUpdatesFooter ? 3 : 1);
-        UpdatesFooterRight.Margin = stackedUpdatesFooter ? new Thickness(0, 8, 0, 0) : new Thickness(0);
-        VisibleUpdatesText.Visibility = stackedUpdatesFooter ? Visibility.Collapsed : Visibility.Visible;
-
+        ArrangeSelectionFooter();
+        ToolsHeading.Visibility = iconOnly ? Visibility.Collapsed : Visibility.Visible;
         SidebarHeading.Visibility = iconOnly ? Visibility.Collapsed : Visibility.Visible;
         SidebarSourceCard.Visibility = iconOnly ? Visibility.Collapsed : Visibility.Visible;
         HistoryHintBadge.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
@@ -1083,11 +1113,11 @@ public partial class MainWindow : Window
         e.Handled = true;
     }
 
-    private bool ConfirmDriverTrial() => MessageBox.Show(this, LocalizationService.Text(
+    private bool ConfirmDriverTrial() => DecisionDialog.Ask(this,
+        LocalizationService.Text("Modalità sperimentale", "Experimental mode"), LocalizationService.Text(
         $"Consentire una prova locale con un solo driver {(IntelTrialCatalog.RealtekBuild ? "Realtek Ethernet" : "Intel Wi-Fi o Ethernet")} alla volta? La rete potrebbe interrompersi. Il recupero manuale non è garantito. Servono una nuova scansione e una conferma per installare. La prova termina chiudendo l’app.",
         $"Allow a local trial of one {(IntelTrialCatalog.RealtekBuild ? "Realtek Ethernet" : "Intel Wi-Fi or Ethernet")} driver at a time? Network access may be interrupted. Manual recovery is not guaranteed. A new scan and confirmation are required to install. The trial ends when you close the app."),
-        LocalizationService.Text("Modalità sperimentale", "Experimental mode"),
-        MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
+        LocalizationService.Text("Attiva prova locale", "Enable local trial"));
 
     private async void OpenDriverRecovery(object sender, RoutedEventArgs e)
     {
@@ -1101,10 +1131,9 @@ public partial class MainWindow : Window
         catch (Win32Exception ex) when (ex.NativeErrorCode == 1223) { }
         catch (Exception)
         {
-            MessageBox.Show(this, LocalizationService.Text(
+            DecisionDialog.Inform(this, "Update Center", LocalizationService.Text(
                 "Impossibile aprire il recupero dei driver. Verifica i privilegi di amministratore.",
-                "Could not open driver recovery. Check administrator privileges."),
-                "Update Center", MessageBoxButton.OK, MessageBoxImage.Warning);
+                "Could not open driver recovery. Check administrator privileges."));
         }
     }
 
@@ -1120,8 +1149,8 @@ public partial class MainWindow : Window
             return;
         }
 
-        var confirmation = MessageBox.Show(
-            this,
+        var confirmation = DecisionDialog.Ask(
+            this, LocalizationService.Text("Riparazione driver con Windows", "Windows driver repair"),
             LocalizationService.Text(
                 $"Update Center riapplicherà il pacchetto driver già registrato e scelto da Windows per:\n\n" +
                 $"{problem.DeviceName}\n{problem.InstalledInfName}\n\n" +
@@ -1129,10 +1158,8 @@ public partial class MainWindow : Window
                 $"Update Center will reapply the driver package already registered and selected by Windows for:\n\n" +
                 $"{problem.DeviceName}\n{problem.InstalledInfName}\n\n" +
                 "The device will be restarted and checked again. The package will not be removed from the system. Continue?"),
-            LocalizationService.Text("Riparazione driver con Windows", "Windows driver repair"),
-            MessageBoxButton.YesNo,
-            MessageBoxImage.Warning);
-        if (confirmation != MessageBoxResult.Yes) return;
+            LocalizationService.Text("Ripara driver", "Repair driver"));
+        if (!confirmation || _viewModel.IsBusy || _driverRepairInProgress) return;
 
         _driverRepairInProgress = true;
         repairButton.Content = LocalizationService.Text("Riparazione in corso…", "Repairing…");
@@ -1144,14 +1171,10 @@ public partial class MainWindow : Window
                 problem.DeviceId,
                 problem.DeviceName,
                 problem.InstalledInfName);
-            MessageBox.Show(
-                this,
-                LocalizationService.Translate(result.Message),
-                result.Success
+            DecisionDialog.Inform(this, result.Success
                     ? LocalizationService.Text("Driver riparato", "Driver repaired")
                     : LocalizationService.Text("Driver ancora da controllare", "Driver still needs checking"),
-                MessageBoxButton.OK,
-                result.Success ? MessageBoxImage.Information : MessageBoxImage.Warning);
+                LocalizationService.Translate(result.Message));
             await _viewModel.RefreshDriverDiagnosticsAsync();
         }
         catch (OperationCanceledException)
@@ -1160,11 +1183,8 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            MessageBox.Show(
-                LocalizationService.Text($"Riparazione non riuscita:\n\n{ex.Message}", $"Repair failed:\n\n{ex.Message}"),
-                LocalizationService.Text("Riparazione driver", "Driver repair"),
-                MessageBoxButton.OK,
-                MessageBoxImage.Error);
+            DecisionDialog.Inform(this, LocalizationService.Text("Riparazione driver", "Driver repair"),
+                LocalizationService.Text($"Riparazione non riuscita:\n\n{ex.Message}", $"Repair failed:\n\n{ex.Message}"));
         }
         finally
         {
@@ -1178,17 +1198,13 @@ public partial class MainWindow : Window
     private async Task RunScanFromProblemAsync(DriverProblemItem problem)
     {
         if (_viewModel.IsBusy) return;
-        MessageBox.Show(
+        DecisionDialog.Inform(this, LocalizationService.Text("Ricerca driver", "Driver search"),
             LocalizationService.Text(
                 $"Update Center cercherà un driver compatibile e verificato per {problem.DeviceName} tramite Windows Update e il catalogo ufficiale dei produttori.",
-                $"Update Center will search for a compatible and verified driver for {problem.DeviceName} via Windows Update and the official vendor catalog."),
-            LocalizationService.Text("Ricerca driver", "Driver search"),
-            MessageBoxButton.OK,
-            MessageBoxImage.Information);
-        ShowPage(HomePage, "Home");
-        await _viewModel.ScanAsync();
-        ShowUpdatesNotification();
-        ShowPage(UpdatesPage, "Aggiornamenti");
+                $"Update Center will search for a compatible and verified driver for {problem.DeviceName} via Windows Update and the official vendor catalog."));
+        if (_viewModel.IsBusy || _driverRepairInProgress || _preparingSummary) return;
+        CloseDriverDetails();
+        await _viewModel.ScanDriversOnlyAsync();
     }
 
     private async void ScheduledScanTimer_Tick(object? sender, EventArgs e)
@@ -1235,6 +1251,7 @@ public partial class MainWindow : Window
 
     private void ShowUpdatesNotification()
     {
+        if (_viewModel.IsBusy || !_viewModel.LastScanSucceeded) return;
         if (!_viewModel.Settings.NotifyWhenUpdatesAreAvailable ||
             _viewModel.AvailableCount == 0 || _notifyIcon is null)
             return;
@@ -1255,7 +1272,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            MessageBox.Show(ex.Message, LocalizationService.Text("Protezione sistema non aperta", "System Protection not opened"), MessageBoxButton.OK, MessageBoxImage.Warning);
+            DecisionDialog.Inform(this, LocalizationService.Text("Protezione sistema non aperta", "System Protection not opened"), ex.Message);
         }
     }
 
@@ -1311,10 +1328,9 @@ public partial class MainWindow : Window
         finally { _supportPageBusy=false; }
     }
 
-    private void ShowSupportPageFailure() => MessageBox.Show(this,LocalizationService.Text(
+    private void ShowSupportPageFailure() => DecisionDialog.Inform(this, "Update Center", LocalizationService.Text(
         "Pagina non aperta. Non è stato possibile verificare la destinazione.",
-        "Page not opened. The destination could not be verified."),
-        "Update Center",MessageBoxButton.OK,MessageBoxImage.Warning);
+        "Page not opened. The destination could not be verified."));
 
     private void OpenTaskManager_Click(object sender, RoutedEventArgs e)
     {
@@ -1324,7 +1340,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            MessageBox.Show(ex.Message, LocalizationService.Text("Gestione attività non aperta", "Task Manager not opened"), MessageBoxButton.OK, MessageBoxImage.Warning);
+            DecisionDialog.Inform(this, LocalizationService.Text("Gestione attività non aperta", "Task Manager not opened"), ex.Message);
         }
     }
 
@@ -1349,7 +1365,7 @@ public partial class MainWindow : Window
         }
         catch (Exception ex)
         {
-            MessageBox.Show(ex.Message, LocalizationService.Text("Copia non riuscita", "Copy failed"), MessageBoxButton.OK, MessageBoxImage.Warning);
+            DecisionDialog.Inform(this, LocalizationService.Text("Copia non riuscita", "Copy failed"), ex.Message);
         }
         finally
         {
@@ -1373,19 +1389,17 @@ public partial class MainWindow : Window
 
     private void ClearHistory_Click(object sender, RoutedEventArgs e)
     {
-        if (MessageBox.Show(
-                LocalizationService.Text("Cancellare la cronologia visibile? I log tecnici resteranno disponibili.", "Clear visible history? Technical logs will remain available."),
-                LocalizationService.Text("Cancella cronologia", "Clear history"),
-                MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes)
-            return;
-        try { _viewModel.ClearHistory(); }
+        if (!DecisionDialog.Ask(this, LocalizationService.Text("Cancella cronologia", "Clear history"),
+            LocalizationService.Text("Cancellare le operazioni concluse? Le verifiche in sospeso e i log tecnici resteranno disponibili.",
+                "Clear completed operations? Pending checks and technical logs will be kept."),
+            LocalizationService.Text("Cancella operazioni concluse", "Clear completed operations"))) return;
+        try { _viewModel.ClearConcludedHistory(); }
         catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException or System.Security.SecurityException)
         {
             LogService.Write("Cancellazione della cronologia non riuscita.", ex);
-            MessageBox.Show(this, LocalizationService.Text(
-                    "Impossibile salvare la modifica. La cronologia visibile è stata conservata.",
-                    "Could not save this change. The visible history was kept."),
-                LocalizationService.Text("Cronologia", "History"), MessageBoxButton.OK, MessageBoxImage.Warning);
+            DecisionDialog.Inform(this, LocalizationService.Text("Cronologia", "History"), LocalizationService.Text(
+                "Impossibile salvare la modifica. La cronologia visibile è stata conservata.",
+                "Could not save this change. The visible history was kept."));
         }
     }
 }

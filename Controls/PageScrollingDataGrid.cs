@@ -17,6 +17,7 @@ public sealed class PageScrollingDataGrid : Decorator
 
     private ScrollViewer? _gridScroll;
     private double _gridHeight;
+    private double? _pendingPageOffset;
 
     public PageScrollingDataGrid()
     {
@@ -55,7 +56,9 @@ public sealed class PageScrollingDataGrid : Decorator
         var offset = 0d;
         if (_gridScroll is { } scroll && Page is { } page && TryGetPageTop(out var top))
         {
-            offset = Math.Clamp(page.VerticalOffset - top, 0, scroll.ScrollableHeight);
+            // ScrollToVerticalOffset queues a request. During that gap a variable
+            // row height can trigger another arrange with the old page offset.
+            offset = Math.Clamp((_pendingPageOffset ?? page.VerticalOffset) - top, 0, scroll.ScrollableHeight);
             if (Math.Abs(scroll.VerticalOffset - offset) > 0.5)
                 scroll.ScrollToVerticalOffset(offset);
         }
@@ -86,6 +89,7 @@ public sealed class PageScrollingDataGrid : Decorator
     {
         if (!ReferenceEquals(e.OriginalSource, sender) || !IsVisible) return;
 
+        if (e.VerticalChange != 0) _pendingPageOffset = null;
         if (e.ViewportHeightChange != 0) InvalidateMeasure();
         else if (e.VerticalChange != 0 || e.ExtentHeightChange != 0) InvalidateArrange();
     }
@@ -94,18 +98,21 @@ public sealed class PageScrollingDataGrid : Decorator
     {
         if (_gridScroll is not { } scroll || !ReferenceEquals(e.OriginalSource, scroll) || !IsVisible) return;
 
+        // A grouped, virtualized grid recalculates its estimated height when
+        // it realizes different rows. The very same event may carry a keyboard
+        // scroll. Discarding that movement resets focus to the old page offset.
         if (e.ExtentHeightChange != 0 || e.ViewportHeightChange != 0)
-        {
             InvalidateMeasure();
-            return;
-        }
 
         // Keyboard navigation and ScrollIntoView can move the native grid.
         // Publish that movement through the page's scrollbar as well.
         if (e.VerticalChange == 0 || Page is not { } page || !TryGetPageTop(out var top)) return;
         var expected = Math.Clamp(page.VerticalOffset - top, 0, scroll.ScrollableHeight);
         if (Math.Abs(e.VerticalOffset - expected) > 0.5)
-            page.ScrollToVerticalOffset(top + e.VerticalOffset);
+        {
+            _pendingPageOffset = top + e.VerticalOffset;
+            page.ScrollToVerticalOffset(_pendingPageOffset.Value);
+        }
     }
 
     private bool TryGetPageTop(out double top)

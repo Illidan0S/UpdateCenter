@@ -70,6 +70,14 @@ var isolatedDataRoot = Path.GetFullPath(Path.Combine(
     Path.GetTempPath(), "UpdateCenter.SmokeTests", Guid.NewGuid().ToString("N")));
 AppPaths.InitializeRoot(isolatedDataRoot);
 
+if (args is ["--scan-213"] or ["--ui-213"] or ["--features-213"])
+{
+    if (args[0] == "--scan-213") await Scan213Tests.RunAsync();
+    else if (args[0] == "--ui-213") await UI213Tests.RunAsync();
+    else await Features213Tests.RunAsync();
+    return;
+}
+
 if (args.Length != 0 && args[0].StartsWith("--inventory-", StringComparison.Ordinal))
 {
     try
@@ -439,14 +447,41 @@ if (args.Length != 0 && args[0].StartsWith("--migration-", StringComparison.Ordi
     try
     {
         AppPathsHardeningTests.Run(isolatedDataRoot);
-        if (args is ["--migration-notes-212", var notes])
+        if (args is ["--migration-notes-213", var currentNotes])
+        {
+            MigrationReceiverTests.CheckReleaseNotes(File.ReadAllText(currentNotes), current: true);
+            Console.WriteLine("PASS MigrationNotes213");
+        }
+        else if (args is ["--migration-contract-213"])
+        {
+            MigrationReceiverTests.CheckContract("2.1.3");
+            Console.WriteLine("PASS MigrationContract213");
+        }
+        else if (args is ["--migration-offline-contract-213"])
+        {
+            MigrationReceiverTests.CheckOfflineContract();
+            Console.WriteLine("PASS MigrationOfflineContract213");
+        }
+        else if (args is ["--migration-offline-213", var publicDir, var fixtureDir, var sourceVersion])
+        {
+            var profile = MigrationReceiverTests.Predecessor(sourceVersion, "2.1.3");
+            MigrationDataTests.Run(profile, () => MigrationReceiverTests.RunOffline(publicDir, fixtureDir, profile));
+            Console.WriteLine($"PASS MigrationOfflineReceiver213 {sourceVersion}");
+        }
+        else if (args is ["--migration-profile-213", var predecessor])
+        {
+            var profile = MigrationReceiverTests.Predecessor(predecessor, "2.1.3");
+            MigrationDataTests.Run(profile, () => { });
+            Console.WriteLine($"PASS MigrationProfile213 {predecessor}");
+        }
+        else if (args is ["--migration-notes-212", var notes])
         {
             MigrationReceiverTests.CheckReleaseNotes(File.ReadAllText(notes));
             Console.WriteLine("PASS MigrationNotes212");
         }
         else if (args is ["--migration-contract-212"])
         {
-            MigrationReceiverTests.CheckContract212();
+            MigrationReceiverTests.CheckContract("2.1.2");
             Console.WriteLine("PASS MigrationContract212");
         }
         else if (args is ["--migration-profile-212", var version])
@@ -460,6 +495,7 @@ if (args.Length != 0 && args[0].StartsWith("--migration-", StringComparison.Ordi
             var (from, to, previous, target) = args switch
             {
                 ["--migration-210", var src, var dst] => (src, dst, "2.0.2", "2.1.0"),
+                ["--migration-213", var src, var dst, var v] => (src, dst, v, "2.1.3"),
                 ["--migration-212", var src, var dst, var v] => (src, dst, v, "2.1.2"),
                 ["--migration-211", var src, var dst, var v] => (src, dst, v, "2.1.1"),
                 _ => throw new ArgumentException("Expected a migration command with public and candidate directories.")
@@ -809,7 +845,10 @@ if (args.Length == 1 && args[0] is "--scan-m7-native" or "--scan-m7-offline" or 
 
 if (args.Length == 2 && args[0] == "--m7-wait-helper")
 {
-    File.WriteAllText(args[1], Environment.ProcessId.ToString());
+    // Publish only after closing the writer, so the parent never opens a partial PID.
+    var pending = args[1] + ".tmp";
+    File.WriteAllText(pending, Environment.ProcessId.ToString());
+    File.Move(pending, args[1]);
     await Task.Delay(Timeout.Infinite);
     return;
 }

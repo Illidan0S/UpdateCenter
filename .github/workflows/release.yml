@@ -17,15 +17,15 @@ permissions:
 
 jobs:
   verify-candidate:
-    if: (github.event_name == 'pull_request' && (github.head_ref == 'qa/rc-202-self-update' || github.head_ref == 'qa/rc-210-self-update' || github.head_ref == 'qa/rc-211-self-update' || github.head_ref == 'qa/rc-212-self-update')) || (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/qa/rc-202-self-update' || github.ref == 'refs/heads/qa/rc-210-self-update' || github.ref == 'refs/heads/qa/rc-211-self-update' || github.ref == 'refs/heads/qa/rc-212-self-update') && inputs.release_tag == '')
+    if: (github.event_name == 'pull_request' && (github.head_ref == 'qa/rc-202-self-update' || github.head_ref == 'qa/rc-210-self-update' || github.head_ref == 'qa/rc-211-self-update' || github.head_ref == 'qa/rc-212-self-update' || github.head_ref == 'qa/rc-213-self-update')) || (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/qa/rc-202-self-update' || github.ref == 'refs/heads/qa/rc-210-self-update' || github.ref == 'refs/heads/qa/rc-211-self-update' || github.ref == 'refs/heads/qa/rc-212-self-update' || github.ref == 'refs/heads/qa/rc-213-self-update') && inputs.release_tag == '')
     uses: ./.github/workflows/rc-verify.yml
     permissions:
       contents: read
 
   build:
-    if: ${{ !((github.event_name == 'pull_request' && (github.head_ref == 'qa/rc-202-self-update' || github.head_ref == 'qa/rc-210-self-update' || github.head_ref == 'qa/rc-211-self-update' || github.head_ref == 'qa/rc-212-self-update')) || (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/qa/rc-202-self-update' || github.ref == 'refs/heads/qa/rc-210-self-update' || github.ref == 'refs/heads/qa/rc-211-self-update' || github.ref == 'refs/heads/qa/rc-212-self-update') && inputs.release_tag == '')) }}
+    if: ${{ !((github.event_name == 'pull_request' && (github.head_ref == 'qa/rc-202-self-update' || github.head_ref == 'qa/rc-210-self-update' || github.head_ref == 'qa/rc-211-self-update' || github.head_ref == 'qa/rc-212-self-update' || github.head_ref == 'qa/rc-213-self-update')) || (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/qa/rc-202-self-update' || github.ref == 'refs/heads/qa/rc-210-self-update' || github.ref == 'refs/heads/qa/rc-211-self-update' || github.ref == 'refs/heads/qa/rc-212-self-update' || github.ref == 'refs/heads/qa/rc-213-self-update') && inputs.release_tag == '')) }}
     runs-on: windows-2022
-    timeout-minutes: 30
+    timeout-minutes: 55
     outputs:
       version: ${{ steps.version.outputs.value }}
       release_tag: ${{ steps.version.outputs.release_tag }}
@@ -75,6 +75,10 @@ jobs:
             if ($env:RELEASE_TAG_INPUT -and $releaseTag -cne $env:RELEASE_TAG_INPUT) {
               throw 'Il tag richiesto differisce dal tag selezionato.'
             }
+            # Restrict tagged releases to supported migration targets.
+            if ($version -cnotin '2.0.2','2.1.0','2.1.1','2.1.2','2.1.3') {
+              throw "Rilascio bloccato per $releaseTag. Manca il contratto di migrazione."
+            }
             $tagCommit = git rev-parse --verify "refs/tags/$releaseTag^{commit}"
             if ($LASTEXITCODE -ne 0 -or $tagCommit -ne $env:GITHUB_SHA) {
               throw "Il tag $releaseTag deve esistere e puntare al commit della build."
@@ -113,6 +117,18 @@ jobs:
       - name: Run updater smoke tests
         shell: pwsh
         run: dotnet run --project .\Tests\UpdateCenter.SmokeTests --configuration Release --no-build --no-restore
+
+      - name: Check scan concurrency, cancellation and retry
+        shell: pwsh
+        run: dotnet run --project .\Tests\UpdateCenter.SmokeTests --configuration Release --no-build --no-restore -- --scan-213
+
+      - name: Check deferred updates, scan history and Windows status
+        shell: pwsh
+        run: dotnet run --project .\Tests\UpdateCenter.SmokeTests --configuration Release --no-build --no-restore -- --features-213
+
+      - name: Check selection, warnings and localized layouts
+        shell: pwsh
+        run: dotnet run --project .\Tests\UpdateCenter.SmokeTests --configuration Release --no-build --no-restore -- --ui-213
 
       - name: Check app update detection
         shell: pwsh
@@ -269,7 +285,7 @@ jobs:
 
       - name: Verify published clients against the final release files
         id: migration
-        if: (steps.version.outputs.value == '2.0.2' || steps.version.outputs.value == '2.1.0' || steps.version.outputs.value == '2.1.1' || steps.version.outputs.value == '2.1.2') && steps.version.outputs.unsigned_release == 'true'
+        if: (steps.version.outputs.value == '2.0.2' || steps.version.outputs.value == '2.1.0' || steps.version.outputs.value == '2.1.1' || steps.version.outputs.value == '2.1.2' || steps.version.outputs.value == '2.1.3') && steps.version.outputs.unsigned_release == 'true'
         shell: pwsh
         env:
           CANDIDATE_DIRECTORY: ${{ steps.package.outputs.directory }}
@@ -318,7 +334,7 @@ jobs:
           . .\scripts\ReleaseArtifactPolicy.ps1
           $mode = Get-VerifiedArtifactMode ([xml](Get-Content -LiteralPath '.\UpdateCenter.csproj' -Raw))
           Confirm-ReleaseAssets $env:ASSET_DIRECTORY $env:RELEASE_VERSION $mode
-          if ($env:RELEASE_VERSION -cin @('2.1.0', '2.1.1', '2.1.2')) {
+          if ($env:RELEASE_VERSION -cin @('2.1.0', '2.1.1', '2.1.2', '2.1.3')) {
             Confirm-MigrationReceipt $env:ASSET_DIRECTORY $mode $env:MIGRATED_HASHES
           }
           $assets = @(Get-ChildItem -LiteralPath $env:ASSET_DIRECTORY -File | ForEach-Object { $_.FullName })
@@ -347,14 +363,14 @@ jobs:
               throw "Il file delle note è vuoto: $notesPath"
             }
             $notesArgs = @('--notes-file', $notesPath)
-          } elseif ($env:RELEASE_TAG -cin @('v2.0.0', 'v2.0.1', 'v2.0.2', 'v2.1.1', 'v2.1.2')) {
+          } elseif ($env:RELEASE_TAG -cin @('v2.0.0', 'v2.0.1', 'v2.0.2', 'v2.1.1', 'v2.1.2', 'v2.1.3')) {
             throw "Mancano le note di rilascio: $notesPath"
           } else {
             $notesArgs = @('--generate-notes')
           }
           # Create once. Concurrent or repeated release attempts cannot replace uploaded assets.
-          # Keep 2.1.2 private until its five server digests and migration receipt are checked.
-          $visibilityArgs = @(if ($env:RELEASE_TAG -ceq 'v2.1.2') { '--draft' })
+          # Keep each candidate private until its server digests and migration receipt are checked.
+          $visibilityArgs = @(if ($env:RELEASE_TAG -cin 'v2.1.2','v2.1.3') { '--draft' })
           gh release create $env:RELEASE_TAG $assets `
             --repo "$env:GITHUB_REPOSITORY" `
             --title "UpdateCenter $env:RELEASE_VERSION" `
@@ -362,3 +378,17 @@ jobs:
             @visibilityArgs `
             --verify-tag
           if ($LASTEXITCODE -ne 0) { throw "Creazione della Release GitHub non riuscita (exit code $LASTEXITCODE)." }
+          if ($env:RELEASE_TAG -ceq 'v2.1.3') {
+            # The tag endpoint only returns published releases. Read draft metadata
+            # using the authenticated list, and leave the draft private even on success.
+            $raw = gh api "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" --paginate --slurp
+            if ($LASTEXITCODE -ne 0) { throw 'Impossibile verificare la bozza GitHub.' }
+            $pages = ConvertFrom-Json -InputObject ($raw -join [Environment]::NewLine) -NoEnumerate
+            $drafts = @(foreach ($page in $pages) {
+              foreach ($release in $page) {
+                if ($release.tag_name -ceq $env:RELEASE_TAG) { $release }
+              }
+            })
+            if ($drafts.Count -ne 1) { throw 'Bozza GitHub mancante o ambigua.' }
+            Confirm-MigrationDraft $env:ASSET_DIRECTORY $mode $env:MIGRATED_HASHES $env:RELEASE_TAG $drafts[0]
+          }

@@ -1,14 +1,16 @@
 [CmdletBinding(DefaultParameterSetName='Candidate')]
 param(
     [Parameter(Mandatory)][string]$PublicDirectory,
-    [ValidateSet('2.0.0','2.0.2','2.1.0','2.1.1')][string]$PublicVersion,
+    [ValidateSet('2.0.0','2.0.2','2.1.0','2.1.1','2.1.2')][string]$PublicVersion,
     [Parameter(Mandatory, ParameterSetName='Candidate')][string]$CandidateDirectory,
-    [Parameter(Mandatory, ParameterSetName='Profile')][switch]$ProfileOnly
+    [Parameter(Mandatory, ParameterSetName='Profile')][switch]$ProfileOnly,
+    [Parameter(Mandatory, ParameterSetName='Fixture')][string]$OfflineFixtureDirectory
 )
 
 $ErrorActionPreference = 'Stop'
 $published = (Resolve-Path -LiteralPath $PublicDirectory).ProviderPath
-if (-not $ProfileOnly) { $candidate = (Resolve-Path -LiteralPath $CandidateDirectory).ProviderPath }
+if ($OfflineFixtureDirectory) { $candidate = (Resolve-Path -LiteralPath $OfflineFixtureDirectory).ProviderPath }
+elseif (-not $ProfileOnly) { $candidate = (Resolve-Path -LiteralPath $CandidateDirectory).ProviderPath }
 . (Join-Path $PSScriptRoot '../scripts/ReleaseArtifactPolicy.ps1')
 $probe = Join-Path $PSScriptRoot 'Public200Candidate'
 $tempRoot = [IO.Path]::GetFullPath([IO.Path]::GetTempPath())
@@ -17,10 +19,14 @@ $assemblies = Join-Path $scratch 'shipped'
 $compiled = Join-Path $scratch 'compiled'
 $version = ([xml](Get-Content -LiteralPath (Join-Path $PSScriptRoot '../UpdateCenter.csproj') -Raw)).Project.PropertyGroup.Version |
     Where-Object { $_ }
-if (@($version).Count -ne 1 -or $version -cnotin '2.0.2','2.1.0','2.1.1','2.1.2') { throw 'Unsupported public migration target.' }
-if ($version -cin '2.1.1','2.1.2') {
+if (@($version).Count -ne 1 -or $version -cnotin '2.0.2','2.1.0','2.1.1','2.1.2','2.1.3') { throw 'Unsupported public migration target.' }
+if ($version -cin '2.1.1','2.1.2','2.1.3') {
     if (-not $PublicVersion) { throw "Specify the actual predecessor for $version." }
-    $predecessors = if ($version -ceq '2.1.2') { '2.0.2','2.1.0','2.1.1' } else { '2.0.0','2.0.2','2.1.0' }
+    $predecessors = switch ($version) {
+        '2.1.3' { '2.0.0','2.0.2','2.1.0','2.1.1','2.1.2' }
+        '2.1.2' { '2.0.2','2.1.0','2.1.1' }
+        '2.1.1' { '2.0.0','2.0.2','2.1.0' }
+    }
     if ($PublicVersion -cnotin $predecessors) { throw "Unexpected predecessor $PublicVersion for $version." }
 }
 else {
@@ -29,6 +35,10 @@ else {
     $PublicVersion = $expected
 }
 $source = 'Public' + $PublicVersion.Replace('.', '')
+if ($OfflineFixtureDirectory -and ($version -cne '2.1.3' -or
+    (Get-Item -LiteralPath (Join-Path $candidate 'UpdateCenter-Setup-v2.1.3.exe')).VersionInfo.FileDescription.Trim() -cne 'Offline fixture only')) {
+    throw 'Only the non-installable 2.1.3 fixture is allowed for this test.'
+}
 $mode = if ($PublicVersion -ceq '2.0.0') { 'historical' } else { 'approved' }
 Confirm-ReleaseAssets $published $PublicVersion $mode
 $candidateFiles = @("UpdateCenter-v$version-Portable.exe", "UpdateCenter-v$version-Portable.exe.sha256",
@@ -47,7 +57,7 @@ if ([IO.Directory]::Exists($scratch)) { throw 'Test scratch already exists.' }
 [void][IO.Directory]::CreateDirectory($assemblies)
 try {
     $probeArgs = @($published, '--version', $PublicVersion, '--output', $assemblies)
-    if (-not $ProfileOnly -and $version -cne '2.0.2') {
+    if (-not $ProfileOnly -and !$OfflineFixtureDirectory -and $version -cne '2.0.2') {
         $probeArgs += @('--target', $version, '--candidate', $candidate, '--smoke',
             (Join-Path $PSScriptRoot 'UpdateCenter.SmokeTests/bin/Release/net10.0-windows10.0.17763.0/win-x64'))
     }
@@ -69,6 +79,12 @@ try {
         New-UnsignedUpdateManifest $fixture $version
         & dotnet (Join-Path $compiled 'UpdateCenter.SmokeTests.dll') $published $fixture --profile-only
         if ($LASTEXITCODE -ne 0) { throw 'The offline profile and discovery check failed.' }
+        return
+    }
+    if ($OfflineFixtureDirectory) {
+        & dotnet (Join-Path $compiled 'UpdateCenter.SmokeTests.dll') $published $candidate --offline-fixture
+        if ($LASTEXITCODE -ne 0) { throw 'The offline fixture check failed.' }
+        if (Compare-Object $before @(Get-CandidateHashes) -SyncWindow 0) { throw 'Fixture changed during verification.' }
         return
     }
     $receiptPath = Join-Path $scratch 'completed.txt'

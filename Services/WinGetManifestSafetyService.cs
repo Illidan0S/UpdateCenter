@@ -22,6 +22,7 @@ internal sealed partial class WinGetManifestSafetyService
     private readonly string _architecture;
     private readonly Func<bool> _isAdministrator;
     private readonly ManifestSource? _sizeSource;
+    internal bool DeferSizeLookup { get; init; }
     private readonly HttpClient? _releaseClient;
 
     internal WinGetManifestSafetyService(
@@ -426,6 +427,11 @@ internal sealed partial class WinGetManifestSafetyService
         if (_sizeSource is null || !item.CanInstall || item.DownloadSizeBytes > 0 ||
             SinglePayload(item.Id, item.AvailableVersion, metadata, item.WinGetBinding) is not { } payload ||
             !Uri.TryCreate(payload.Url, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps) return;
+        if (DeferSizeLookup)
+        {
+            DeferredDownloadSize.Register(item, ct => _sizeSource.ReadSizeAsync(uri, payload.Hash, ct));
+            return;
+        }
         if (await _sizeSource.ReadSizeAsync(uri, payload.Hash, token).ConfigureAwait(false) is > 0 and var bytes)
         {
             item.DownloadSizeBytes = bytes;
@@ -494,7 +500,7 @@ internal sealed partial class WinGetManifestSafetyService
 
     private static string NormalizeArchitecture(string value) => value.Trim().ToLowerInvariant();
 
-    private static string FormatBytes(long bytes)
+    internal static string FormatBytes(long bytes)
     {
         string[] units = ["B", "KB", "MB", "GB", "TB"];
         var value = (double)Math.Max(0, bytes);

@@ -38,6 +38,22 @@ function Confirm-MigrationReceipt([string]$Directory, [string]$Mode, [string]$Re
     }
 }
 
+function Confirm-MigrationDraft([string]$Directory, [string]$Mode, [string]$Receipt, [string]$Tag, $Draft) {
+    Confirm-MigrationReceipt $Directory $Mode $Receipt
+    if ($Draft.tag_name -cne $Tag -or $Draft.draft -isnot [bool] -or !$Draft.draft -or
+        $Draft.prerelease -isnot [bool] -or $Draft.prerelease -or $Draft.assets -isnot [array] -or $Draft.assets.Count -ne 5) {
+        throw 'Expected a private draft with the exact five migration-tested assets.'
+    }
+    foreach ($file in Get-ChildItem -LiteralPath $Directory -File -Force) {
+        $remote = @($Draft.assets | Where-Object { $_.name -ceq $file.Name })
+        $hash = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+        if ($remote.Count -ne 1 -or $remote[0].state -cne 'uploaded' -or
+            $remote[0].size -ne $file.Length -or $remote[0].digest -cne "sha256:$hash") {
+            throw "Draft asset differs from the verified release: $($file.Name)."
+        }
+    }
+}
+
 function Get-UnsignedManifestBytes([string]$Directory, [string]$Version) {
     $content = [ordered]@{
         schema = 1

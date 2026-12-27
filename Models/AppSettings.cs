@@ -11,6 +11,9 @@ public sealed class AppSettings
     public bool CheckAppUpdatesAutomatically { get; set; } = true;
     public bool NotifyWhenUpdatesAreAvailable { get; set; } = true;
     public DateTime? LastScanUtc { get; set; }
+    public DateTime? LastCompleteScanUtc { get; set; }
+    public DateTime? LastDriverScanUtc { get; set; }
+    public DateTime? LastScanAttemptUtc { get; set; }
     public DateTime? LastAppUpdateCheckUtc { get; set; }
     public string PendingAppUpdateVersion { get; set; } = "";
     public string IgnoredAppVersion { get; set; } = "";

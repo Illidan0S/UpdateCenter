@@ -81,9 +81,15 @@ internal static class HardwareNetworkUiTests
             var track=bar.Template.FindName("PART_Track",bar) as FrameworkElement;
             var indicator=bar.Template.FindName("PART_Indicator",bar) as FrameworkElement;
             var background=bar.Template.FindName("UsageTrack",bar) as Border;
-            Check(track is not null && indicator is not null && Math.Abs(track.ActualHeight-6)<0.01 && Math.Abs(indicator.ActualHeight-6)<0.01,
-                $"Hardware track/indicator heights are {track?.ActualHeight}/{indicator?.ActualHeight}; expected 6");
-            Check(background is not null && Math.Abs(background.ActualHeight-6)<0.01,"Hardware background height is not 6");
+            // A 6-DIP track at 125% occupies 7.5 physical pixels. WPF rounds the
+            // layout to whole pixels when UseLayoutRounding is inherited from the shell.
+            var scale = VisualTreeHelper.GetDpi(bar).DpiScaleY;
+            var expected = bar.UseLayoutRounding ? Math.Round(6 * scale) / scale : 6;
+            Check(Math.Abs(bar.Height-6)<0.01 && track is not null && indicator is not null &&
+                Math.Abs(track.ActualHeight-expected)<0.01 && Math.Abs(indicator.ActualHeight-expected)<0.01,
+                $"Hardware track/indicator heights are {track?.ActualHeight}/{indicator?.ActualHeight}; expected {expected} for 6 DIP at {scale}");
+            Check(background is not null && Math.Abs(background.ActualHeight-expected)<0.01,
+                "Hardware background does not match the pixel-aligned 6-DIP track");
             Check(track!.ActualWidth>0 && Math.Abs(indicator!.ActualWidth-track.ActualWidth*bar.Value/bar.Maximum)<2,
                 "Hardware indicator width does not match its usage value");
             Check(Equals(background!.Background,bar.Background) && indicator is Border indicatorBorder && Equals(indicatorBorder.Background,bar.Foreground),

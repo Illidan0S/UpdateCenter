@@ -92,15 +92,12 @@ public partial class ConnectionRequestWindow : Window
                 }
             }, TimeSpan.FromSeconds(15));
             if (!response.Success) throw new InvalidOperationException(response.Message);
-            MessageBox.Show(
+            DecisionDialog.Inform(this, "Update Center",
                 accept
                     ? LocalizationService.IsEnglish
                         ? $"This PC is now connected to {_request.ControllerName}."
                         : $"Questo PC è ora collegato a {_request.ControllerName}."
-                    : LocalizationService.Text("Richiesta di collegamento rifiutata.", "Connection request rejected."),
-                "Update Center",
-                MessageBoxButton.OK,
-                accept ? MessageBoxImage.Information : MessageBoxImage.None);
+                    : LocalizationService.Text("Richiesta di collegamento rifiutata.", "Connection request rejected."));
             Close();
         }
         catch (Exception ex)

@@ -18,6 +18,19 @@ public sealed class QuickHardwareDataService
 
     public async Task<QuickHardwareSnapshot> LoadAsync(CancellationToken cancellationToken)
     {
+        var (hardwareTask, storageTask) = Start(cancellationToken);
+        await Task.WhenAll(hardwareTask, storageTask).ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+        return new QuickHardwareSnapshot(
+            await hardwareTask.ConfigureAwait(false),
+            await storageTask.ConfigureAwait(false));
+    }
+
+    // The preview needs a single snapshot. During a scan the driver branch can start
+    // as soon as the physical inventory arrives, even if the storage query is slow.
+    internal (Task<HardwareScanResult?> Hardware, Task<StorageHealthScanResult?> Storage) Start(
+        CancellationToken cancellationToken)
+    {
         cancellationToken.ThrowIfCancellationRequested();
         var hardwareTask = CaptureAsync(
             token => _hardwareInventory.ScanAsync(token),
@@ -28,11 +41,7 @@ public sealed class QuickHardwareDataService
             "inventario locale dello storage",
             cancellationToken, "quick.storage");
 
-        await Task.WhenAll(hardwareTask, storageTask).ConfigureAwait(false);
-        cancellationToken.ThrowIfCancellationRequested();
-        return new QuickHardwareSnapshot(
-            await hardwareTask.ConfigureAwait(false),
-            await storageTask.ConfigureAwait(false));
+        return (hardwareTask, storageTask);
     }
 
     internal static async Task<T?> CaptureAsync<T>(

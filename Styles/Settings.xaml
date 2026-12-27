@@ -42,6 +42,34 @@
         <Setter Property="FontSize" Value="{DynamicResource FontSize13}" />
         <Setter Property="FocusVisualStyle" Value="{StaticResource AppearanceKeyboardFocus}" />
     </Style>
+    <Style x:Key="HomeScanButtonDark" TargetType="Button" BasedOn="{StaticResource SettingsSaveButton}">
+        <Style.Triggers>
+            <!-- Keep the inherited disabled colors and the template's interaction feedback. -->
+            <Trigger Property="IsEnabled" Value="True">
+                <Setter Property="Foreground" Value="{DynamicResource SurfaceBrush}" />
+                <Setter Property="Background" Value="#9296FF" />
+            </Trigger>
+        </Style.Triggers>
+    </Style>
+    <Style x:Key="HomeScanButtonLight" TargetType="Button" BasedOn="{StaticResource SettingsSaveButton}">
+        <Style.Triggers>
+            <!-- RoundedButton composites the entire button over white at 88% and 80%. -->
+            <MultiTrigger>
+                <MultiTrigger.Conditions>
+                    <Condition Property="IsEnabled" Value="True" />
+                    <Condition Property="IsMouseOver" Value="True" />
+                </MultiTrigger.Conditions>
+                <Setter Property="Background" Value="#393ED7" />
+            </MultiTrigger>
+            <MultiTrigger>
+                <MultiTrigger.Conditions>
+                    <Condition Property="IsEnabled" Value="True" />
+                    <Condition Property="IsPressed" Value="True" />
+                </MultiTrigger.Conditions>
+                <Setter Property="Background" Value="#1015B4" />
+            </MultiTrigger>
+        </Style.Triggers>
+    </Style>
     <Style x:Key="SettingsMetadata" TargetType="Border">
         <Setter Property="Background" Value="{DynamicResource SurfaceAltBrush}" />
         <Setter Property="CornerRadius" Value="8" />

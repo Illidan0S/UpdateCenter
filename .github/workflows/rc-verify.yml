@@ -3,7 +3,7 @@ name: Verify UpdateCenter release candidate
 on:
   workflow_call:
   push:
-    branches: [qa/rc-202-self-update, qa/rc-210-self-update, qa/rc-211-self-update, qa/rc-212-self-update]
+    branches: [qa/rc-202-self-update, qa/rc-210-self-update, qa/rc-211-self-update, qa/rc-212-self-update, qa/rc-213-self-update]
 
 permissions:
   contents: read
@@ -11,7 +11,7 @@ permissions:
 jobs:
   verify:
     runs-on: windows-2022
-    timeout-minutes: 45
+    timeout-minutes: 55
     env:
       UNSIGNED_UPDATE_APPROVED_TAG: ${{ vars.UNSIGNED_UPDATE_APPROVED_TAG }}
     defaults:
@@ -118,6 +118,18 @@ jobs:
       - name: Isolate test profiles on Windows
         shell: pwsh
         run: .\.github\Initialize-TestTemp.ps1
+
+      - name: Check scan concurrency, cancellation and retry
+        shell: pwsh
+        run: dotnet run --project .\Tests\UpdateCenter.SmokeTests --configuration Release --no-build --no-restore -- --scan-213
+
+      - name: Check deferred updates, scan history and Windows status
+        shell: pwsh
+        run: dotnet run --project .\Tests\UpdateCenter.SmokeTests --configuration Release --no-build --no-restore -- --features-213
+
+      - name: Check selection, warnings and localized layouts
+        shell: pwsh
+        run: dotnet run --project .\Tests\UpdateCenter.SmokeTests --configuration Release --no-build --no-restore -- --ui-213
 
       - name: Run the published-client and candidate migration checks
         run: .\Tests\Verify-ReleaseMigration.ps1 -CandidateDirectory '_output\rc-artifacts'

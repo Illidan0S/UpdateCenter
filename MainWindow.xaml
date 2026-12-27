@@ -98,12 +98,13 @@
             </Grid>
 
             <Grid Grid.Row="1">
+                <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition x:Name="SidebarColumn" Width="230" />
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
 
-                <Border Grid.Column="0" Margin="12,0,0,12" CornerRadius="18" Background="{DynamicResource SurfaceBrush}"
+                <Border Grid.Column="0" Grid.RowSpan="2" Margin="12,0,0,12" CornerRadius="18" Background="{DynamicResource SurfaceBrush}"
                         BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1">
                     <Grid Margin="8">
                         <Grid.RowDefinitions>
@@ -121,18 +122,63 @@
                                 <Button x:Name="UpdatesNav" Style="{StaticResource ShellNavigationButton}" Content="Aggiornamenti" Click="UpdatesNav_Click">
                                     <Button.Resources><PathGeometry x:Key="NavigationIcon" Figures="M12,3 V16 M6,10 L12,16 L18,10 M4,18 V21 H20 V18" /></Button.Resources>
                                 </Button>
-                                <Button x:Name="SystemInfoNav" Style="{StaticResource ShellNavigationButton}" Content="Hardware" Click="SystemInfoNav_Click">
-                                    <Button.Resources><PathGeometry x:Key="NavigationIcon" Figures="M3,4 H21 V17 H3 Z M8,21 H16 M12,17 V21" /></Button.Resources>
-                                </Button>
                                 <Button x:Name="HardwareNav" Style="{StaticResource ShellNavigationButton}" Content="Driver e chipset" Click="HardwareNav_Click">
                                     <Button.Resources><PathGeometry x:Key="NavigationIcon" Figures="M6,6 H18 V18 H6 Z M9,9 H15 V15 H9 Z M9,3 V6 M15,3 V6 M9,18 V21 M15,18 V21 M3,9 H6 M3,15 H6 M18,9 H21 M18,15 H21" /></Button.Resources>
                                 </Button>
                                 <Button x:Name="HistoryNav" Style="{StaticResource ShellNavigationButton}" Content="Cronologia" Click="HistoryNav_Click">
                                     <Button.Resources><PathGeometry x:Key="NavigationIcon" Figures="M12,3 A9,9 0 1 0 21,12 A9,9 0 0 0 12,3 M12,7 V12 L16,14" /></Button.Resources>
                                 </Button>
-                                <Button x:Name="NetworkNav" Style="{StaticResource ShellNavigationButton}" Content="Gestione rete" Click="NetworkNav_Click">
-                                    <Button.Resources><PathGeometry x:Key="NavigationIcon" Figures="M9,2 H15 V8 H9 Z M2,16 H8 V22 H2 Z M16,16 H22 V22 H16 Z M12,8 V12 M5,16 V12 H19 V16" /></Button.Resources>
-                                </Button>
+                                <Expander x:Name="ToolsMenu" HorizontalContentAlignment="Stretch" Margin="0,3" Foreground="{DynamicResource TextBrush}"
+                                          AutomationProperties.Name="{Binding UiLabels[Tools]}" ToolTip="{Binding UiLabels[Tools]}">
+                                    <Expander.Template>
+                                        <ControlTemplate TargetType="Expander">
+                                            <StackPanel>
+                                                <ToggleButton x:Name="ToolsToggle" IsChecked="{Binding IsExpanded, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}"
+                                                              Content="{TemplateBinding Header}" MinHeight="44" Cursor="Hand"
+                                                              HorizontalContentAlignment="Stretch" FocusVisualStyle="{StaticResource AppearanceKeyboardFocus}"
+                                                              AutomationProperties.Name="{Binding UiLabels[Tools]}">
+                                                    <ToggleButton.Template>
+                                                        <ControlTemplate TargetType="ToggleButton">
+                                                            <Border x:Name="ToggleSurface" CornerRadius="8" Padding="9,4" Background="Transparent">
+                                                                <Grid>
+                                                                    <Grid.ColumnDefinitions><ColumnDefinition Width="24" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                                                    <Path x:Name="Arrow" Data="M4,1 L10,7 L4,13" Width="14" Height="14"
+                                                                          Stroke="{DynamicResource TextBrush}" StrokeThickness="1.6"
+                                                                          HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                                                    <ContentPresenter Grid.Column="1" VerticalAlignment="Center" />
+                                                                </Grid>
+                                                            </Border>
+                                                            <ControlTemplate.Triggers>
+                                                                <Trigger Property="IsMouseOver" Value="True">
+                                                                    <Setter TargetName="ToggleSurface" Property="Background" Value="{DynamicResource SurfaceAltBrush}" />
+                                                                </Trigger>
+                                                                <Trigger Property="IsChecked" Value="True">
+                                                                    <Setter TargetName="Arrow" Property="Data" Value="M1,4 L7,10 L13,4" />
+                                                                </Trigger>
+                                                            </ControlTemplate.Triggers>
+                                                        </ControlTemplate>
+                                                    </ToggleButton.Template>
+                                                </ToggleButton>
+                                                <ContentPresenter x:Name="ToolsBody" Visibility="Collapsed" />
+                                            </StackPanel>
+                                            <ControlTemplate.Triggers>
+                                                <Trigger Property="IsExpanded" Value="True"><Setter TargetName="ToolsBody" Property="Visibility" Value="Visible" /></Trigger>
+                                            </ControlTemplate.Triggers>
+                                        </ControlTemplate>
+                                    </Expander.Template>
+                                    <Expander.Header>
+                                        <TextBlock x:Name="ToolsHeading" Text="{Binding UiLabels[Tools]}" Foreground="{DynamicResource TextBrush}"
+                                                   FontSize="{DynamicResource FontSize13}" Margin="5,8" />
+                                    </Expander.Header>
+                                    <StackPanel>
+                                        <Button x:Name="SystemInfoNav" Style="{StaticResource ShellNavigationButton}" Content="Hardware" Click="SystemInfoNav_Click">
+                                            <Button.Resources><PathGeometry x:Key="NavigationIcon" Figures="M3,4 H21 V17 H3 Z M8,21 H16 M12,17 V21" /></Button.Resources>
+                                        </Button>
+                                        <Button x:Name="NetworkNav" Style="{StaticResource ShellNavigationButton}" Content="Gestione rete" Click="NetworkNav_Click">
+                                            <Button.Resources><PathGeometry x:Key="NavigationIcon" Figures="M9,2 H15 V8 H9 Z M2,16 H8 V22 H2 Z M16,16 H22 V22 H16 Z M12,8 V12 M5,16 V12 H19 V16" /></Button.Resources>
+                                        </Button>
+                                    </StackPanel>
+                                </Expander>
                                 <Button x:Name="SettingsNav" Style="{StaticResource ShellNavigationButton}" Content="Impostazioni" Click="SettingsNav_Click">
                                     <Button.Resources><PathGeometry x:Key="NavigationIcon" Figures="M4,4 H20 M4,12 H20 M4,20 H20 M8,1 V7 M16,9 V15 M10,17 V23" /></Button.Resources>
                                 </Button>
@@ -148,7 +194,41 @@
                     </Grid>
                 </Border>
 
-                <Grid x:Name="ContentHost" Grid.Column="1" Margin="18,0,18,18">
+                <!-- A scan must remain visible and cancellable when the user changes page. -->
+                <Border Grid.Column="1" CornerRadius="10" Padding="12,7" Margin="14,0,14,9" Background="{DynamicResource SurfaceBrush}">
+                    <Border.Style>
+                        <Style TargetType="Border">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                            <Style.Triggers>
+                                <DataTrigger Binding="{Binding IsProgressIndeterminate}" Value="True">
+                                    <Setter Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding HasFailedSources}" Value="True">
+                                    <Setter Property="Visibility" Value="Visible" />
+                                </DataTrigger>
+                                <DataTrigger Binding="{Binding Visibility, ElementName=HomePage}" Value="Visible">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                </DataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
+                    <Grid>
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                        <StackPanel Margin="0,0,10,0" VerticalAlignment="Center">
+                            <TextBlock Text="{Binding StatusText}" FontWeight="SemiBold" AutomationProperties.LiveSetting="Polite" TextWrapping="Wrap" />
+                            <TextBlock Text="{Binding ScanSourcesSummary}" TextWrapping="Wrap" FontSize="{DynamicResource FontSize11}" Foreground="{DynamicResource MutedTextBrush}" />
+                            <ProgressBar x:Name="UpdatesScanProgress" Style="{StaticResource ScanProgressBar}" IsIndeterminate="{Binding IsProgressIndeterminate}" Height="3" Margin="0,5,0,0"
+                                         AutomationProperties.Name="{Binding StatusText}" Visibility="{Binding IsProgressIndeterminate, Converter={StaticResource BooleanToVisibility}}" />
+                        </StackPanel>
+                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                            <Button Content="{Binding UiLabels[StopScan]}" Style="{StaticResource SecondaryButton}" Padding="12,7"
+                                    Click="CancelScan_Click" Visibility="{Binding IsScanRunning, Converter={StaticResource BooleanToVisibility}}" />
+                            <Button Content="{Binding UiLabels[RetrySources]}" Style="{StaticResource SecondaryButton}" Padding="12,7"
+                                    Click="RetrySources_Click" Visibility="{Binding CanRetryFailedSources, Converter={StaticResource BooleanToVisibility}}" />
+                        </StackPanel>
+                    </Grid>
+                </Border>
+                <Grid x:Name="ContentHost" Grid.Row="1" Grid.Column="1" Margin="18,0,18,18">
                     <!-- HOME -->
                     <ScrollViewer x:Name="HomePage" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Padding="0,0,8,0">
                         <StackPanel x:Name="HomeContent" VerticalAlignment="Top">
@@ -199,12 +279,17 @@
                                     <StackPanel>
                                         <Border Style="{DynamicResource SettingsCard}" Padding="{DynamicResource HomeCardPadding}">
                                             <StackPanel>
-                                                <TextBlock Text="Mantieni il PC aggiornato" FontSize="{DynamicResource FontSize27}" FontWeight="SemiBold" />
-                                                <TextBlock Text="Controlla software e driver da fonti ufficiali, poi scegli tu cosa installare."
+                                                <TextBlock Text="{Binding UiLabels[Ready]}" FontSize="{DynamicResource FontSize27}" FontWeight="SemiBold" />
+                                                <TextBlock Text="{Binding UiLabels[Overview]}"
                                                            Style="{DynamicResource AppearanceDescription}" Margin="0,8,0,18" />
                                                 <WrapPanel>
+                                                    <Button x:Name="HomeViewUpdatesButton" Content="Vedi aggiornamenti"
+                                                            Visibility="{Binding HasScanResults, Converter={StaticResource BooleanToVisibility}}"
+                                                            Style="{DynamicResource SettingsSaveButton}" Click="OpenUpdates_Click" Margin="0,0,12,0"/>
                                                     <Button x:Name="HomeScanButton" Content="Avvia scansione" Style="{DynamicResource SettingsSaveButton}"
                                                             IsEnabled="{Binding CanScan}" Click="Scan_Click" Margin="0,0,12,0" />
+                                                    <Button x:Name="HomeRetryButton" Content="{Binding UiLabels[RetrySources]}" Style="{DynamicResource SettingsButton}"
+                                                            Visibility="{Binding CanRetryFailedSources, Converter={StaticResource BooleanToVisibility}}" Click="RetrySources_Click" />
                                                     <Button x:Name="HomeCancelButton" Content="Annulla" IsEnabled="{Binding IsScanRunning}" Click="CancelScan_Click"
                                                             Style="{DynamicResource SettingsButton}"
                                                             Visibility="{Binding IsScanRunning, Converter={StaticResource BooleanToVisibility}}" />
@@ -237,6 +322,20 @@
                                         </Border>
 
                                         <Grid x:Name="HomeMetrics" Margin="0,0,0,14">
+                                            <Grid.Style>
+                                                <Style TargetType="Grid">
+                                                    <Style.Triggers>
+                                                        <MultiDataTrigger>
+                                                            <MultiDataTrigger.Conditions>
+                                                                <Condition Binding="{Binding AvailableCount}" Value="0" />
+                                                                <Condition Binding="{Binding ScannedCount}" Value="0" />
+                                                                <Condition Binding="{Binding IsBusy}" Value="False" />
+                                                            </MultiDataTrigger.Conditions>
+                                                            <Setter Property="Visibility" Value="Collapsed" />
+                                                        </MultiDataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Grid.Style>
                                             <Grid.RowDefinitions>
                                                 <RowDefinition Height="Auto" />
                                                 <RowDefinition Height="Auto" />
@@ -260,7 +359,7 @@
                                                     <TextBlock Text="{Binding HomeAvailableLabel}" Style="{DynamicResource AppearanceDescription}" />
                                                     <TextBlock x:Name="HomeAvailableCount" Text="{Binding HomeAvailableCount}" FontSize="{DynamicResource FontSize30}" Foreground="{DynamicResource AccentBrush}" FontWeight="SemiBold" Margin="0,6,0,0" />
                                                     <TextBlock Text="{Binding HomeAvailability}" Style="{DynamicResource AppearanceDescription}"
-                                                               Margin="0,8,0,0" Visibility="{DynamicResource HomeAvailabilityVisibility}" />
+                                                               Margin="0,8,0,0" TextWrapping="Wrap" />
                                                 </StackPanel>
                                             </Border>
                                             <Border x:Name="HomeSelectedCard" Grid.Column="4" Style="{DynamicResource SettingsCard}" Margin="0" Padding="{DynamicResource HomeMetricPadding}">
@@ -276,21 +375,31 @@
                                     <StackPanel x:Name="HomeSummary" Grid.Row="1">
                                         <Border Style="{DynamicResource SettingsCard}" Margin="0" Padding="{DynamicResource HomeCardPadding}">
                                             <Grid x:Name="HomeLastScanLayout">
-                                                <Grid.RowDefinitions>
-                                                    <RowDefinition Height="Auto" />
-                                                    <RowDefinition x:Name="HomeLastScanActionsRow" Height="0" />
-                                                </Grid.RowDefinitions>
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition Width="*" />
-                                                    <ColumnDefinition Width="Auto" />
-                                                </Grid.ColumnDefinitions>
                                                 <StackPanel x:Name="HomeLastScanDetails">
-                                                    <TextBlock Text="Ultima scansione" Style="{DynamicResource AppearanceDescription}" />
-                                                    <TextBlock x:Name="HomeLastScanText" Text="{Binding LastScanLabel}" FontSize="{DynamicResource FontSize17}" FontWeight="SemiBold" Margin="0,6,0,4" />
+                                                    <WrapPanel>
+                                                        <TextBlock Text="{Binding UiLabels[LastFull]}" Style="{DynamicResource AppearanceDescription}" Margin="0,0,12,0" />
+                                                        <ToggleButton x:Name="ScanDetailsToggle" MinHeight="0" MinWidth="0" Padding="0" Cursor="Hand" FocusVisualStyle="{StaticResource AppearanceKeyboardFocus}"
+                                                                      AutomationProperties.Name="{Binding UiLabels[Details]}">
+                                                            <ToggleButton.Template>
+                                                                <ControlTemplate TargetType="ToggleButton">
+                                                                    <TextBlock Text="{Binding UiLabels[Details]}" TextDecorations="Underline" FontSize="{DynamicResource FontSize12}" />
+                                                                </ControlTemplate>
+                                                            </ToggleButton.Template>
+                                                        </ToggleButton>
+                                                    </WrapPanel>
+                                                    <TextBlock x:Name="HomeLastScanText" Text="{Binding LastCompleteScanLabel}" FontSize="{DynamicResource FontSize17}" FontWeight="SemiBold" Margin="0,6,0,4" />
                                                     <TextBlock Text="{Binding HomeScanSummary}" Style="{DynamicResource AppearanceDescription}" />
+                                                    <StackPanel Margin="0,6,0,0"
+                                                                Visibility="{Binding IsChecked, ElementName=ScanDetailsToggle, Converter={StaticResource BooleanToVisibility}}">
+                                                            <TextBlock Text="{Binding ScanSourcesDetails}" Style="{DynamicResource AppearanceDescription}" />
+                                                            <TextBlock TextWrapping="Wrap">
+                                                                <Run Text="{Binding UiLabels[LastAttempt], Mode=OneWay}" /><Run Text="  " /><Run Text="{Binding LastScanAttemptLabel, Mode=OneWay}" />
+                                                            </TextBlock>
+                                                            <TextBlock TextWrapping="Wrap">
+                                                                <Run Text="{Binding UiLabels[LastDriver], Mode=OneWay}" /><Run Text="  " /><Run Text="{Binding LastDriverScanLabel, Mode=OneWay}" />
+                                                            </TextBlock>
+                                                    </StackPanel>
                                                 </StackPanel>
-                                                <Button x:Name="HomeViewUpdatesButton" Grid.Column="1" Content="Vedi aggiornamenti" Style="{DynamicResource SettingsButton}"
-                                                        VerticalAlignment="Center" Margin="20,0,0,0" Click="OpenUpdates_Click" />
                                             </Grid>
                                         </Border>
                                         <Border x:Name="HomeSelectionCard" Padding="{DynamicResource HomeTablePadding}" Style="{DynamicResource SettingsCard}" Margin="0,14,0,0"
@@ -482,16 +591,17 @@
                         <Grid>
                             <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
                         <StackPanel Margin="0,0,0,12">
-                            <Grid Margin="0,0,0,12">
-                                <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                                <TextBlock Text="Aggiornamenti" FontSize="{DynamicResource FontSize24}" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,12,0" />
-                            <WrapPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
+                            <WrapPanel Margin="0,0,0,10">
+                                <TextBlock x:Name="UpdatesHeaderTitle" Text="Aggiornamenti" FontSize="{DynamicResource FontSize24}" FontWeight="SemiBold" VerticalAlignment="Center" Margin="0,0,22,0" />
+                                <CheckBox x:Name="AdvancedUpdates" Content="{Binding UiLabels[Advanced]}" ToolTip="{Binding UiLabels[AdvancedHelp]}"
+                                          Style="{DynamicResource SettingsCheckBox}" VerticalAlignment="Center" Margin="0,2,14,2" Click="AdvancedUpdates_Click" />
                                 <Button x:Name="ShowProgressButton" Content="Mostra avanzamento" Style="{DynamicResource SettingsSaveButton}"
-                                        Visibility="Collapsed" Margin="0,0,8,0" Click="ShowProgress_Click" />
-                                <Button Content="Nuova scansione" Style="{DynamicResource SettingsButton}"
+                                        Visibility="Collapsed" Margin="0,2,8,2" Click="ShowProgress_Click" />
+                                <Button x:Name="SnoozedUpdatesButton" Content="{Binding UiLabels[Snoozed]}" Style="{DynamicResource SettingsButton}" Margin="0,2,8,2"
+                                        Click="OpenSnoozed_Click" IsEnabled="{Binding CanScan}" />
+                                <Button Content="Nuova scansione" Style="{DynamicResource SettingsButton}" Margin="0,2"
                                         IsEnabled="{Binding CanScan}" Click="Scan_Click" />
                             </WrapPanel>
-                            </Grid>
                         <Grid Margin="0,0,0,12">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
@@ -531,15 +641,23 @@
                                     <Grid>
                                         <Grid.ColumnDefinitions><ColumnDefinition Width="Auto" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
                                         <TextBlock Text="{Binding StatusText}" FontWeight="SemiBold" FontSize="{DynamicResource FontSize12}" Margin="0,0,12,0" />
-                                        <TextBlock Grid.Column="1" Text="{Binding CurrentItemText}" Style="{DynamicResource OperationsText}" Foreground="{DynamicResource MutedTextBrush}" />
+                                        <TextBlock Grid.Column="1" Text="{Binding CurrentItemText}" TextWrapping="Wrap" TextTrimming="None" Style="{DynamicResource OperationsText}" Foreground="{DynamicResource MutedTextBrush}" />
                                     </Grid>
-                                    <ProgressBar x:Name="UpdatesScanProgress" Style="{StaticResource ScanProgressBar}" Value="{Binding Progress, Mode=OneWay}" IsIndeterminate="{Binding IsProgressIndeterminate}" Maximum="100" Height="3" Margin="0,7,0,0"
-                                                 Visibility="{Binding IsBusy, Converter={StaticResource BooleanToVisibility}}"
-                                                 AutomationProperties.Name="{DynamicResource OperationsProgressText}" />
                                 </StackPanel>
                             </Border>
-                            <TextBlock x:Name="UpdateAvailabilityText" Text="{Binding UpdateAvailabilityLabel}" Margin="0,8,0,0"
-                                       FontSize="{DynamicResource FontSize12}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                            <TextBlock x:Name="UpdateAvailabilityText" Margin="0,8,0,0"
+                                       FontSize="{DynamicResource FontSize12}" FontWeight="SemiBold" TextWrapping="Wrap">
+                                <TextBlock.Style>
+                                    <Style TargetType="TextBlock" BasedOn="{StaticResource {x:Type TextBlock}}">
+                                        <Setter Property="Text" Value="{Binding CompactAvailability}" />
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsChecked, ElementName=AdvancedUpdates}" Value="True">
+                                                <Setter Property="Text" Value="{Binding UpdateAvailabilityLabel}" />
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </TextBlock.Style>
+                            </TextBlock>
                         </StackPanel>
 
                         <Grid Grid.Row="1">
@@ -550,11 +668,48 @@
                         <Border x:Name="ManagedUpdatesSection" Style="{DynamicResource OperationsCard}" Padding="0" ClipToBounds="True">
                             <Grid>
                                 <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
-                                <TextBlock Text="{Binding ManagedUpdatesHeader}" FontWeight="SemiBold" Margin="12,7" TextWrapping="Wrap" />
+                                <TextBlock Text="{Binding ManagedUpdatesHeader}" FontWeight="SemiBold" Margin="12,7" TextWrapping="Wrap"
+                                           Visibility="{Binding IsChecked, ElementName=AdvancedUpdates, Converter={StaticResource BooleanToVisibility}}" />
                             <Grid Grid.Row="1">
 <ux:PageScrollingDataGrid Page="{Binding ElementName=UpdatesSectionsViewport}">
 <DataGrid Style="{DynamicResource OperationsGrid}" x:Name="UpdatesGrid" AutomationProperties.Name="{Binding ManagedUpdatesHeader}" ItemsSource="{Binding ManagedUpdatesView}"
-                                      IsReadOnly="False" SelectionUnit="FullRow" VirtualizingPanel.ScrollUnit="Pixel" ScrollViewer.VerticalScrollBarVisibility="Hidden" Margin="0">
+                                      IsReadOnly="False" SelectionUnit="FullRow" VirtualizingPanel.ScrollUnit="Pixel" ScrollViewer.VerticalScrollBarVisibility="Hidden"
+                                      VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.IsVirtualizingWhenGrouping="True"
+                                      VirtualizingPanel.VirtualizationMode="Recycling" ScrollViewer.CanContentScroll="True"
+                                      EnableRowVirtualization="True" EnableColumnVirtualization="True"
+                                      AreRowDetailsFrozen="True" RowDetailsVisibilityMode="Visible" Margin="0">
+                                <DataGrid.GroupStyle>
+                                    <GroupStyle>
+                                        <GroupStyle.Panel>
+                                            <ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate>
+                                        </GroupStyle.Panel>
+                                        <GroupStyle.HeaderTemplate>
+                                            <DataTemplate>
+                                                <Border x:Name="GroupBar" Padding="12,7" Background="{DynamicResource SurfaceAltBrush}">
+                                                    <StackPanel Orientation="Horizontal">
+                                                        <TextBlock x:Name="GroupLabel" Text="Standard" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" />
+                                                        <TextBlock Text="{Binding ItemCount}" Margin="8,0,0,0" Foreground="{DynamicResource MutedTextBrush}" />
+                                                    </StackPanel>
+                                                </Border>
+                                                <DataTemplate.Triggers>
+                                                    <DataTrigger Binding="{Binding Name}" Value="True">
+                                                        <Setter TargetName="GroupLabel" Property="Text" Value="{DynamicResource IndividualChoiceText}" />
+                                                        <Setter TargetName="GroupBar" Property="Background" Value="{DynamicResource WarningSoftBrush}" />
+                                                    </DataTrigger>
+                                                </DataTemplate.Triggers>
+                                            </DataTemplate>
+                                        </GroupStyle.HeaderTemplate>
+                                    </GroupStyle>
+                                </DataGrid.GroupStyle>
+                                <DataGrid.RowDetailsTemplate>
+                                    <DataTemplate>
+                                        <Border Background="{DynamicResource WarningSoftBrush}" Padding="12,8" CornerRadius="7" Margin="12,0,12,8"
+                                                Visibility="{Binding NeedsIndividualSelection, Converter={StaticResource BooleanToVisibility}}">
+                                            <TextBlock Text="{Binding SelectionWarning}" TextWrapping="Wrap" TextTrimming="None"
+                                                       FontSize="{DynamicResource FontSize12}" Foreground="{DynamicResource TextBrush}" />
+                                        </Border>
+                                    </DataTemplate>
+                                </DataGrid.RowDetailsTemplate>
                                 <DataGrid.Resources>
                                     <Style TargetType="DataGridCell" BasedOn="{StaticResource OperationsCell}" />
                                     <Style TargetType="DataGridColumnHeader" BasedOn="{StaticResource OperationsColumnHeader}" />
@@ -568,6 +723,7 @@
                                                 <Grid HorizontalAlignment="Stretch" VerticalAlignment="Stretch">
                                                     <CheckBox Style="{DynamicResource SettingsCheckBox}" AutomationProperties.Name="{Binding Name}"
                                                               IsEnabled="{Binding CanInstall}" Checked="UpdateSelection_Changed" Unchecked="UpdateSelection_Changed"
+                                                              AutomationProperties.HelpText="{Binding SelectionWarning}"
                                                               IsChecked="{Binding IsSelected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}" />
                                                 </Grid>
                                             </DataTemplate>
@@ -577,14 +733,45 @@
                                     <DataGridTemplateColumn Header="Nome" SortMemberPath="Name" Width="2.2*" MinWidth="190" IsReadOnly="True">
                                         <DataGridTemplateColumn.CellTemplate>
                                             <DataTemplate>
-                                                <StackPanel VerticalAlignment="Center">
-                                                    <TextBlock Style="{DynamicResource OperationsText}" Text="{Binding Name}" FontWeight="SemiBold" />
-                                                    <TextBlock Style="{DynamicResource OperationsText}" Text="{Binding KindLabel}" FontSize="{DynamicResource FontSize10}" Foreground="{DynamicResource MutedTextBrush}" />
-                                                    <TextBlock Style="{DynamicResource OperationsText}" Text="{Binding SourceSummary}" Foreground="{DynamicResource MutedTextBrush}"
-                                                               FontSize="{DynamicResource FontSize10}" Margin="0,3,0,0"
-                                                               ToolTip="{Binding CompatibilityDetail}" />
-                                                    <Button Content="{DynamicResource OperationsReleaseNotesText}" Click="ReleaseNotes_Click" HorizontalAlignment="Left" Margin="0,4,0,0" Padding="6,2" Style="{DynamicResource SettingsButton}" AutomationProperties.Name="{DynamicResource OperationsReleaseNotesLabel}" />
-                                                </StackPanel>
+                                                <DockPanel VerticalAlignment="Center">
+                                                    <WrapPanel DockPanel.Dock="{DynamicResource UpdateActionsDock}" VerticalAlignment="Center" Margin="0,3,0,0">
+                                                        <Button Content="{DynamicResource OperationsReleaseNotesText}" Click="ReleaseNotes_Click" HorizontalAlignment="Left"
+                                                                Margin="0,0,8,0" Padding="6,2" MinHeight="26" Style="{DynamicResource OperationsRowButton}" AutomationProperties.Name="{DynamicResource OperationsReleaseNotesLabel}" />
+                                                        <Button x:Name="SnoozeUpdateButton" Content="{DynamicResource SnoozeText}" Tag="{Binding}" Click="SnoozeUpdate_Click"
+                                                                Visibility="{Binding IsDeferrable, Converter={StaticResource BooleanToVisibility}}"
+                                                                IsEnabled="{Binding DataContext.CanScan, RelativeSource={RelativeSource AncestorType=Window}, FallbackValue=False}"
+                                                                Padding="6,2" MinHeight="26" Style="{DynamicResource OperationsRowButton}" />
+                                                    </WrapPanel>
+                                                    <StackPanel VerticalAlignment="Center">
+                                                        <TextBlock Style="{DynamicResource OperationsText}" Text="{Binding Name}" FontWeight="SemiBold" />
+                                                        <TextBlock FontSize="{DynamicResource FontSize11}" Foreground="{DynamicResource MutedTextBrush}"
+                                                                   TextTrimming="CharacterEllipsis" TextWrapping="NoWrap" ToolTip="{Binding CompatibilityDetail}">
+                                                            <TextBlock.Text>
+                                                                <MultiBinding StringFormat="{}{0} → {1} · {2}">
+                                                                    <Binding Path="InstalledVersion" />
+                                                                    <Binding Path="AvailableVersion" />
+                                                                    <Binding Path="SourceSummary" />
+                                                                </MultiBinding>
+                                                            </TextBlock.Text>
+                                                            <TextBlock.Style>
+                                                                <Style TargetType="TextBlock" BasedOn="{StaticResource OperationsText}">
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource AncestorType=DataGrid}}" Value="True">
+                                                                            <Setter Property="Visibility" Value="Collapsed" />
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </TextBlock.Style>
+                                                        </TextBlock>
+                                                        <TextBlock Style="{DynamicResource OperationsText}" FontSize="{DynamicResource FontSize10}"
+                                                                   Visibility="{Binding Tag, RelativeSource={RelativeSource AncestorType=DataGrid}, Converter={StaticResource BooleanToVisibility}}"
+                                                                   Foreground="{DynamicResource MutedTextBrush}" ToolTip="{Binding CompatibilityDetail}">
+                                                            <TextBlock.Text>
+                                                                <MultiBinding StringFormat="{}{0} · {1}"><Binding Path="KindLabel" /><Binding Path="SourceSummary" /></MultiBinding>
+                                                            </TextBlock.Text>
+                                                        </TextBlock>
+                                                    </StackPanel>
+                                                </DockPanel>
                                             </DataTemplate>
                                         </DataGridTemplateColumn.CellTemplate>
                                     </DataGridTemplateColumn>
@@ -650,7 +837,7 @@
                                             </DataTemplate>
                                         </DataGridTemplateColumn.CellTemplate>
                                     </DataGridTemplateColumn>
-                                    <DataGridTextColumn Header="Dimensione" Binding="{Binding Size}" Width="90" MinWidth="90" IsReadOnly="True"
+                                    <DataGridTextColumn Header="Dimensione" SortMemberPath="Size" Binding="{Binding Size}" Width="90" MinWidth="90" IsReadOnly="True"
                                                         ElementStyle="{DynamicResource OperationsText}" />
 
                                     <DataGridTemplateColumn Header="Stato" SortMemberPath="Status" Width="1.8*" MinWidth="190" IsReadOnly="True">
@@ -684,16 +871,42 @@
                                                             </ToolTip>
                                                         </Button.ToolTip>
                                                         <StackPanel>
-                                                            <TextBlock Style="{DynamicResource OperationsText}" Text="{Binding Status}" ToolTip="{x:Null}" FontWeight="SemiBold" />
-                                                            <TextBlock Style="{DynamicResource OperationsText}" Text="{Binding ResultDetails}" ToolTip="{x:Null}" Foreground="{DynamicResource MutedTextBrush}"
-                                                                       FontSize="{DynamicResource FontSize9}" Margin="0,2,0,0" />
+                                                            <DockPanel>
+                                                                <TextBlock DockPanel.Dock="Right" Text="{DynamicResource DetailsLinkText}" TextDecorations="Underline"
+                                                                           FontSize="{DynamicResource FontSize11}" Margin="6,0,0,0" Foreground="{DynamicResource MutedTextBrush}" />
+                                                                <TextBlock Style="{DynamicResource OperationsText}" Text="{Binding Status}" ToolTip="{x:Null}" FontWeight="SemiBold" />
+                                                            </DockPanel>
+                                                            <TextBlock Text="{Binding PriorityLabel}" FontSize="{DynamicResource FontSize11}" Foreground="{DynamicResource TextBrush}">
+                                                                <TextBlock.Style>
+                                                                    <Style TargetType="TextBlock" BasedOn="{StaticResource OperationsText}">
+                                                                        <Setter Property="ToolTip" Value="{Binding PriorityDescription}" />
+                                                                        <Style.Triggers>
+                                                                            <DataTrigger Binding="{Binding PriorityLabel}" Value="Standard"><Setter Property="Visibility" Value="Collapsed" /></DataTrigger>
+                                                                            <DataTrigger Binding="{Binding NeedsIndividualSelection}" Value="True"><Setter Property="Visibility" Value="Collapsed" /></DataTrigger>
+                                                                            <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource AncestorType=DataGrid}}" Value="True"><Setter Property="Visibility" Value="Collapsed" /></DataTrigger>
+                                                                        </Style.Triggers>
+                                                                    </Style>
+                                                                </TextBlock.Style>
+                                                            </TextBlock>
+                                                            <TextBlock Text="{DynamicResource OperationsRestartText}" FontSize="{DynamicResource FontSize11}"
+                                                                       Visibility="{Binding RequiresRestart, Converter={StaticResource BooleanToVisibility}}" />
+                                                            <TextBlock Text="{Binding ResultDetails}" ToolTip="{x:Null}" Foreground="{DynamicResource MutedTextBrush}"
+                                                                       FontSize="{DynamicResource FontSize10}" Margin="0,2,0,0">
+                                                                <TextBlock.Style>
+                                                                    <Style TargetType="TextBlock" BasedOn="{StaticResource OperationsText}">
+                                                                        <Style.Triggers>
+                                                                            <DataTrigger Binding="{Binding ResultDetails}" Value=""><Setter Property="Visibility" Value="Collapsed" /></DataTrigger>
+                                                                        </Style.Triggers>
+                                                                    </Style>
+                                                                </TextBlock.Style>
+                                                            </TextBlock>
                                                         </StackPanel>
                                                     </Button>
-                                                    <StackPanel HorizontalAlignment="Left">
+                                                    <WrapPanel HorizontalAlignment="Left">
                                                         <Button x:Name="ChooseCopyButton" Content="{DynamicResource OperationsChooseCopyText}"
                                                                 Style="{DynamicResource OperationsRowButton}" Margin="0,6,0,0" Click="ChooseCopy_Click"
                                                                 Visibility="{Binding HasCopyChoices, Converter={StaticResource BooleanToVisibility}}"
-                                                                IsEnabled="{Binding DataContext.CanScan, RelativeSource={RelativeSource AncestorType=DataGrid}}" />
+                                                                IsEnabled="{Binding DataContext.CanScan, RelativeSource={RelativeSource AncestorType=Window}, FallbackValue=False}" />
                                                         <TextBlock Text="{Binding SelectedCopy.LocalId}"
                                                                    FontSize="{DynamicResource FontSize10}" Foreground="{DynamicResource MutedTextBrush}">
                                                             <TextBlock.Style>
@@ -705,10 +918,10 @@
                                                             </TextBlock.Style>
                                                         </TextBlock>
                                                         <Button Content="{DynamicResource OperationsOpenSourceText}" Style="{DynamicResource OperationsSourceButton}"
-                                                                Margin="0,6,0,0" Tag="{Binding OfficialReleasePageUrl}" Click="OpenVendorSupport_Click" />
+                                                                Margin="0,4,0,0" Tag="{Binding OfficialReleasePageUrl}" Click="OpenVendorSupport_Click" />
                                                         <Button Content="{DynamicResource OperationsRetryText}" Style="{DynamicResource OperationsRetryButton}"
-                                                                Margin="0,6,0,0" Click="RetryUpdate_Click" IsEnabled="{Binding DataContext.CanScan, RelativeSource={RelativeSource AncestorType=DataGrid}}" />
-                                                    </StackPanel>
+                                                                Margin="4,4,0,0" Click="RetryUpdate_Click" IsEnabled="{Binding DataContext.CanScan, RelativeSource={RelativeSource AncestorType=Window}, FallbackValue=False}" />
+                                                    </WrapPanel>
                                                 </StackPanel>
                                             </DataTemplate>
                                         </DataGridTemplateColumn.CellTemplate>
@@ -800,6 +1013,15 @@
                                   Background="{DynamicResource SurfaceBrush}" Foreground="{DynamicResource TextBrush}"
                                   BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" FontWeight="SemiBold"
                                   AutomationProperties.Name="{Binding BlockedUpdatesHeader}">
+                            <Expander.Style>
+                                <Style TargetType="Expander">
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding BlockedUpdatesView.IsEmpty}" Value="True">
+                                            <Setter Property="Visibility" Value="Collapsed" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </Expander.Style>
                             <Expander.Header><TextBlock Text="{Binding BlockedUpdatesHeader}" TextWrapping="Wrap" /></Expander.Header>
                             <Expander.Template>
                                 <ControlTemplate TargetType="Expander">
@@ -863,20 +1085,37 @@
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
                             <StackPanel Grid.Column="0" Orientation="Horizontal">
-                                <Button x:Name="SelectUpdatesButton" Content="Seleziona tutto" Style="{DynamicResource SettingsButton}" Click="SelectAll_Click"
-                                        ToolTip="{Binding SelectAllHint}" AutomationProperties.HelpText="{Binding SelectAllHint}" />
-                                <Button x:Name="DeselectUpdatesButton" Content="Deseleziona tutto" Style="{DynamicResource SettingsButton}" Margin="8,0,0,0" Click="DeselectAll_Click" />
+                                <StackPanel.Style>
+                                    <Style TargetType="StackPanel">
+                                        <Style.Triggers>
+                                            <MultiDataTrigger>
+                                                <MultiDataTrigger.Conditions>
+                                                    <Condition Binding="{Binding IsBusy}" Value="True" />
+                                                    <Condition Binding="{Binding IsScanRunning}" Value="False" />
+                                                </MultiDataTrigger.Conditions>
+                                                <Setter Property="IsEnabled" Value="False" />
+                                            </MultiDataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </StackPanel.Style>
+                                <Button x:Name="SelectUpdatesButton" Content="{Binding UiLabels[Select]}" Style="{DynamicResource SettingsButton}" Click="SelectAll_Click"
+                                        IsEnabled="{Binding CanSelectVisibleStandard}" ToolTip="{Binding UiLabels[Scope]}" AutomationProperties.HelpText="{Binding UiLabels[Scope]}" />
+                                <Button x:Name="DeselectUpdatesButton" Content="{Binding UiLabels[Deselect]}" Style="{DynamicResource SettingsButton}" Margin="8,0,0,0"
+                                        IsEnabled="{Binding CanDeselectVisibleStandard}" Click="DeselectAll_Click" ToolTip="{Binding UiLabels[ClearScope]}" />
                             </StackPanel>
                             <TextBlock x:Name="VisibleUpdatesText" Grid.Column="1"
                                        Text="{Binding VisibleUpdateCountLabel}"
                                        HorizontalAlignment="Center" VerticalAlignment="Center"
                                        Foreground="{DynamicResource MutedTextBrush}" Margin="12,0" />
-                            <StackPanel x:Name="UpdatesFooterRight" Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right">
-                                <TextBlock Text="{Binding SelectedCountLabel}" VerticalAlignment="Center"
-                                           Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,14,0" />
-                                <Button x:Name="InstallUpdatesButton" Content="Aggiorna selezionati" Style="{DynamicResource SettingsSaveButton}"
+                            <WrapPanel x:Name="UpdatesFooterRight" Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right">
+                                <TextBlock x:Name="SelectionSummaryText" Text="{Binding SelectionSummary}" VerticalAlignment="Center"
+                                           AutomationProperties.LiveSetting="Polite" Foreground="{DynamicResource MutedTextBrush}" Margin="0,0,12,0" />
+                                <Button x:Name="ShowHiddenButton" Content="{Binding UiLabels[Show]}" ToolTip="{Binding UiLabels[ShowHelp]}"
+                                        AutomationProperties.HelpText="{Binding UiLabels[ShowHelp]}" Style="{DynamicResource SettingsButton}"
+                                        Margin="0,0,8,0" Click="ShowHidden_Click" Visibility="{Binding HasHiddenSelection, Converter={StaticResource BooleanToVisibility}}" />
+                                <Button x:Name="InstallUpdatesButton" Content="{Binding UiLabels[Review]}" Style="{DynamicResource SettingsSaveButton}"
                                         IsEnabled="{Binding CanUpdate}" Click="InstallSelected_Click" />
-                            </StackPanel>
+                            </WrapPanel>
                         </Grid>
 <ux:ReleaseNotesPanel x:Name="UpdateReleaseNotes" Grid.RowSpan="2" HorizontalAlignment="Stretch" MaxWidth="440" Margin="8" Panel.ZIndex="5" />
                     </Grid>
@@ -959,6 +1198,7 @@
                     <StackPanel>
                         <TextBlock Text="SISTEMA OPERATIVO" Foreground="{DynamicResource AccentBrush}" FontWeight="SemiBold" FontSize="{DynamicResource FontSize12}" TextWrapping="Wrap" />
                         <TextBox Text="{Binding HardwareInfo.OperatingSystem, Mode=OneWay}" Style="{DynamicResource ManagementValue}" FontSize="{DynamicResource FontSize15}" FontWeight="SemiBold" Margin="0,8,0,12" />
+                        <local:WindowsStatusPanel x:Name="WindowsChecks" />
                         <TextBlock Text="COMPUTER" Foreground="{DynamicResource MutedTextBrush}" FontSize="{DynamicResource FontSize10}" TextWrapping="Wrap" />
                         <TextBox Text="{Binding HardwareInfo.ComputerModel, Mode=OneWay}" Style="{DynamicResource ManagementValue}" Margin="0,5,0,0" />
                     </StackPanel>
@@ -2285,15 +2525,14 @@
 </Grid>
                         </Border>
 
-                        <Grid Grid.Row="2" Margin="0,12,0,0">
-                            <TextBlock Text="{Binding HistoryCountLabel}"
-                                       VerticalAlignment="Center" Foreground="{DynamicResource MutedTextBrush}" />
-                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
-                                <Button Content="Apri log" Style="{DynamicResource SettingsButton}" Click="OpenLogs_Click" />
-                                <Button Content="Cancella cronologia" Style="{DynamicResource SettingsButton}"
-                                        Margin="8,0,0,0" Click="ClearHistory_Click" />
-                            </StackPanel>
-                        </Grid>
+                        <DockPanel Grid.Row="2" Margin="0,12,0,0">
+                            <TextBlock Text="{Binding HistoryCountLabel}" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="{DynamicResource MutedTextBrush}" />
+                            <WrapPanel HorizontalAlignment="Right">
+                                <Button x:Name="HistoryChangesButton" Content="{Binding UiLabels[Changes]}" Style="{DynamicResource SettingsButton}" Click="OpenChanges_Click" Margin="4,2" />
+                                <Button Content="Apri log" Style="{DynamicResource SettingsButton}" Click="OpenLogs_Click" Margin="4,2" />
+                                <Button Content="Cancella cronologia" Style="{DynamicResource SettingsButton}" Margin="4,2" Click="ClearHistory_Click" />
+                            </WrapPanel>
+                        </DockPanel>
 
                         <Popup x:Name="HistoryDetailPopup" Placement="Custom" AllowsTransparency="True" StaysOpen="False"
                                Opened="HistoryDetailPopup_Opened" Closed="HistoryDetailPopup_Closed">

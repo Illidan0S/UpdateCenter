@@ -102,6 +102,20 @@ public sealed class WindowsUpdateService
 
     private sealed record SourceSearchResult(List<UpdateItem> Updates, bool IsComplete);
 
+    // A user can start an optional OS check just before a driver scan. Only
+    // serialize the blocking WUA discovery calls, never WinGet or inventory.
+    private static readonly SemaphoreSlim LocalSearch = new(1, 1);
+    internal static object SearchLocal(object searcher, string criteria, CancellationToken token)
+    {
+        LocalSearch.Wait(token);
+        try
+        {
+            token.ThrowIfCancellationRequested();
+            return ((dynamic)searcher).Search(criteria);
+        }
+        finally { LocalSearch.Release(); }
+    }
+
     private static SourceSearchResult SearchSource(
         UpdateSource source,
         CancellationToken cancellationToken,
@@ -131,7 +145,7 @@ public sealed class WindowsUpdateService
             {
                 ScanDiagnostics.Count("wua.sources-queried", 1);
                 ScanDiagnostics.Count(DiagnosticSourceName(source), "queried", 1);
-                resultObject = searcher.Search(DriverSearchCriteria);
+                resultObject = SearchLocal(searcherObject, DriverSearchCriteria, cancellationToken);
                 wait?.Complete();
             }
             dynamic result = resultObject;

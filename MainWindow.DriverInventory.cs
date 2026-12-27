@@ -26,7 +26,7 @@ public partial class MainWindow
         {
             ["Title"] = T("Driver e chipset", "Drivers and chipset"),
             ["Advanced"] = T("Avanzate", "Advanced"),
-            ["Scan"] = T("Scansiona", "Scan"),
+            ["Scan"] = T("Controlla driver", "Check drivers"),
             ["Cancel"] = T("Annulla scansione", "Cancel scan"),
             ["Updates"] = T("Aggiornamenti", "Updates"),
             ["Review"] = T("Da verificare", "Needs review"),
@@ -96,9 +96,8 @@ public partial class MainWindow
 
     private async void DriverScan_Click(object sender, RoutedEventArgs e)
     {
-        if (_viewModel.IsBusy || _driverRepairInProgress) return;
-        await _viewModel.ScanAsync();
-        if (IsVisible) ShowUpdatesNotification();
+        if (_viewModel.IsBusy || _driverRepairInProgress || _preparingSummary) return;
+        await _viewModel.ScanDriversOnlyAsync();
     }
 
     private void DriverInventoryGrid_PreviewKeyDown(object sender, KeyEventArgs e)

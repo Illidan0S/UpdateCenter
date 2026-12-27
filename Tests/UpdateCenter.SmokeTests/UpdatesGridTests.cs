@@ -45,6 +45,11 @@ internal static class UpdatesGridTests
             var vm = (MainViewModel)window.DataContext;
             Invoke(window, "ShowPage", window.FindName("UpdatesPage"), "Aggiornamenti");
             var grid = (DataGrid)window.FindName("UpdatesGrid");
+            // This regression suite exercises the six-column view, including its
+            // horizontal scrollbar and manual sorting. UI213Tests also covers compact mode.
+            var advanced = (CheckBox)window.FindName("AdvancedUpdates");
+            advanced.IsChecked = true;
+            Invoke(window, "AdvancedUpdates_Click", advanced, new RoutedEventArgs());
             if (!preview)
             {
                 Invoke(window, "ShowPage", window.FindName("HomePage"), "Home");
@@ -93,25 +98,42 @@ internal static class UpdatesGridTests
                 if (width == 720) Check(scroll.ScrollableWidth > 0 && ScrollViewer.GetHorizontalScrollBarVisibility(grid) == ScrollBarVisibility.Auto, "Minimum-width columns are clipped without scrolling.");
                 else Check(scroll.ScrollableWidth < 2, "Unnecessary horizontal overflow at desktop width.");
                 Check(Visuals<DataGridRow>(grid).All(r => r.ActualHeight < 180), "Long text/actions create oversized rows.");
-                grid.ScrollIntoView(vm.Updates[499]); window.UpdateLayout();
+                grid.ScrollIntoView(vm.Updates[499]); DrainLayout(window);
                 Check(grid.EnableRowVirtualization && grid.EnableColumnVirtualization && Visuals<DataGridRow>(grid).Count() < 80, "Virtualization lost.");
-                grid.ScrollIntoView(vm.Updates[1], grid.Columns[^1]); window.UpdateLayout();
-                var actionCell = Visuals<DataGridCell>((DataGridRow)grid.ItemContainerGenerator.ContainerFromItem(vm.Updates[1]))
+                grid.ScrollIntoView(vm.Updates[1], grid.Columns[^1]); DrainLayout(window);
+                var actionRow = grid.ItemContainerGenerator.ContainerFromItem(vm.Updates[1]) as DataGridRow;
+                var page = (ScrollViewer)window.FindName("UpdatesSectionsViewport");
+                string Position() => $"at {width} {language}, offset page {page.VerticalOffset}/{page.ScrollableHeight}, grid {scroll.VerticalOffset}/{scroll.ScrollableHeight}";
+                Check(actionRow is not null, $"The second row is unreachable after a jump from the last row {Position()}.");
+                var actionCell = Visuals<DataGridCell>(actionRow!)
                     .Single(c => c.Column == grid.Columns[^1]);
                 var buttons = Visuals<Button>(actionCell).Where(b => b.Name != "UpdateStatusButton" && b.Visibility == Visibility.Visible).ToArray();
                 Check(buttons.Length == 2 && buttons.All(b => b.Focusable && b.ActualHeight > 0), "Existing source/retry actions were removed or cannot receive keyboard focus.");
-                foreach (var button in buttons)
+                // BringIntoView can recycle a grouped row. Resolve the live template
+                // for this exact item after each layout instead of retaining detached controls.
+                Button ActionFor(object label) => Visuals<Button>(grid).SingleOrDefault(b => ReferenceEquals(b.DataContext, vm.Updates[1]) &&
+                    b.IsVisible && Equals(b.Content, label)) ??
+                    throw new InvalidOperationException($"Action {label} is unreachable {Position()}.");
+                foreach (var label in buttons.Select(button => button.Content).ToArray())
                 {
-                    button.BringIntoView(); Layout(window, width, width == 720 ? 500 : 790);
-                    var viewport = Visuals<ScrollContentPresenter>(grid).First();
+                    ActionFor(label).BringIntoView();
+                    DrainLayout(window);
+                    var button = ActionFor(label);
+                    var viewport = Visuals<ScrollContentPresenter>(grid).First(p => p.IsAncestorOf(button));
                     var bounds = button.TransformToAncestor(viewport).TransformBounds(new Rect(button.RenderSize));
                     Check(bounds.Top >= -1 && bounds.Bottom <= viewport.ActualHeight + 1 && bounds.Left >= -1 && bounds.Right <= viewport.ActualWidth + 1,
                         $"Action is clipped after BringIntoView at {width}: {button.Content}, {bounds}, viewport {viewport.RenderSize}.");
                 }
                 if (language == "it" && width == 720) Capture(window, "grid-720-actions");
+                Button Retry() => ActionFor(LocalizationService.Translate("Riprova"));
+                grid.ScrollIntoView(vm.Updates[1], grid.Columns[^1]);
+                DrainLayout(window);
+                Check(Retry().IsEnabled, "Retry was unexpectedly disabled for the active row.");
                 OperationsUiFixture.Set(vm, "IsBusy", true);
-                Check(!buttons.Single(b => Equals(b.Content, LocalizationService.Translate("Riprova"))).IsEnabled, "Retry lost its busy guard.");
+                DrainLayout(window);
+                Check(!Retry().IsEnabled, "Retry lost its busy guard.");
                 OperationsUiFixture.Set(vm, "IsBusy", false);
+                Check(Retry().IsEnabled, "Retry was not restored when the busy operation ended.");
                 grid.ScrollIntoView(vm.Updates[0], grid.Columns[0]); window.UpdateLayout();
                 var checkbox = Visuals<CheckBox>(grid).First(b => ReferenceEquals(b.DataContext, vm.Updates[0]));
                 checkbox.SetCurrentValue(ToggleButton.IsCheckedProperty, true);
@@ -207,9 +229,9 @@ internal static class UpdatesGridTests
         typeof(MainViewModel).GetMethod("AddUpdates", BindingFlags.Instance | BindingFlags.NonPublic)!
             .Invoke(vm, [new[] { current, selected, excluded, needsConfirmation, unverified }]);
 
-        UpdateItem[] expected = [unverified, needsConfirmation, selected];
+        UpdateItem[] expected = [unverified, selected, needsConfirmation];
         Check(grid.Items.Cast<UpdateItem>().SequenceEqual(expected),
-            "VerifyAvailabilityAndOrdering: the main grid must contain only selectable rows, in the approved alphabetical order.");
+            "VerifyAvailabilityAndOrdering: the main grid must contain only selectable rows, in alphabetical order within each selection group.");
         var blockedGrid = (DataGrid)window.FindName("BlockedUpdatesGrid");
         var blockedSection = (Expander)window.FindName("BlockedUpdatesExpander");
         Check(!blockedSection.IsExpanded && blockedGrid.Items.Cast<UpdateItem>().SequenceEqual(new[] { excluded, current }),
@@ -246,7 +268,7 @@ internal static class UpdatesGridTests
             Check(summary.IsVisible && summary.ActualHeight > 0 && summary.Text == expectedCounts,
                 "All three counts must remain visible at 720x500.");
             Check(activity.Visibility == Visibility.Collapsed &&
-                Equals(install.Content, language == "it" ? "Aggiorna selezionati" : "Update selected"),
+                Equals(install.Content, language == "it" ? "Rivedi selezione" : "Review selection"),
                 "Idle results must show one summary and the localized update action.");
             Check(window.FindName("UpdateSelectionHint") is null && selectAll.ToolTip is string preselection &&
                 preselection.Contains(language == "it" ? "A fine scansione" : "After scanning"),
@@ -354,7 +376,7 @@ internal static class UpdatesGridTests
         var boundary = blockedSection.TranslatePoint(new Point(), (UIElement)sectionViewport.Content).Y;
         sectionViewport.ScrollToVerticalOffset(boundary - 180);
         Layout(window, 1240, 790);
-        var managedTail = (DataGridRow)grid.ItemContainerGenerator.ContainerFromItem(selected);
+        var managedTail = (DataGridRow)grid.ItemContainerGenerator.ContainerFromItem(needsConfirmation);
         var blockedHead = (DataGridRow)blockedGrid.ItemContainerGenerator.ContainerFromItem(manyBlocked[0]);
         Check(managedTail is not null && blockedHead is not null &&
             managedTail.TranslatePoint(new Point(0, managedTail.ActualHeight), sectionViewport).Y > 0 &&

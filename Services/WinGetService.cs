@@ -12,6 +12,9 @@ public sealed partial class WinGetService
     private readonly WinGetCommand _execute;
 
     public WinGetService() : this(ExecuteAsync) { }
+    // LAN reports and non-interactive callers still receive the original estimates.
+    internal static WinGetService ForInteractiveScan() =>
+        new(ExecuteAsync, new WinGetManifestSafetyService { DeferSizeLookup = true });
     internal WinGetService(WinGetCommand execute, WinGetManifestSafetyService? manifestSafety = null)
     {
         _execute = execute;
@@ -136,6 +139,43 @@ public sealed partial class WinGetService
     private static readonly Regex DividerLine = new("^\\s*-{10,}\\s*$", RegexOptions.Compiled);
     private static readonly Regex HeaderToken = new("\\S+", RegexOptions.Compiled);
 
+    internal sealed class ScanWithMissingSource(UpdateItem[] items)
+        : System.Collections.ObjectModel.ReadOnlyCollection<UpdateItem>(items) { }
+
+    internal sealed class PartialSoftwareScan(UpdateItem[] items)
+        : System.Collections.ObjectModel.ReadOnlyCollection<UpdateItem>(items) { }
+
+    // WinGet can omit the entire source column. Diagnose only the ordinary table,
+    // never infer an origin from the inventory or turn an explicit-only block into an offer.
+    private static bool MissingUpgradeSourceColumn(string output, UpdateItem first)
+    {
+        if (first.Source.Length != 0 || !IsSafePackageId(first.Id)) return false;
+        var lines = output.Replace("\r", "", StringComparison.Ordinal).Split('\n');
+        var divider = Array.FindIndex(lines, line => DividerLine.IsMatch(line));
+        if (divider < 1 || divider + 2 >= lines.Length) return false;
+        var header = HeaderToken.Matches(lines[divider - 1]).Cast<Match>().ToArray();
+        var summary = header.Select(m => m.Value).ToArray() switch
+        {
+            ["Name", "Id", "Version", "Available"] => ("1 upgrade available.", " upgrades available."),
+            ["Nome", "Id", "Versione", "Disponibile"] => ("1 aggiornamento disponibile.", " aggiornamenti disponibili."),
+            _ => default
+        };
+        var (singular, suffix) = summary;
+        if (suffix is null) return false;
+        var row = ReadColumns(lines[divider + 1], header.Select(m => m.Index).ToArray());
+        if (row[1] != first.Id || row[3] != first.AvailableVersion) return false;
+        for (var i = divider + 2; i < lines.Length && !string.IsNullOrWhiteSpace(lines[i]); i++)
+        {
+            var line = lines[i].Trim();
+            if (DividerLine.IsMatch(line)) break;
+            if (line == singular) return true;
+            if (line.EndsWith(suffix, StringComparison.Ordinal) &&
+                int.TryParse(line.AsSpan(0, line.Length - suffix.Length), out var count) && count > 0)
+                return true;
+        }
+        return false;
+    }
+
     public Task<IReadOnlyList<UpdateItem>> ScanAsync(bool includeUnknown, CancellationToken cancellationToken) =>
         ScanAsync(includeUnknown, true, cancellationToken);
 
@@ -251,7 +291,13 @@ public sealed partial class WinGetService
                 phase?.Complete();
             }
             ScanDiagnostics.Count("winget.returned", applicable.Length);
+            if (applicable.Length == 0 && MissingUpgradeSourceColumn(output, parsed[0]))
+            {
+                scan?.Complete("partial");
+                return new ScanWithMissingSource(applicable);
+            }
             scan?.Complete(result.Success ? "success" : "partial");
+            if (!result.Success) return new PartialSoftwareScan(applicable);
             return applicable;
         }
 

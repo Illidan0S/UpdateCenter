@@ -73,16 +73,33 @@ public sealed class UpdateItem : INotifyPropertyChanged
     public IReadOnlyList<WinGetCopyChoice> CopyChoices
     {
         get => _copyChoices;
-        set { _copyChoices = value; OnPropertyChanged(); OnPropertyChanged(nameof(HasCopyChoices)); }
+        set { _copyChoices = value; OnPropertyChanged(); OnPropertyChanged(nameof(HasCopyChoices)); OnPropertyChanged(nameof(IsDeferrable)); }
     }
     public bool HasCopyChoices => CopyChoices.Count > 0;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsDeferrable => Kind == UpdateKind.Software && PackageOperation == PackageOperations.Upgrade &&
+        !IsImportant && CanInstall && !HasCopyChoices && !string.IsNullOrWhiteSpace(Id) &&
+        !string.IsNullOrWhiteSpace(Source) && AvailableVersion is not ("—" or "-") &&
+        !string.IsNullOrWhiteSpace(AvailableVersion) && !AvailableVersion.Equals("Unknown", StringComparison.OrdinalIgnoreCase);
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool NeedsIndividualSelection => RequiresRiskConfirmation || IsVendorDriver;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string SelectionWarning => IsVendorDriver ? PriorityDescription :
+        RequiresRiskConfirmation ? Services.LocalizationService.Text(
+            "La versione attuale potrebbe essere rimossa prima di installare la nuova. In caso di errore potresti dover reinstallare il programma.",
+            "The current version may be removed first. If the update fails, you may need to reinstall the app.") : "";
     public WinGetCopyChoice? SelectedCopy
     {
         get => _selectedCopy;
         set { _selectedCopy = value; OnPropertyChanged(); }
     }
     public WinGetVerificationBinding? WinGetVerification { get; set; }
-    public string Size { get; set; } = "—";
+    private string _size = "—";
+    public string Size
+    {
+        get => _size;
+        set { if (_size != value) { _size = value; OnPropertyChanged(); } }
+    }
     public long DownloadSizeBytes { get; set; }
     public bool RequiresRestart { get; init; }
     public bool IsImportant { get; init; }
@@ -97,6 +114,8 @@ public sealed class UpdateItem : INotifyPropertyChanged
             _requiresRiskConfirmation = value;
             if (value) IsSelected = false;
             OnPropertyChanged();
+            OnPropertyChanged(nameof(NeedsIndividualSelection));
+            OnPropertyChanged(nameof(SelectionWarning));
             OnPropertyChanged(nameof(PriorityLabel));
             OnPropertyChanged(nameof(PriorityDescription));
         }
@@ -112,6 +131,8 @@ public sealed class UpdateItem : INotifyPropertyChanged
             if (!value) _isSelected = false;
             OnPropertyChanged();
             OnPropertyChanged(nameof(IsSelected));
+            OnPropertyChanged(nameof(IsDeferrable));
+            OnPropertyChanged(nameof(SelectionWarning));
             OnPropertyChanged(nameof(PriorityLabel));
             OnPropertyChanged(nameof(PriorityDescription));
             OnPropertyChanged(nameof(CanRetry));
@@ -243,6 +264,7 @@ public sealed class UpdateItem : INotifyPropertyChanged
         OnPropertyChanged(nameof(Status));
         OnPropertyChanged(nameof(ResultDetails));
         OnPropertyChanged(nameof(KindLabel));
+        OnPropertyChanged(nameof(SelectionWarning));
         OnPropertyChanged(nameof(PriorityLabel));
         OnPropertyChanged(nameof(PriorityDescription));
         OnPropertyChanged(nameof(RestartLabel));

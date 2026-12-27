@@ -48,7 +48,9 @@ internal static class HomeLayoutTests
         }) { IsBackground = true };
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
-        Check(thread.Join(TimeSpan.FromSeconds(90)), "Home layout tests timed out");
+        // The eight localization/theme/scale combinations include 4K PNG rendering.
+        // Bound hangs independently from the per-scenario geometry assertions.
+        Check(thread.Join(TimeSpan.FromMinutes(10)), "Home layout tests timed out");
         if (error is not null) ExceptionDispatchInfo.Capture(error).Throw();
     }
 
@@ -90,7 +92,7 @@ internal static class HomeLayoutTests
         var home = Get<FrameworkElement>("HomeContent");
         MainWindow.UpdateSettingsCardTheme(home, "Settings");
         var vm = new MainViewModel(null!, RejectingAppService());
-        page.DataContext = vm;
+        root.DataContext = vm;
         Get<TextBlock>("VersionText").Text = "v" + typeof(MainWindow).Assembly.GetName().Version!.ToString(3);
         Get<Button>("HomeNav").Tag = true;
         LocalizationService.ApplyTo(root);
@@ -102,15 +104,18 @@ internal static class HomeLayoutTests
         var last = Get<StackPanel>("HomeLastScanDetails");
         var scanned = Get<TextBlock>("HomeScannedCount");
 
-        void Layout(int width, int height)
+        int lastWidth = -1;
+        void SetShellWidth(int width)
         {
+            if (width == lastWidth) return;
+            lastWidth = width;
             // Mirror the current shell margins without activating its other pages.
             bool icons = width < 900;
             Get<ColumnDefinition>("SidebarColumn").Width = new GridLength(icons ? 76 : width < 1000 ? 205 : width < 1120 ? 230 : 260);
             int margin = icons ? 8 : width < 1000 ? 10 : 18;
             Get<Grid>("ContentHost").Margin = new Thickness(margin, 0, margin, margin);
             Get<FrameworkElement>("SidebarHeading").Visibility = Get<FrameworkElement>("SidebarSourceCard").Visibility =
-                icons ? Visibility.Collapsed : Visibility.Visible;
+                Get<FrameworkElement>("ToolsHeading").Visibility = icons ? Visibility.Collapsed : Visibility.Visible;
             foreach (var nav in new[] { "HomeNav", "UpdatesNav", "SystemInfoNav", "HardwareNav", "HistoryNav", "NetworkNav", "SettingsNav" })
             {
                 var button = Get<Button>(nav);
@@ -119,9 +124,15 @@ internal static class HomeLayoutTests
                 button.ToolTip ??= button.Content;
                 button.Content = icons ? "" : button.ToolTip;
             }
+        }
+
+        void Layout(int width, int height)
+        {
+            SetShellWidth(width);
             for (int pass = 0; pass < 3; pass++)
             {
                 root.Dispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
+                if (pass > 0 && root.IsMeasureValid && root.IsArrangeValid) break;
                 root.Measure(new Size(width, height));
                 root.Arrange(new Rect(0, 0, width, height));
                 root.UpdateLayout();
@@ -137,6 +148,9 @@ internal static class HomeLayoutTests
             "Incorrect initial Home state");
         if (sample == "it-Chiaro-Media") Save(root, sample + "-empty");
         vm.Settings.LastScanUtc = new DateTime(2026, 12, 19, 10, 15, 0, DateTimeKind.Utc);
+        vm.Settings.LastCompleteScanUtc = vm.Settings.LastScanUtc;
+        vm.Settings.LastScanAttemptUtc = vm.Settings.LastScanUtc;
+        vm.Settings.LastDriverScanUtc = vm.Settings.LastScanUtc;
         typeof(MainViewModel).GetField("_hasCurrentScan", BindingFlags.Instance | BindingFlags.NonPublic)!.SetValue(vm, true);
         // Reproduce the 21:9 queue with review-only items interleaved before the first actionable alternative.
         string[] software = ["Antigravity", "Bionic", "Cursor (User)", "Docker Desktop", "Driver Easy", "DSH Desktop",
@@ -158,7 +172,7 @@ internal static class HomeLayoutTests
         Set(vm, "StatusText", LocalizationService.Text("47 aggiornamenti disponibili", "47 updates available"));
         Set(vm, "CurrentItemText", LocalizationService.Text("Scansione completata. I risultati sono pronti per la verifica.",
             "Scan completed. The results are ready for review."));
-        Call(vm, "OnPropertyChanged", "LastScanLabel");
+        Call(vm, "OnPropertyChanged", "LastCompleteScanLabel");
         var selectedRows = Get<ItemsControl>("HomeSelectionPreview");
         var alternatives = Get<ItemsControl>("HomeOtherPreview");
         Layout(3434, 1385);
@@ -177,7 +191,11 @@ internal static class HomeLayoutTests
             t.Text == (sample.StartsWith("it-") ? "Conferma richiesta" : "Confirmation required")),
             "Untranslated confirmation status on the Home");
         var available = Get<TextBlock>("HomeAvailableCount");
-        Check(available.Text == "26" &&
+        bool ShowsCounts(int eligible, int total) => available.Text == eligible.ToString() &&
+            Visuals<TextBlock>((Panel)available.Parent).Any(t => t.Visibility == Visibility.Visible &&
+                t.ActualWidth > 0 && t.ActualHeight > 0 && t.Text == LocalizationService.Text(
+                    $"Rilevati {total} · Solo verifica {total - eligible}", $"Detected {total} · Review only {total - eligible}"));
+        Check(ShowsCounts(26, 47) &&
             Visuals<TextBlock>((Panel)available.Parent).Any(t => t.Text == LocalizationService.Text("Aggiornabili dall’app", "Updatable in the app")) &&
             Get<TextBlock>("HomeSelectionHeading").Text == LocalizationService.Text("Aggiornamenti selezionati · 21", "Selected updates · 21") &&
             Get<TextBlock>("HomeOtherHeading").Text == LocalizationService.Text("Altri aggiornamenti selezionabili · 5", "Other selectable updates · 5"),
@@ -192,12 +210,12 @@ internal static class HomeLayoutTests
             "Shorter panoramic Home does not prioritize selected updates");
         queue[21].CanInstall = true;
         Layout(2560, 1080);
-        Check(available.Text == "27" && alternatives.Items.Count == 5 && alternatives.Items[0] == queue[21] &&
+        Check(ShowsCounts(27, 47) && alternatives.Items.Count == 5 && alternatives.Items[0] == queue[21] &&
             Get<TextBlock>("HomeOtherHeading").Text.Contains(LocalizationService.Text("5 di 6", "5 of 6")),
             "A truncated list must count selectable alternatives only");
         queue[21].CanInstall = false;
         Layout(1920, 1080);
-        Check(available.Text == "47" && selectedRows.Items.Count == 5 && alternatives.Items.Count == 0 && vm.SelectedCount == 21,
+        Check(ShowsCounts(26, 47) && selectedRows.Items.Count == 5 && alternatives.Items.Count == 0 && vm.SelectedCount == 21,
             "Compact preview changed the queue");
         Layout(3440, 1440);
         foreach (var item in queue.Skip(42)) item.CanInstall = false;
@@ -206,7 +224,7 @@ internal static class HomeLayoutTests
             Get<Border>("HomeOtherCard").Visibility == Visibility.Collapsed, "Empty second table still visible");
         foreach (var item in queue.Take(21)) item.CanInstall = false;
         Layout(3440, 1440);
-        Check(available.Text == "0" && selectedRows.Items.Count == 0 && alternatives.Items.Count == 0 &&
+        Check(ShowsCounts(0, 47) && selectedRows.Items.Count == 0 && alternatives.Items.Count == 0 &&
             Bounds(last).Left > Bounds(status).Right && vm.AvailableCount == 47,
             "No eligible update should leave an empty column or remove the scan results");
         vm.Updates.Clear();
@@ -224,7 +242,7 @@ internal static class HomeLayoutTests
         Set(vm, "StatusText", LocalizationService.Text("7 aggiornamenti disponibili", "7 updates available"));
         Set(vm, "CurrentItemText", LocalizationService.Text("Scansione completata. I risultati sono pronti per la verifica.",
             "Scan completed. The results are ready for review."));
-        Call(vm, "OnPropertyChanged", "LastScanLabel");
+        Call(vm, "OnPropertyChanged", "LastCompleteScanLabel");
         Layout(3440, 1440);
         if (sample is "it-Chiaro-Media" or "en-Scuro-Grande") Save(root, sample + "-wide");
         Console.WriteLine($"{sample} 3440x1440: Home={home.ActualWidth:0}, viewport={page.ViewportWidth:0}, " +
@@ -342,6 +360,11 @@ internal static class HomeLayoutTests
             "Missing progress label or localized action");
         Check(Visuals<TextBlock>(card).Select(x => x.Text).Contains(LocalizationService.Text("Disponibile", "Available")),
             "Version heading untranslated");
+        // The review action is now at the top next to Scan. Verify it before
+        // scrolling and keep checking that the final preview is reachable below.
+        Check(updates.Visibility == Visibility.Visible && updates.IsEnabled && updates.IsTabStop &&
+            Bounds(page).Contains(Bounds(updates)) && Bounds(hero).Contains(Bounds(updates)) &&
+            !Bounds(updates).IntersectsWith(Bounds(scan)), $"Clipped review action in compact Home: {Bounds(updates)}.");
         Check(page.ScrollableHeight > 0 && page.Focusable, "Scroll unavailable at minimum size");
         var keySource = new DetachedSource { RootVisual = root };
         page.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, keySource, 0, Key.PageDown)
@@ -351,8 +374,8 @@ internal static class HomeLayoutTests
         page.ScrollToBottom();
         Layout(720, 500);
         Save(root, sample + "-compact");
-        Check(Bounds(card).Bottom <= Bounds(page).Bottom + 1 && Bounds(updates).Top >= Bounds(page).Top,
-            $"Compact summary or updates action clipped: card end={Bounds(card).Bottom}, updates top={Bounds(updates).Top}, viewport={Bounds(page)}");
+        Check(Bounds(card).Bottom <= Bounds(page).Bottom + 1 && Bounds(card).Bottom > Bounds(page).Top,
+            $"Compact summary clipped: card end={Bounds(card).Bottom}, viewport={Bounds(page)}");
         page.ScrollToTop();
         Layout(1920, 1080);
         Save(root, sample + "-fullhd");

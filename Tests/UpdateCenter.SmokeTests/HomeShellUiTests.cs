@@ -22,6 +22,14 @@ internal static class HomeShellUiTests
             ("NetworkNav", "NetworkPage", "Gestione rete"),
             ("SettingsNav", "SettingsPage", "Impostazioni")
         ];
+        var tools = Find<Expander>(window, "ToolsMenu");
+        tools.ApplyTemplate();
+        var toggle = (System.Windows.Controls.Primitives.ToggleButton)tools.Template.FindName("ToolsToggle", tools);
+        Check(toggle is { Focusable: true, IsTabStop: true } && toggle.FocusVisualStyle != null &&
+            AutomationProperties.GetName(toggle).Length > 0, "Tools menu must have a labeled keyboard-accessible toggle.");
+        tools.IsExpanded = false;
+        toggle.SetCurrentValue(System.Windows.Controls.Primitives.ToggleButton.IsCheckedProperty, true);
+        Check(tools.IsExpanded, "Tools toggle did not expose hardware and network navigation.");
         foreach (var locale in new[] { "it", "en" })
         foreach (var theme in new[] { "Chiaro", "Scuro" })
         foreach (var textSize in new[] { "Piccola", "Media", "Grande" })

@@ -153,16 +153,31 @@ internal static class ScanM7Tests
         using var cancel = new CancellationTokenSource();
         var child = ProcessRunner.RunAsync(Environment.ProcessPath!, ["--m7-wait-helper", marker], cancel.Token,
             timeout ? TimeSpan.FromSeconds(4) : TimeSpan.FromSeconds(20));
-        var until = Stopwatch.StartNew();
-        while (!File.Exists(marker) && !child.IsCompleted && until.Elapsed < TimeSpan.FromSeconds(10)) await Task.Delay(50);
-        Check(File.Exists(marker), "Controlled process did not reach its waiting state.");
-        var pid = int.Parse(File.ReadAllText(marker));
-        if (!timeout) cancel.Cancel();
-        try { await child; throw new InvalidOperationException("Waiting process completed without cancellation/timeout."); }
-        catch (OperationCanceledException) when (!timeout) { }
-        catch (TimeoutException) when (timeout) { }
-        await Task.Delay(500);
-        Check(!Alive(pid), "Controlled process remains after cancellation/timeout.");
+        try
+        {
+            var until = Stopwatch.StartNew();
+            while (!File.Exists(marker) && !child.IsCompleted && until.Elapsed < TimeSpan.FromSeconds(10)) await Task.Delay(50);
+            Check(File.Exists(marker), "Controlled process did not reach its waiting state.");
+            var pid = int.Parse(File.ReadAllText(marker));
+            if (!timeout) cancel.Cancel();
+            try { await child; throw new InvalidOperationException("Waiting process completed without cancellation/timeout."); }
+            catch (OperationCanceledException) when (!timeout) { }
+            catch (TimeoutException) when (timeout) { }
+            await Task.Delay(500);
+            Check(!Alive(pid), "Controlled process remains after cancellation/timeout.");
+        }
+        finally
+        {
+            // A failed assertion or an unreadable marker must not leave the helper
+            // waiting after the harness exits. ProcessRunner owns the child process.
+            if (!child.IsCompleted)
+            {
+                cancel.Cancel();
+                try { await child; }
+                catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
+                catch (TimeoutException) { }
+            }
+        }
     }
 
     private static bool Alive(int pid)

@@ -74,7 +74,15 @@ internal static class OperationsUiTests
                                 Check(Visuals<DataGridCell>(grid).All(c=>c.Padding.Left==(gridName=="DriverInventoryGrid" ? 10 : 12)),$"{gridName}: application styles override scoped cell spacing");
                                 grid.ScrollIntoView(grid.Items[0]); window.UpdateLayout();
                                 if (gridName == "UpdatesGrid")
-                                    Check(Visuals<DataGridRow>(grid).All(row=>row.ActualHeight<160),"Narrow updates table squeezes a badge into an oversized row");
+                                    foreach (var row in Visuals<DataGridRow>(grid))
+                                    {
+                                        var item = (UpdateItem)row.Item;
+                                        // The removal warning now intentionally occupies a separate, wrapping details row.
+                                        var warningHeight = item.NeedsIndividualSelection
+                                            ? Visuals<DataGridDetailsPresenter>(row).Sum(details => details.ActualHeight) : 0;
+                                        Check(row.ActualHeight - warningHeight < 160,
+                                            $"Oversized update row {item.Name}: {row.ActualHeight} DIP, warning {warningHeight} DIP.");
+                                    }
                             }
                             if(page=="UpdatesPage")
                             {
@@ -102,10 +110,8 @@ internal static class OperationsUiTests
         Find<TextBox>(window,"UpdateSearchBox").SetCurrentValue(TextBox.TextProperty,"QA 0000");
         Check(updates.Items.Count==1,"Search binding changed");
         Find<TextBox>(window,"UpdateSearchBox").SetCurrentValue(TextBox.TextProperty,"");
-        // The current bulk action prompts once per risky item. Reject all requests in this unattended fixture.
-        var prompts = 0;
-        vm.SelectAllWithConfirmation(_ => { prompts++; return false; });
-        Check(prompts == vm.Updates.Count(x => x.CanInstall && x.RequiresRiskConfirmation), "Missing risk confirmation");
+        // Standard updates are selected without risky prompts. Each exception stays opt-in.
+        Find<Button>(window,"SelectUpdatesButton").RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
         Check(vm.Updates.Where(x=>!x.CanInstall || x.RequiresRiskConfirmation).All(x=>!x.IsSelected),"Bulk select bypassed eligibility/risk safeguards");
         Check(vm.Updates.Where(x=>x.CanInstall && !x.RequiresRiskConfirmation).All(x=>x.IsSelected),"Bulk select lost eligible rows");
         Find<Button>(window,"DeselectUpdatesButton").RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));

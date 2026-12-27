@@ -9,7 +9,11 @@ using UpdateCenter.Services;
 
 internal static class PublicUpdateCheck
 {
-#if PUBLIC211
+#if PUBLIC212
+    private const string PublicAssemblyHash = "8C1FEAE17E0C3BE038B279D6154A39493A9CD6CB3A40463F56A21374BB7201E6";
+    private static readonly SemanticVersion Previous = new(2, 1, 2);
+    internal const string Source = "Public212";
+#elif PUBLIC211
     private const string PublicAssemblyHash = "66A55BD8A34E53967E4586BA43E371A6DBE87D11E2AB97293527B266444D0916";
     private static readonly SemanticVersion Previous = new(2, 1, 1);
     internal const string Source = "Public211";
@@ -27,7 +31,9 @@ internal static class PublicUpdateCheck
     internal const string Source = "Public200";
 #endif
 
-#if TARGET212
+#if TARGET213
+    private static readonly SemanticVersion Candidate = new(2, 1, 3);
+#elif TARGET212
     private static readonly SemanticVersion Candidate = new(2, 1, 2);
 #elif TARGET211
     private static readonly SemanticVersion Candidate = new(2, 1, 1);
@@ -40,7 +46,11 @@ internal static class PublicUpdateCheck
     private static async Task Main(string[] args)
     {
         var profileOnly = args is [_, _, "--profile-only"];
-        if (profileOnly && Candidate != new SemanticVersion(2, 1, 1) && Candidate != new SemanticVersion(2, 1, 2))
+        var offlinePair = args is [_, _, "--offline-fixture"];
+        if (offlinePair && Candidate != new SemanticVersion(2, 1, 3))
+            throw new InvalidOperationException("Unexpected PE fixture version.");
+        if (profileOnly && Candidate != new SemanticVersion(2, 1, 1) && Candidate != new SemanticVersion(2, 1, 2)
+            && Candidate != new SemanticVersion(2, 1, 3))
             throw new InvalidOperationException("Unsupported synthetic migration target.");
         var targetSuffix = Candidate.ToString().Replace(".", "");
         if (args.Length != 3) throw new ArgumentException("Expected public directory, candidate directory and new receipt path.");
@@ -58,7 +68,8 @@ internal static class PublicUpdateCheck
         try
         {
             var feed = new LocalReleaseFeed(args[0], args[1]);
-            if (!profileOnly) Console.WriteLine($"Candidate Portable {feed.Asset(Candidate, false).Sha256} Setup {feed.Asset(Candidate, true).Sha256}");
+            if (offlinePair) Console.WriteLine($"Offline fixture only. Portable {feed.Asset(Candidate, false).Sha256} and non-installable Setup.");
+            else if (!profileOnly) Console.WriteLine($"Candidate Portable {feed.Asset(Candidate, false).Sha256} Setup {feed.Asset(Candidate, true).Sha256}");
             using var http = new HttpClient(feed);
             var service = new AppUpdateService(http);
             var current = feed.Asset(Previous, false).Path;
@@ -123,7 +134,7 @@ internal static class PublicUpdateCheck
                 feed.HideMarker = false;
                 Console.WriteLine($"PASS {Source}RequiresMarkerForUnsignedRc{kind}");
                 Require(await Verify(), "Unsigned package authorization failed");
-                Console.WriteLine($"PASS {Source}VerifiesRealRcBytesAndMarker{kind}");
+                Console.WriteLine(offlinePair ? $"PASS {Source}ChecksOfflineFixture213{kind}" : $"PASS {Source}VerifiesRealRcBytesAndMarker{kind}");
                 if (setup)
                 {
                     var request = VerifySetupHandoff(staged);
@@ -148,6 +159,11 @@ internal static class PublicUpdateCheck
         if (profileOnly) return; // A synthetic offer must never issue a release receipt.
         if (portableReceipt is null || setupReceipt is null)
             throw new InvalidOperationException("Missing a completed package check.");
+        if (offlinePair)
+        {
+            Console.WriteLine($"PASS {Source}OfflineFixture213NoReleaseReceipt");
+            return;
+        }
         using var receipt = new StreamWriter(new FileStream(args[2], FileMode.CreateNew, FileAccess.Write, FileShare.None));
         receipt.WriteLine(portableReceipt);
         receipt.WriteLine(setupReceipt);

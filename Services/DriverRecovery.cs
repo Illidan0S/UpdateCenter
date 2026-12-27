@@ -45,13 +45,13 @@ internal static class DriverRecovery
                     var result = await Task.Run(() => Review(selected, observed =>
                         dialog.Dispatcher.Invoke(() => Confirm(dialog, selected, observed))));
                     if (result == null) return;
-                    MessageBox.Show(dialog, result.Message, dialog.Title, MessageBoxButton.OK,
-                        result.Verified ? MessageBoxImage.Information : MessageBoxImage.Warning);
+                    DecisionDialog.Inform(dialog, result.Verified ? dialog.Title :
+                        Text("Recupero da verificare", "Check recovery status"), result.Message);
                 }
                 catch (Exception ex)
                 {
-                    MessageBox.Show(dialog, Text($"Recupero interrotto. {ex.Message}", $"Recovery stopped. {ex.Message}"),
-                        dialog.Title, MessageBoxButton.OK, MessageBoxImage.Warning);
+                    DecisionDialog.Inform(dialog, dialog.Title,
+                        Text($"Recupero interrotto. {ex.Message}", $"Recovery stopped. {ex.Message}"));
                 }
                 finally { dialog.SetWorking(null); }
             };
@@ -64,10 +64,10 @@ internal static class DriverRecovery
     private static bool Confirm(DriverRecoveryWindow dialog, DriverBackupInfo choice, string observed)
     {
         if (!WpfRunnerConsent.HasInteractiveSession()) return false;
-        var accepted = MessageBox.Show(dialog, Text(
+        var accepted = DecisionDialog.Ask(dialog, dialog.Title, Text(
             $"{choice.DeviceName}\n{choice.DeviceId}\n\nVersione rilevata {observed}\nBackup del {choice.CreatedUtc.ToLocalTime():g} · {choice.Version}\n\nRipristinare il driver salvato? La rete potrebbe interrompersi e potrebbe servire un riavvio.",
             $"{choice.DeviceName}\n{choice.DeviceId}\n\nDetected version {observed}\nBackup from {choice.CreatedUtc.ToLocalTime():g} · {choice.Version}\n\nRestore the saved driver? Network access may be interrupted and a restart may be needed."),
-            dialog.Title, MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes;
+            Text("Ripristina driver", "Restore driver"));
         if (accepted) dialog.SetWorking(Text("Recupero del driver in corso…", "Recovering driver…"));
         return accepted && WpfRunnerConsent.HasInteractiveSession();
     }

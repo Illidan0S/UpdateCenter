@@ -6,6 +6,7 @@ param(
     [string]$Public202Directory,
     [string]$Public210Directory,
     [string]$Public211Directory,
+    [string]$Public212Directory,
     [switch]$ExportVerifiedHashes
 )
 
@@ -15,19 +16,26 @@ $root = Split-Path -Parent $PSScriptRoot
 $candidate = (Resolve-Path -LiteralPath $CandidateDirectory).Path
 [xml]$project = Get-Content -LiteralPath (Join-Path $root 'UpdateCenter.csproj') -Raw
 $version = $project.SelectSingleNode('/Project/PropertyGroup/Version').InnerText
-if ($version -cnotin '2.0.2','2.1.0','2.1.1','2.1.2') { throw 'Unsupported release migration target.' }
-if ($Public211Directory -and $version -cne '2.1.2') { throw 'A 2.1.1 predecessor requires target 2.1.2.' }
-if ($version -cin '2.1.1','2.1.2') {
+if ($version -cnotin '2.0.2','2.1.0','2.1.1','2.1.2','2.1.3') { throw 'Unsupported release migration target.' }
+if ($Public212Directory -and $version -cne '2.1.3') { throw 'A 2.1.2 predecessor requires target 2.1.3.' }
+if ($Public211Directory -and $version -cnotin '2.1.2','2.1.3') { throw 'A 2.1.1 predecessor requires target 2.1.2 or 2.1.3.' }
+if ($version -cin '2.1.1','2.1.2','2.1.3') {
     $targetCode = $version.Replace('.', '')
     if ($Public115Directory) { throw "Target $version does not accept a 1.x predecessor." }
-    if ($version -ceq '2.1.2') {
+    if ($version -ceq '2.1.3') {
+        $sources = [ordered]@{'2.0.0'=$Public200Directory; '2.0.2'=$Public202Directory; '2.1.0'=$Public210Directory;
+            '2.1.1'=$Public211Directory; '2.1.2'=$Public212Directory}
+    } elseif ($version -ceq '2.1.2') {
         if ($Public200Directory) { throw 'Target 2.1.2 does not accept a 2.0.0 predecessor.' }
         $sources = [ordered]@{'2.0.2'=$Public202Directory; '2.1.0'=$Public210Directory; '2.1.1'=$Public211Directory}
     } else {
         $sources = [ordered]@{'2.0.0'=$Public200Directory; '2.0.2'=$Public202Directory; '2.1.0'=$Public210Directory}
     }
     $supplied = @($sources.Values | Where-Object { $_ }).Count
-    if ($supplied -notin 0,3) { throw 'Provide all three local predecessor directories or none.' }
+    if ($supplied -ne 0 -and $supplied -ne $sources.Count) {
+        if ($version -ceq '2.1.3') { throw 'Provide all five local predecessor directories or none.' }
+        throw 'Provide all three local predecessor directories or none.'
+    }
 }
 elseif ($Public210Directory) { throw 'A 2.1.0 predecessor requires target 2.1.1.' }
 if ($version -ceq '2.0.2' -and $Public202Directory) { throw 'A 2.0.2 predecessor requires target 2.1.0.' }
@@ -62,7 +70,7 @@ function Get-PublicDirectory([string]$Directory, [string]$Version) {
             Invoke-WebRequest -Uri "https://github.com/Illidan0S/UpdateCenter/releases/download/v$Version/$name" -OutFile (Join-Path $dest $name)
         }
     }
-    if ($Version -cin '2.0.2','2.1.0','2.1.1') {
+    if ($Version -cin '2.0.2','2.1.0','2.1.1','2.1.2') {
         $name = "UpdateCenter-v$Version-update.json"
         Invoke-WebRequest -Uri "https://github.com/Illidan0S/UpdateCenter/releases/download/v$Version/$name" -OutFile (Join-Path $dest $name)
     }
@@ -84,10 +92,10 @@ function Get-CandidateHashes {
 
 try {
     Confirm-ReleaseAssets $candidate $version approved
-    if ($version -cin '2.1.1','2.1.2') {
+    if ($version -cin '2.1.1','2.1.2','2.1.3') {
         $before = Get-CandidateHashes
-        if ($version -ceq '2.1.2') {
-            Run-Smoke @('--migration-contract-212') 'MigrationContract212'
+        if ($version -cin '2.1.2','2.1.3') {
+            Run-Smoke @("--migration-contract-$targetCode") "MigrationContract$targetCode"
         }
         Run-Smoke @('--app-update-detection') 'PendingOfferSurvivesCooldownAndManualCheck'
         Run-Smoke @('--unsigned-update-authorization', (Join-Path $candidate "UpdateCenter-v$version-update.json")) 'TamperedMarkerRejectedByProductionReader'

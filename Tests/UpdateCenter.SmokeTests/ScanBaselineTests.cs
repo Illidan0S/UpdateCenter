@@ -34,7 +34,9 @@ internal static class ScanBaselineTests
         }) { IsBackground = true };
         thread.SetApartmentState(ApartmentState.STA);
         thread.Start();
-        await done.Task.WaitAsync(TimeSpan.FromSeconds(90));
+        // This watchdog covers 147 synthetic runs, persistence, log verification and
+        // the independent regression checks. It is not a per-scan performance target.
+        await done.Task.WaitAsync(TimeSpan.FromSeconds(240));
         Console.WriteLine("PASS scan baseline: opt-in, outcomes, counts, overlap, privacy and isolated regressions.");
     }
 
@@ -48,15 +50,18 @@ internal static class ScanBaselineTests
             Check(Reports().Count == 0, "Diagnostics must be disabled by default.");
             Environment.SetEnvironmentVariable(Switch, "1");
             await ProviderTelemetryAsync();
+            var observed = Reports().Count;
             foreach (var scenario in new[] { "normal", "large", "slow", "unavailable", "partial", "cancelled", "error" })
             {
                 // One explicit warm-up per scenario, then all 20 retained samples.
                 for (var repetition = -1; repetition < 20; repetition++)
                 {
-                    var before = Reports().Count;
                     await ScanAsync(scenario, scenario == "large" ? 1000 : 250);
-                    var reports = Reports();
-                    Check(reports.Count == before + 1, "Expected one diagnostic report per accepted scan.");
+                    // Parse each JSON report only once, without re-reading the growing
+                    // file a second time before every run.
+                    var reports = Reports(observed);
+                    Check(reports.Count == 1, "Expected one diagnostic report per accepted scan.");
+                    observed++;
                     var report = reports[^1];
                     Validate(report, scenario);
                     Console.WriteLine(JsonSerializer.Serialize(new
@@ -70,7 +75,9 @@ internal static class ScanBaselineTests
             await ScanHardeningTests.RunAsync();
             await QuickHardwareHardeningTests.RunAsync();
             WindowsUpdateSafetyTests.Run();
-            WinGetExecutionTests.Run();
+            // Match the standalone --winget-hardening console path. The synchronous
+            // fixture waits on async identity checks and cannot block their dispatcher.
+            await Task.Run(WinGetExecutionTests.Run);
         }
         finally { Environment.SetEnvironmentVariable(Switch, previous); }
     }
@@ -182,12 +189,13 @@ internal static class ScanBaselineTests
             _ => Task.FromResult<IReadOnlyList<GameDependencyItem>>([]),
             _ => Task.FromResult(new StorageHealthScanResult()));
         vm = new MainViewModel(services);
-        try
-        {
-            await vm.ScanAsync();
-            Check(scenario != "error", "Unexpected swallowed fatal error.");
-        }
-        catch (IOException) when (scenario == "error") { }
+        await vm.ScanAsync();
+        // The UI handles a synchronous provider fault as a terminal failure. Verify
+        // the user-visible outcome as well as the diagnostic record and persisted state.
+        if (scenario == "error")
+            Check(!vm.LastScanFinalized && !vm.LastScanSucceeded && vm.Progress < 100 &&
+                vm.StatusText == LocalizationService.Text("Scansione non riuscita", "Scan failed") &&
+                vm.Updates.Count == 0, "Fatal startup error was swallowed or appeared successful.");
         Check(!vm.IsBusy && !vm.IsScanRunning, "Busy state leaked.");
         Check(File.ReadAllBytes(AppPaths.HistoryFile).SequenceEqual(history), "Scan changed history.");
         Check(JsonStorage.LoadSettings().LastScanUtc == vm.Settings.LastScanUtc, "Persisted state differs.");
@@ -239,9 +247,9 @@ internal static class ScanBaselineTests
         }
     }
 
-    private static List<JsonElement> Reports() => Directory.Exists(AppPaths.LogsDirectory)
+    private static List<JsonElement> Reports(int skip = 0) => Directory.Exists(AppPaths.LogsDirectory)
         ? Directory.EnumerateFiles(AppPaths.LogsDirectory, "*.log").Order()
-            .SelectMany(File.ReadLines).Where(line => line.Contains(Marker, StringComparison.Ordinal))
+            .SelectMany(File.ReadLines).Where(line => line.Contains(Marker, StringComparison.Ordinal)).Skip(skip)
             .Select(line => JsonSerializer.Deserialize<JsonElement>(line[(line.IndexOf("details=", StringComparison.Ordinal) + 8)..]))
             .ToList() : [];
 

@@ -14,17 +14,18 @@ internal static class AppUpdateDetectionTests
 
     internal static async Task RunAsync()
     {
-        await DirectOffers212Async();
+        await DirectOffersAsync(new(2, 1, 2), [new(2, 0, 2), new(2, 1, 0), new(2, 1, 1)]);
+        await DirectOffersAsync(new(2, 1, 3), [new(2, 0, 0), new(2, 0, 2), new(2, 1, 0), new(2, 1, 1), new(2, 1, 2)]);
         await AppReleaseChoosesOnlyCompleteMatchingAssets();
         await PendingOfferSurvivesCooldownAndManualCheck();
     }
 
-    private static async Task DirectOffers212Async()
+    private static async Task DirectOffersAsync(SemanticVersion target, SemanticVersion[] predecessors)
     {
-        const string tag = "v2.1.2";
-        const string portable = "UpdateCenter-v2.1.2-Portable.exe";
-        const string setup = "UpdateCenter-Setup-v2.1.2.exe";
-        string[] names = [portable, portable + ".sha256", setup, setup + ".sha256", "UpdateCenter-v2.1.2-update.json"];
+        string tag = $"v{target}";
+        string portable = $"UpdateCenter-{tag}-Portable.exe";
+        string setup = $"UpdateCenter-Setup-{tag}.exe";
+        string[] names = [portable, portable + ".sha256", setup, setup + ".sha256", $"UpdateCenter-{tag}-update.json"];
         using var handler = new ReleaseFixture
         {
             VersionTag = tag,
@@ -33,17 +34,16 @@ internal static class AppUpdateDetectionTests
         };
         using var http = new HttpClient(handler);
         var service = new AppUpdateService(http);
-        SemanticVersion[] predecessors = [new(2, 0, 2), new(2, 1, 0), new(2, 1, 1)];
         foreach (var from in predecessors)
         foreach (var installed in new[] { true, false })
         {
             var offer = await service.CheckForUpdateAsync(from, installed, default);
-            Check(offer is not null && offer.InstalledVersion == from && offer.AvailableVersion == new SemanticVersion(2, 1, 2)
+            Check(offer is not null && offer.InstalledVersion == from && offer.AvailableVersion == target
                 && offer.IsInstallerPackage == installed && offer.AssetName == (installed ? setup : portable),
                 $"Unexpected direct offer for {from}, Setup={installed}.");
-            Console.WriteLine($"PASS DirectOffer212 {from} {offer!.AssetName}");
+            Console.WriteLine($"PASS DirectOffer{target.ToString().Replace(".", "")} {from} {offer!.AssetName}");
         }
-        foreach (var newer in new SemanticVersion[] { new(2, 1, 2), new(2, 1, 3) })
+        foreach (var newer in new SemanticVersion[] { target, new(2, 1, 4) })
             Check(await service.CheckForUpdateAsync(newer, false, default) is null, "Reinstall or downgrade offered.");
     }
 

@@ -1,10 +1,18 @@
-# Update Center 2.1.2
+# Update Center 2.1.3
 
-[![Update Center 2.1.0 in tema scuro con cinque aggiornamenti dimostrativi](docs/images/2.1.0/aggiornamenti-scuro.png)](docs/images/2.1.0/aggiornamenti-scuro.png)
+[![Update Center 2.1.3 con due aggiornamenti standard e uno da scegliere singolarmente](docs/images/2.1.3/aggiornamenti.png)](docs/images/2.1.3/aggiornamenti.png)
 
 Update Center riunisce in un’unica app per Windows gli aggiornamenti di programmi, driver e runtime. Scegli tu cosa installare e confermi il riepilogo prima di iniziare.
 
-[Ultima release pubblicata e checksum](https://github.com/Illidan0S/UpdateCenter/releases/latest) · [Note 2.1.2 in italiano e inglese](docs/RELEASE-2.1.2.md)
+[Ultima release pubblicata e checksum](https://github.com/Illidan0S/UpdateCenter/releases/latest) · [Note 2.1.3 in italiano e inglese](docs/RELEASE-2.1.3.md)
+
+## Novità della 2.1.3
+
+- **Scansione.** I programmi e i driver vengono cercati in parallelo appena è disponibile l’inventario necessario. Le dimensioni mancanti dei pacchetti compatibili vengono richieste quando rivedi la selezione. Puoi controllare solo i driver o riprovare le fonti che hanno segnalato problemi.
+- **Scelta nell’elenco.** Le voci da confermare restano separate e inizialmente deselezionate. Puoi leggere l’avviso e includerle una per una prima di rivedere il piano di installazione.
+- **Rimanda 7 giorni.** Per i programmi idonei puoi rinviare una singola versione. In **Rimandati** puoi mostrarla di nuovo in anticipo.
+- **Cronologia.** Apri **Cosa è cambiato** per confrontare le ultime due scansioni complete senza avvisi. La pulizia della cronologia conserva le verifiche in sospeso.
+- **Strumenti → Hardware.** Puoi controllare gli aggiornamenti ordinari di Windows separatamente. L’installazione resta in Windows Update.
 
 ## Novità della 2.1.2
 
@@ -15,7 +23,7 @@ Update Center riunisce in un’unica app per Windows gli aggiornamenti di progra
 
 [Limiti dei profili driver](docs/DRIVER-CATALOG-V1.md) · [Versione precedente](docs/RELEASE-2.1.1.md)
 
-## Prestazioni della scansione WinGet
+## Benchmark storico di WinGet nella 2.1.0
 
 | Benchmark offline | Prima (M4) | Dopo (M5) | Variazione |
 |:---|---:|---:|---:|
@@ -30,7 +38,11 @@ Nel caso standard l’archivio delle esclusioni è presente e vuoto. Quando manc
 
 ## Schermate
 
-La schermata dei driver mostra la 2.1.2 con dati di esempio. Le altre immagini illustrano la 2.1.0.
+La Home e l’elenco iniziale mostrano la 2.1.3 con gli stessi tre programmi di esempio. Per riprodurre le schermate e misurare le due versioni consulta le [istruzioni di confronto](Tests/Compare213/README.md).
+
+[![Home della 2.1.3 dopo la scansione](docs/images/2.1.3/home.png)](docs/images/2.1.3/home.png)
+
+La schermata dei driver mostra la 2.1.2 con dati di esempio. Le immagini successive illustrano la 2.1.0.
 
 [![Inventario driver con dati dimostrativi](docs/images/2.1.2/driver.png)](docs/images/2.1.2/driver.png)
 
@@ -42,22 +54,22 @@ Temperature, utilizzo e altri dati sono dimostrativi. La schermata LAN usa indir
 
 ## Come aggiornare
 
-Dalla **2.1.1**, dalla **2.1.0 corretta** e dalla **2.0.2** usa **Impostazioni → Aggiornamenti di Update Center → Controlla ora**. L’app mantiene il formato Setup o Portable. Le sei verifiche sono state eseguite offline con pacchetti reali e profili di prova. L’esecuzione di Setup con UAC e l’aggiornamento su un PC in uso restano da verificare.
+Dalla **2.1.2**, **2.1.1**, **2.1.0 corretta**, **2.0.2** e **2.0.0 corretta**, usa **Impostazioni → Aggiornamenti di Update Center → Controlla ora**. Quando la versione sarà disponibile su GitHub, l’app proporrà l’aggiornamento diretto mantenendo il formato Setup o Portable.
 
-Per le altre versioni segui le [istruzioni di aggiornamento manuale](docs/RELEASE-2.1.2.md#come-aggiornare).
+Per le altre versioni segui le [istruzioni di aggiornamento manuale](docs/RELEASE-2.1.3.md#come-aggiornare).
 
 ## Prima installazione
 
 - **Setup** installa Update Center nel tuo profilo Windows e aggiunge il collegamento al menu Start.
 - **Portable** si avvia senza installazione. Salva il file in una cartella in cui puoi scrivere e tienilo lì per gli aggiornamenti successivi.
 
-Entrambe le versioni includono .NET 10 e salvano i dati in `%LOCALAPPDATA%\UpdateCenter`. I file della 2.1.2 sono privi di firma digitale Authenticode. Scaricali dalla [pagina ufficiale su GitHub](https://github.com/Illidan0S/UpdateCenter/releases/latest), dove trovi anche i checksum SHA-256.
+Entrambi i formati includono .NET 10 e salvano i dati in `%LOCALAPPDATA%\UpdateCenter`. Gli eseguibili sono privi di firma digitale Authenticode. Scaricali dalla [pagina ufficiale su GitHub](https://github.com/Illidan0S/UpdateCenter/releases/latest), dove trovi anche i checksum SHA-256.
 
 ## Come usare Update Center
 
 1. Premi **Avvia scansione**.
 2. Apri **Aggiornamenti** e controlla le versioni proposte. Se hai più installazioni dello stesso programma, usa **Scegli copia** quando disponibile.
-3. Seleziona gli elementi che vuoi aggiornare e premi **Aggiorna selezionati**.
+3. Scegli i programmi da aggiornare. Leggi le avvertenze per le voci da confermare e premi **Rivedi selezione**.
 4. Controlla il riepilogo e conferma. Puoi mettere in pausa la coda dopo l’elemento in corso.
 5. Apri **Cronologia** per controllare i risultati e gli eventuali passaggi ancora necessari.
 

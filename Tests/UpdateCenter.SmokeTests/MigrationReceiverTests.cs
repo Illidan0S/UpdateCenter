@@ -13,34 +13,50 @@ internal static class MigrationReceiverTests
 
     internal static Source Predecessor(string version, string target) => (version, target) switch
     {
-        ("2.0.0", "2.1.1") => new(version, "94C1265B2D53887BC537EAB66B5C04196D87A1EDF013826661A29FDA8201298C"),
-        ("2.0.2", "2.1.0" or "2.1.1" or "2.1.2") => new(version, "3A7484BF9E8ACDE5F89230B5BCBFB195EE81FE12A45FBD63DF02B7D532488191"),
-        ("2.1.0", "2.1.1" or "2.1.2") => new(version, "1BFBE3DE40DD171208262729EABFA006DAAA682A6BB61D348CB8374DFF52C483"),
-        ("2.1.1", "2.1.2") => new(version, "772FC7E7D39DEAFC4D7BD058C4C79963C861C2E520D000113B4D3FC2115FD105"),
+        ("2.0.0", "2.1.1" or "2.1.3") => new(version, "94C1265B2D53887BC537EAB66B5C04196D87A1EDF013826661A29FDA8201298C"),
+        ("2.0.2", "2.1.0" or "2.1.1" or "2.1.2" or "2.1.3") => new(version, "3A7484BF9E8ACDE5F89230B5BCBFB195EE81FE12A45FBD63DF02B7D532488191"),
+        ("2.1.0", "2.1.1" or "2.1.2" or "2.1.3") => new(version, "1BFBE3DE40DD171208262729EABFA006DAAA682A6BB61D348CB8374DFF52C483"),
+        ("2.1.1", "2.1.2" or "2.1.3") => new(version, "772FC7E7D39DEAFC4D7BD058C4C79963C861C2E520D000113B4D3FC2115FD105"),
+        ("2.1.2", "2.1.3") => new(version, "0DD7FEF28B69D899904C652B000D2BB64676D05199CD7F255C35E5FE07C3E74C"),
         _ => throw new ArgumentException("Unsupported direct migration.")
     };
 
-    internal static void CheckReleaseNotes(string body)
+    internal static void CheckReleaseNotes(string body, bool current = false)
     {
         foreach (var language in new[] { "it", "en" })
         {
             var text = AppUpdateReleaseNotes.ToPlainText(body, language);
-            var (command, other) = language == "it" ? ("Lingua del programma", "Program language")
-                : ("Program language", "Lingua del programma");
-            string[] required = [command, "2.1.2", "2.1.1", "2.1.0", "2.0.2", "Bluetooth", "Wi-Fi", "Setup", "Portable", "SHA-256"];
+            var (it, en) = current ? ("Scansione", "Scan results") : ("Lingua del programma", "Program language");
+            var (command, other) = language == "it" ? (it, en) : (en, it);
+            string[] required = current
+                ? [command, "2.1.3", "2.1.2", "2.1.1", "2.1.0", "2.0.2", "2.0.0", "Setup", "Portable", "SHA-256"]
+                : [command, "2.1.2", "2.1.1", "2.1.0", "2.0.2", "Bluetooth", "Wi-Fi", "Setup", "Portable", "SHA-256"];
             Require(required.All(value => text.Contains(value, StringComparison.Ordinal)) &&
                 !text.Contains(other, StringComparison.Ordinal) && !text.EndsWith('…'),
                 $"Incomplete, mixed or truncated release notes in {language}.");
         }
     }
 
-    internal static void CheckContract212()
+    internal static void CheckContract(string target)
     {
-        Require(typeof(AppUpdateService).Assembly.GetName().Version == new Version(2, 1, 2, 0),
-            "Expected application assembly 2.1.2.0.");
-        foreach (var invalid in new[] { "1.1.5", "2.0.0", "2.0.1", "2.1.2", "2.1.3", "2.1.0.0", "../210" })
+        Require(ReleasePublisherVerifier.UnsignedSourceVersion?.ToString() == target, $"Missing release approval for {target}.");
+        CheckReceiver(target);
+    }
+
+    internal static void CheckOfflineContract()
+    {
+        Require(ReleasePublisherVerifier.UnsignedSourceVersion is null, "Offline probe requires a local, unapproved build.");
+        CheckReceiver("2.1.3");
+    }
+
+    private static void CheckReceiver(string target)
+    {
+        Require(target is "2.1.2" or "2.1.3" && typeof(AppUpdateService).Assembly.GetName().Version == Version.Parse(target + ".0"),
+            $"Expected application assembly {target}.");
+        var current = target == "2.1.3";
+        foreach (var invalid in new[] { "1.1.5", current ? "2.0.3" : "2.0.0", "2.0.1", target, "2.1.4", "2.1.0.0", "../210" })
         {
-            try { Predecessor(invalid, "2.1.2"); }
+            try { Predecessor(invalid, target); }
             catch (ArgumentException) { continue; }
             throw new InvalidOperationException($"Unexpected source {invalid}.");
         }
@@ -53,15 +69,16 @@ internal static class MigrationReceiverTests
             !IntelTrialCatalog.Configured && !IntelTrialCatalog.RealtekBuild &&
             OfficialDriverCatalogService.LoadCatalog().Entries is { Count: 0 },
             "This candidate must contain no trial resources, catalog keys or installable vendor entries.");
-        Console.WriteLine("PASS Ordinary212NoTrialsOrKeysAndEmptyVendorCatalog");
+        Console.WriteLine($"PASS Ordinary{target.Replace(".", "")}NoTrialsOrKeysAndEmptyVendorCatalog");
         var hashes = new HashSet<string>();
-        foreach (var version in new[] { "2.0.2", "2.1.0", "2.1.1" })
+        string[] versions = current ? ["2.0.0", "2.0.2", "2.1.0", "2.1.1", "2.1.2"] : ["2.0.2", "2.1.0", "2.1.1"];
+        foreach (var version in versions)
         {
-            var item = Predecessor(version, "2.1.2");
+            var item = Predecessor(version, target);
             Require(item.Version == version && Convert.FromHexString(item.Hash).Length == 32 && hashes.Add(item.Hash),
                 "Missing or duplicate source digest.");
         }
-        CheckReceiverArguments(Path.Combine(AppPaths.UpdatesDirectory, "UpdateCenter-v2.1.2-Portable.exe"), "2.1.2");
+        CheckReceiverArguments(Path.Combine(AppPaths.UpdatesDirectory, $"UpdateCenter-v{target}-Portable.exe"), target);
         SelfUpdateMigrationTests.CheckWindowsAdmission();
     }
 
@@ -69,6 +86,20 @@ internal static class MigrationReceiverTests
     {
         Require(ReleasePublisherVerifier.UnsignedSourceVersion?.ToString() == destination,
             $"Expected the approved unsigned {destination} application assembly.");
+        ExerciseReceiver(originalDirectory, candidateDirectory, previous, destination);
+    }
+
+    internal static void RunOffline(string originalDirectory, string fixtureDirectory, Source previous)
+    {
+        Require(Path.IsPathFullyQualified(originalDirectory) && Path.IsPathFullyQualified(fixtureDirectory) &&
+            ReleasePublisherVerifier.UnsignedSourceVersion is null &&
+            System.Diagnostics.FileVersionInfo.GetVersionInfo(Path.Combine(fixtureDirectory, "UpdateCenter-Setup-v2.1.3.exe"))
+                .FileDescription?.Trim() == "Offline fixture only", "Expected an isolated, non-installable Setup fixture.");
+        ExerciseReceiver(originalDirectory, fixtureDirectory, previous, "2.1.3");
+    }
+
+    private static void ExerciseReceiver(string originalDirectory, string candidateDirectory, Source previous, string destination)
+    {
         SelfUpdateMigrationTests.CheckWindowsAdmission();
         var original = Path.Combine(originalDirectory, $"UpdateCenter-v{previous.Version}-Portable.exe");
         var package = $"UpdateCenter-v{destination}-Portable.exe";
@@ -159,7 +190,7 @@ internal static class MigrationReceiverTests
             string[] args = ["--update-complete", Environment.ProcessPath + ".update-backup", download,
                 destination, PortableUpdateStartup.CreateName(), Environment.ProcessId.ToString()];
             Require(AppUpdateService.IsValidStartupConfirmation(args), "Rejected a valid startup notification.");
-            foreach (var (index, replacement) in new[] { (1, download), (2, args[1]), (3, destination switch { "2.1.2" => "2.1.1", "2.1.1" => "2.1.0", _ => "2.0.2" }), (4, "foreign") })
+            foreach (var (index, replacement) in new[] { (1, download), (2, args[1]), (3, destination switch { "2.1.3" => "2.1.2", "2.1.2" => "2.1.1", "2.1.1" => "2.1.0", _ => "2.0.2" }), (4, "foreign") })
             {
                 var other = (string[])args.Clone();
                 other[index] = replacement;

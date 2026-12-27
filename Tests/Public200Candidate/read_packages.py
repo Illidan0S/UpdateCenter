@@ -41,13 +41,21 @@ PUBLIC_211 = {
     "UpdateCenter-v2.1.1-Portable.exe.sha256": "aedf0e6de6eadbf3bad8961853329caa6d34989473a6743090028ca23af071ca",
     "UpdateCenter-v2.1.1-update.json": "faed9d28e678dd5fcb0890976614afca81bc0e81fd604d34da8b805be2f087be",
 }
-PUBLISHED = {"2.0.0": PUBLIC, "2.0.2": PUBLIC_202, "2.1.0": PUBLIC_210, "2.1.1": PUBLIC_211}
+PUBLIC_212 = {
+    "UpdateCenter-Setup-v2.1.2.exe": "e99d7ac895228ff5970ec2b7c04b29044fd8578d34a3e8c8ad37d2fb39eef2c6",
+    "UpdateCenter-Setup-v2.1.2.exe.sha256": "b12188a05f904a33a6ad1fad20c9f27be5acc384c5b2561ba1a7088a99555c7e",
+    "UpdateCenter-v2.1.2-Portable.exe": "0dd7fef28b69d899904c652b000d2bb64676d05199cd7f255c35e5fe07c3e74c",
+    "UpdateCenter-v2.1.2-Portable.exe.sha256": "47a6402070ed2f7c0b71bc2958d9ff38dcfa7a47eb8c7387aa1cdf60d4374c3f",
+    "UpdateCenter-v2.1.2-update.json": "18fb55a78b67fa755f363609bbfe245831e7fa50ec9aa8f9ff62c7fd37f10be3",
+}
+PUBLISHED = {"2.0.0": PUBLIC, "2.0.2": PUBLIC_202, "2.1.0": PUBLIC_210, "2.1.1": PUBLIC_211, "2.1.2": PUBLIC_212}
 PREDECESSORS = {
     "2.0.0": (),
     "2.0.2": ("2.0.0",),
     "2.1.0": ("2.0.0", "2.0.2"),
     "2.1.1": ("2.0.0", "2.0.2", "2.1.0"),
     "2.1.2": ("2.0.2", "2.1.0", "2.1.1"),
+    "2.1.3": ("2.0.0", "2.0.2", "2.1.0", "2.1.1", "2.1.2"),
 }
 BUNDLE_SIGNATURE = bytes.fromhex(
     "8b1202b96a612038727b930214d7a03213f5b9e6efae3318ee3b2dce24b36aae"
@@ -198,7 +206,7 @@ def main():
     parser.add_argument("public", type=Path)
     parser.add_argument("--version", required=True, choices=PUBLISHED)
     parser.add_argument("--output", type=Path)
-    parser.add_argument("--target", choices=("2.1.0", "2.1.1", "2.1.2"))
+    parser.add_argument("--target", choices=("2.1.0", "2.1.1", "2.1.2", "2.1.3"))
     parser.add_argument("--candidate", type=Path)
     parser.add_argument("--smoke", type=Path)
     args = parser.parse_args()

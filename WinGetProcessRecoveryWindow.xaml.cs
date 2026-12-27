@@ -121,14 +121,10 @@ internal sealed class WpfWinGetProcessRecoveryPrompt(UpdateProgressWindow owner)
             LocalizationService.Text("Apri installer", "Open installer"));
 
     public void ShowManualCloseRequired(UpdateItem item, string detail) =>
-        MessageBox.Show(
+        DecisionDialog.Inform(
             VisibleOwner(),
-            LocalizationService.Text(
-                detail,
-                detail),
             LocalizationService.Text("Chiudi manualmente l'app", "Close the app manually"),
-            MessageBoxButton.OK,
-            MessageBoxImage.Information);
+            detail);
 
     private bool Show(
         string title,

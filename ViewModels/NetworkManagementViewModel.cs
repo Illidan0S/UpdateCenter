@@ -12,7 +12,7 @@ namespace UpdateCenter.ViewModels;
 public sealed class NetworkManagementViewModel : INotifyPropertyChanged, IDisposable
 {
     private const int MaximumConcurrentComputers = 4;
-    private readonly ControllerIdentityStore _identityStore = new();
+    private readonly ControllerIdentityStore _identityStore = new(Path.Combine(AppPaths.DataDirectory, "Controller"));
     private readonly RemoteAgentClient _remoteClient;
     private readonly LanDiscoveryClient _discoveryClient = new();
     private readonly AgentLocalClient _localAgentClient = new(AgentProtocol.ApprovalPipeName);

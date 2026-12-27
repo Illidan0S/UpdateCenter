@@ -44,7 +44,9 @@ internal static class DriverHistoryUiTests
         {
             var vm = (MainViewModel)window.DataContext;
             OperationsUiFixture.Populate(vm, 500);
-            window.ShowInTaskbar = false; window.Left = -20000; window.Top = -20000;
+            // Override MainWindow's CenterScreen before Show, including on a shared desktop.
+            window.WindowStartupLocation = WindowStartupLocation.Manual;
+            window.ShowActivated = window.ShowInTaskbar = false; window.Left = -20000; window.Top = -20000;
             window.Width = 720; window.Height = 500; window.Show(); Pump(window);
             foreach (var locale in new[] { "it", "en" })
             foreach (var theme in new[] { "Chiaro", "Scuro" })
@@ -92,15 +94,27 @@ internal static class DriverHistoryUiTests
         Check(grid.EnableColumnVirtualization && grid.EnableRowVirtualization && VirtualizingPanel.GetVirtualizationMode(grid) == VirtualizationMode.Recycling, "Grid virtualization settings lost.");
         grid.SelectedItem = vm.DriverInventory[250]; grid.ScrollIntoView(grid.SelectedItem); Pump(window);
         Check(Visuals<DataGridRow>(grid).Any(r => r.IsSelected && ReferenceEquals(r.Item, vm.DriverInventory[250])), "Selection/ScrollIntoView lost.");
-        grid.CurrentCell = new DataGridCellInfo(grid.SelectedItem, grid.Columns[0]);
-        var selectedRow = Visuals<DataGridRow>(grid).Single(r => r.IsSelected);
-        var cell = Visuals<DataGridCell>(selectedRow).First(); cell.Focus(); Pump(window);
+        // Pixel offsets midway through a virtualized list depend on estimated heights.
+        // Measuring more rows can lower that estimate even when PageDown advances.
+        // Start from the known top and route each key through the current, realized cell.
+        grid.SelectedIndex = 0;
+        grid.CurrentCell = new DataGridCellInfo(grid.Items[0], grid.Columns[0]);
+        scroll.ScrollToTop(); Pump(window);
+        DataGridCell CurrentCell() => Visuals<DataGridCell>(grid).Single(c =>
+            ReferenceEquals(c.DataContext, grid.CurrentItem) && c.Column == grid.CurrentColumn && c.IsVisible);
+        CurrentCell().Focus(); Pump(window);
         var beforeKey = scroll.VerticalOffset;
+        var beforeRow = grid.SelectedIndex;
         for (var keyPress = 0; keyPress < 2; keyPress++)
         {
-            ((UIElement)Keyboard.FocusedElement).RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(grid), 0, Key.PageDown) { RoutedEvent = Keyboard.KeyDownEvent }); Pump(window);
+            var cell = CurrentCell();
+            cell.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(cell), 0, Key.PageDown)
+                { RoutedEvent = Keyboard.KeyDownEvent });
+            Pump(window);
         }
-        Check(scroll.VerticalOffset > beforeKey, "PageDown keyboard input cannot advance the inventory.");
+        Check(scroll.VerticalOffset > beforeKey && grid.SelectedIndex > beforeRow &&
+            ReferenceEquals(grid.CurrentItem, grid.SelectedItem) && CurrentCell().IsKeyboardFocusWithin,
+            $"PageDown did not advance and focus a visible driver. Row {beforeRow} → {grid.SelectedIndex}, offset {beforeKey} → {scroll.VerticalOffset}.");
         grid.Items.SortDescriptions.Clear();
         grid.Items.SortDescriptions.Add(new SortDescription("DeviceName", ListSortDirection.Descending)); Pump(window);
         Check(ReferenceEquals(grid.Items[0], vm.DriverInventory[^1]), "Sorting no longer orders drivers.");
