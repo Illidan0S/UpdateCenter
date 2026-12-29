@@ -20,7 +20,8 @@ internal static class M1ObsTests
         await InstallerSuccessStillNeedsVerification();
         await VerifiedTargetCanOverrideInstallerFailure();
         await ChangedClientStopsBeforeInstaller();
-        await new Fixture(0, InstalledVersion).UntrustedSourceStopsExeSimulation();
+        await new Fixture(0, InstalledVersion).RejectSimulationDrift(swapRegistration: false);
+        await new Fixture(0, InstalledVersion).RejectSimulationDrift(swapRegistration: true);
     }
 
     private static async Task IncidentRemainsFailed()
@@ -111,32 +112,37 @@ internal static class M1ObsTests
             """;
 
         private string _client = ClientVersion;
+        private string _observedLocalId = LocalId;
         private int _dispatches;
         private string RegisteredVersion => _dispatches == 0 ? InstalledVersion : versionAfterDispatch;
 
-        public async Task UntrustedSourceStopsExeSimulation()
+        public async Task RejectSimulationDrift(bool swapRegistration)
         {
             var exports = 0;
             Task<ProcessResult> Read(IReadOnlyList<string> args, CancellationToken token, TimeSpan timeout)
             {
                 if (args is ["list", "--accept-source-agreements", "--disable-interactivity", "--nowarn"])
+                {
+                    // Same name and version in the global inventory, different ARP key in the final details.
+                    if (swapRegistration) _observedLocalId = LocalId + " Replacement";
                     return Task.FromResult(new ProcessResult(0,
                         "Name        Id                    Version  Source\n" +
                         "-------------------------------------------------\n" +
                         "OBS Studio  OBSProject.OBSStudio  32.2.1   winget\n", ""));
+                }
                 if (args is ["source", "export", "--name", "winget", "--disable-interactivity", "--nowarn"])
                 {
                     exports++;
-                    return Task.FromResult(new ProcessResult(0, "{}", ""));
+                    return Task.FromResult(new ProcessResult(0, swapRegistration ? WinGetCommunitySourceTests.Official : "{}", ""));
                 }
                 return Execute(args, token, timeout);
             }
             var (offer, guard) = await PrepareAsync();
             var observation = await CoverageInventory.MeasureAsync(offer, true, guard, Read);
-            Check(observation is { PreflightAdmitted: true, DispatchChecksPassed: false,
-                SourceVerified: false, SimulatedDispatch: false } && exports == 1 && _dispatches == 0,
-                $"EXE source change was not isolated from preflight: {observation}");
-            Console.WriteLine("PASS " + nameof(UntrustedSourceStopsExeSimulation));
+            Check(observation is { PreflightAdmitted: true, DispatchChecksPassed: false, SimulatedDispatch: false } &&
+                observation.SourceVerified == (swapRegistration ? null : false) && exports == (swapRegistration ? 0 : 1) &&
+                _dispatches == 0, $"EXE drift after preflight was not isolated: {observation}, exports={exports}");
+            Console.WriteLine(swapRegistration ? "PASS ReplacedCopyStopsExeSimulation" : "PASS UntrustedSourceStopsExeSimulation");
         }
 
         private async Task<(UpdateItem, WinGetScopeGuard)> PrepareAsync()
@@ -183,7 +189,7 @@ internal static class M1ObsTests
             if (arguments is ["list", "--id", PackageId, "--exact", "--source", Source, "--scope", Scope,
                 "--details", "--disable-interactivity", "--nowarn"])
             {
-                var details = $"{PackageName} [{PackageId}]\nVersion: {RegisteredVersion}\nLocal Identifier: {LocalId}\n" +
+                var details = $"{PackageName} [{PackageId}]\nVersion: {RegisteredVersion}\nLocal Identifier: {_observedLocalId}\n" +
                               $"Installed Scope: {Scope}\nInstalled Architecture: {Architecture}\nInstaller Type: exe\n";
                 return Task.FromResult(new ProcessResult(0, details, ""));
             }

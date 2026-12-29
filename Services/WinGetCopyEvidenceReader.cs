@@ -135,9 +135,14 @@ internal static class WinGetCopyEvidenceReader
 
     private static string NormalizePublisher(string? value) => new((value ?? "").Where(char.IsLetterOrDigit).Select(char.ToUpperInvariant).ToArray());
 
-    private static bool SafePath(string path)
+    internal static bool SafePath(string path)
     {
-        if (!Path.IsPathFullyQualified(path) || !Path.GetExtension(path).Equals(".exe", StringComparison.OrdinalIgnoreCase)) return false;
+        return Path.GetExtension(path).Equals(".exe", StringComparison.OrdinalIgnoreCase) && NoReparsePoints(path);
+    }
+
+    internal static bool NoReparsePoints(string path)
+    {
+        if (!Path.IsPathFullyQualified(path) || path.StartsWith(@"\\", StringComparison.Ordinal)) return false;
         for (var current = path; !string.IsNullOrEmpty(current); current = Path.GetDirectoryName(current))
             if ((File.GetAttributes(current) & FileAttributes.ReparsePoint) != 0) return false;
         return true;
@@ -150,7 +155,8 @@ internal static class WinGetCopyEvidenceReader
             : Path.IsPathFullyQualified(evidence.ExecutablePath) && evidence.ExecutablePath.Length <= 1024 &&
               !evidence.ExecutablePath.Any(char.IsControl) && Path.GetExtension(evidence.ExecutablePath).Equals(".exe", StringComparison.OrdinalIgnoreCase) &&
               !string.IsNullOrWhiteSpace(evidence.ProductName) && !string.IsNullOrWhiteSpace(evidence.CompanyName) &&
-              Path.GetFileNameWithoutExtension(evidence.ExecutablePath).Equals(evidence.ProductName, StringComparison.OrdinalIgnoreCase) &&
+              (Path.GetFileNameWithoutExtension(evidence.ExecutablePath).Equals(evidence.ProductName, StringComparison.OrdinalIgnoreCase) ||
+               WinGetScopeGuard.ReviewedCrystalExecutable(evidence)) &&
               SoftwareVersionEvidence.IsValidVersion(evidence.ProductVersion) &&
               System.Text.RegularExpressions.Regex.IsMatch(evidence.ExecutableSha256, "^[A-F0-9]{64}$"));
 

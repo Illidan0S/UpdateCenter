@@ -6,6 +6,11 @@ namespace UpdateCenter.Services;
 
 public sealed class PreflightResult
 {
+    internal Func<PowerReading?>? PowerProbe { get; init; }
+    internal bool SensitivePowerCheck { get; init; }
+    internal PowerReading? Power { get; set; }
+    internal string? PowerWarning { get; set; }
+    internal string? PowerBlock { get; set; }
     public List<string> BlockingIssues { get; } = [];
     public List<string> Warnings { get; } = [];
     public bool CanContinue => BlockingIssues.Count == 0;
@@ -13,6 +18,12 @@ public sealed class PreflightResult
     public string DiskStatus { get; set; } = LocalizationService.Text("Spazio disponibile non verificato.", "Available space not verified.");
     public bool PowerSafe { get; set; } = true;
     public bool DiskSafe { get; set; } = true;
+}
+
+internal readonly record struct PowerReading(byte Line, byte BatteryFlag, byte Percent)
+{
+    // Unknown percentage / battery status and a missing battery are not a low reading.
+    internal bool LowBattery => Line == 0 && (BatteryFlag & 128) == 0 && Percent < 30;
 }
 
 public sealed record MachinePreflightSnapshot(
@@ -28,7 +39,11 @@ public static class PreflightService
 
     public static PreflightResult Check(IReadOnlyList<UpdateItem> selectedItems)
     {
-        var result = new PreflightResult();
+        var result = new PreflightResult
+        {
+            PowerProbe = ReadPower,
+            SensitivePowerCheck = selectedItems.Any(x => x.Kind == UpdateKind.Driver || x.IsImportant)
+        };
 
         if (selectedItems.Any(x => !x.CanInstall))
             result.BlockingIssues.Add(LocalizationService.Text("Uno o più driver sono risultati informativi e non possono essere installati automaticamente.", "One or more drivers are informational only and cannot be installed automatically."));
@@ -86,30 +101,51 @@ public static class PreflightService
             result.Warnings.Add(LocalizationService.Text("Non è stato possibile verificare lo spazio disponibile.", "Could not verify available disk space."));
         }
 
-        var hasSensitiveUpdates = selectedItems.Any(x => x.Kind == UpdateKind.Driver || x.IsImportant);
-        if (TryGetPowerStatus(out var power))
+        RefreshPower(result);
+        return result;
+    }
+
+    private static PowerReading? ReadPower() => TryGetPowerStatus(out var value)
+        ? new(value.ACLineStatus, value.BatteryFlag, value.BatteryLifePercent) : null;
+
+    internal static bool RefreshPower(PreflightResult result)
+    {
+        if (result.PowerProbe is null) return false;
+        var reading = result.PowerProbe();
+        if (reading == result.Power) return false;
+        // An unavailable reading cannot clear a previously observed power block.
+        if (result.PowerBlock is not null && reading is not ({ Line: 1 } or { Line: 0, Percent: <= 100 })) return false;
+        if (result.PowerWarning is { } warning) result.Warnings.Remove(warning);
+        if (result.PowerBlock is { } block) result.BlockingIssues.Remove(block);
+        result.PowerWarning = result.PowerBlock = null;
+        result.PowerSafe = true;
+        result.Power = reading;
+        result.PowerStatus = LocalizationService.Text("Stato alimentazione non disponibile.", "Power status not available.");
+        if (reading is { } power)
         {
-            if (power.ACLineStatus == 0)
+            if (power.Line == 0)
             {
-                var percentage = power.BatteryLifePercent <= 100 ? power.BatteryLifePercent : (byte?)null;
+                var percentage = power.Percent <= 100 ? power.Percent : (byte?)null;
                 result.PowerStatus = percentage.HasValue
                     ? LocalizationService.Text($"Alimentazione a batteria · {percentage.Value}%", $"Battery power · {percentage.Value}%")
                     : LocalizationService.Text("Alimentazione a batteria", "Battery power");
-                if (hasSensitiveUpdates && percentage.HasValue && percentage.Value <= 25)
+                if (result.SensitivePowerCheck && percentage.HasValue && percentage.Value <= 25)
                 {
                     result.PowerSafe = false;
-                    result.BlockingIssues.Add(LocalizationService.Text("Batteria troppo bassa per aggiornare driver o componenti importanti. Collega l'alimentatore.", "Battery too low to update drivers or important components. Connect the power adapter."));
+                    result.PowerBlock = LocalizationService.Text("Batteria troppo bassa per aggiornare driver o componenti importanti. Collega l'alimentatore.", "Battery too low to update drivers or important components. Connect the power adapter.");
+                    result.BlockingIssues.Add(result.PowerBlock);
                 }
-                else if (hasSensitiveUpdates)
+                else if (result.SensitivePowerCheck)
                 {
                     result.PowerSafe = false;
-                    result.Warnings.Add(LocalizationService.Text("Il PC usa la batteria. È consigliato collegare l'alimentatore prima di aggiornare driver o componenti importanti.", "The PC is on battery. Connecting the power adapter before updating drivers or important components is recommended."));
+                    result.PowerWarning = LocalizationService.Text("Il PC usa la batteria. È consigliato collegare l'alimentatore prima di aggiornare driver o componenti importanti.", "The PC is on battery. Connecting the power adapter before updating drivers or important components is recommended.");
+                    result.Warnings.Add(result.PowerWarning);
                 }
             }
-            else if (power.ACLineStatus == 1)
+            else if (power.Line == 1)
             {
-                result.PowerStatus = power.BatteryLifePercent <= 100
-                    ? LocalizationService.Text($"Alimentatore collegato · batteria {power.BatteryLifePercent}%", $"Power adapter connected · battery {power.BatteryLifePercent}%")
+                result.PowerStatus = power.Percent <= 100
+                    ? LocalizationService.Text($"Alimentatore collegato · batteria {power.Percent}%", $"Power adapter connected · battery {power.Percent}%")
                     : LocalizationService.Text("Alimentatore collegato", "Power adapter connected");
             }
             else
@@ -118,7 +154,7 @@ public static class PreflightService
             }
         }
 
-        return result;
+        return true;
     }
 
     public static MachinePreflightSnapshot CaptureMachineSnapshot()

@@ -100,7 +100,15 @@ internal static class R1DialogScrollTests
     {
         foreach (var delta in new[] { -120, 120 })
         {
-            if (delta < 0) inner.ScrollToBottom(); else inner.ScrollToTop(); Pump(window);
+            // WPF can recalculate the logical extent while recycling the last rows after a resize.
+            for (var attempt = 0; attempt < 3; attempt++)
+            {
+                if (delta < 0) inner.ScrollToBottom(); else inner.ScrollToTop();
+                Pump(window);
+                if (Math.Abs(inner.VerticalOffset - (delta < 0 ? inner.ScrollableHeight : 0)) < .001) break;
+            }
+            Check(Math.Abs(inner.VerticalOffset - (delta < 0 ? inner.ScrollableHeight : 0)) < .001,
+                $"Could not prepare scroll boundary: {inner.VerticalOffset}/{inner.ScrollableHeight} delta={delta}");
             var header = Visuals<DataGridColumnHeader>(grid).First(h => h.Column is not null);
             var targets = new UIElement[] { Visuals<DataGridCell>(grid).First(), header, grid };
             foreach (var target in targets)
@@ -108,9 +116,16 @@ internal static class R1DialogScrollTests
                 var beforeOffset = inner.VerticalOffset;
                 var headerTop = header.TransformToAncestor(window).Transform(new Point()).Y;
                 Wheel(target, delta); Pump(window);
-                Check(Math.Abs(inner.VerticalOffset - beforeOffset) < .001 &&
+                // A logical viewport can gain complete rows after resize (e.g. 12 -> 14).
+                // The last row must remain visible at the bottom, even if its offset changes.
+                var edgeIndex = delta < 0 ? grid.Items.Count - 1 : 0;
+                var atEdge = Math.Abs(inner.VerticalOffset - (delta < 0 ? inner.ScrollableHeight : 0)) < .001;
+                var edgeRow = grid.ItemContainerGenerator.ContainerFromIndex(edgeIndex) as DataGridRow;
+                var edgeY = edgeRow?.TransformToAncestor(grid).Transform(new Point()).Y ?? double.NaN;
+                Check(atEdge && edgeRow is { IsVisible: true, ActualHeight: > 0 } &&
+                    edgeY < grid.ActualHeight && edgeY + edgeRow.ActualHeight > 0 &&
                     Math.Abs(header.TransformToAncestor(window).Transform(new Point()).Y - headerTop) < 1,
-                    $"Boundary wheel moved the viewport over {target.GetType().Name}");
+                    $"Boundary wheel over {target.GetType().Name} delta={delta}: offset {beforeOffset} -> {inner.VerticalOffset}/{inner.ScrollableHeight}, header {headerTop} -> {header.TransformToAncestor(window).Transform(new Point()).Y}");
             }
         }
     }

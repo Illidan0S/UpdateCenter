@@ -248,7 +248,7 @@ public sealed partial class AppUpdateService
         catch (Exception ex)
         {
             LogService.Write($"Applicazione dell'aggiornamento app v{version} non riuscita.", ex);
-            if (originalHash is not null && targetPath is not null)
+            if (ex is not UpdateProcessStillRunningException && originalHash is not null && targetPath is not null)
                 RestartVerifiedOriginal(targetPath, originalHash, launchRestored);
             return 1;
         }
@@ -275,8 +275,9 @@ public sealed partial class AppUpdateService
     internal static void ReplacePortable(string targetPath, string updaterPath, Stream updater, byte[] originalHash,
         string version, Action<string, string, string, string> confirm)
     {
-        var backupPath = targetPath + ".update-backup";
-        var stagedPath = targetPath + ".update-new-" + Guid.NewGuid().ToString("N");
+        var destination = PortableUpdateName.Destination(targetPath, version);
+        var backupPath = destination + ".update-backup";
+        var stagedPath = destination + ".update-new-" + Guid.NewGuid().ToString("N");
         var created = false;
         try
         {
@@ -290,11 +291,12 @@ public sealed partial class AppUpdateService
             var expected = SHA256.HashData(updater);
             PortableUpdateTransaction.Apply(targetPath, stagedPath, backupPath, originalHash, expected, () =>
             {
-                using var installed = File.OpenRead(targetPath);
+                created = false; // The staged name no longer belongs to this transaction.
+                using var installed = File.OpenRead(destination);
                 if (!expected.AsSpan().SequenceEqual(SHA256.HashData(installed)))
                     throw new InvalidDataException("Verifica dell'eseguibile sostituito non riuscita.");
-                confirm(targetPath, backupPath, updaterPath, version);
-            });
+                confirm(destination, backupPath, updaterPath, version);
+            }, destination);
         }
         catch
         {

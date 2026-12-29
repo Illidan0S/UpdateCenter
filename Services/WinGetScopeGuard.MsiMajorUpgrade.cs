@@ -15,6 +15,7 @@ internal sealed partial class WinGetScopeGuard
 
     private static readonly MsiReceipt[] MsiReceipts =
     [
+        GameInputReceipt,
         new("ArduinoSA.CLI", "1.6.0", "C86C74CFFE839AE5FA819E823EEC1806CEB392E901129E0F3F569D585183470D",
             "{1ECE5E3E-BC49-4DC7-99A5-55A2D5E7E049}", new("FE89BCFBBFE30A9F179CB6FD0FB4A9EBD2FB6D1F57348D8F7C37E8C16C6118B6",
                 "{7D561C01-58C7-4C5B-ADE0-A1004F13FBB1}", "{96AEA20C-2FB2-431D-87A4-D7A6E57F70B7}"),
@@ -87,10 +88,15 @@ internal sealed partial class WinGetScopeGuard
             !only.HasDependencies && only.Behavior is "" or "install" && only.NestedType == "" ? only : null;
     }
 
+    private static WinGetInstallerVariant? MajorRecipe(WinGetInstallerMetadata metadata, string arch) =>
+        DirectRecipe(metadata, arch) ?? (arch == "x64" ? GameInputRecipe(metadata) : null);
+
     private async Task<MsiReceipt?> ReadReceiptAsync(string id, string version, string manifest, WinGetInstallerVariant recipe,
         MsiRegistrationEvidence old, CancellationToken token)
     {
         var reviewed = ReviewedMsi(id, version, manifest);
+        if (recipe.Type == "zip" && (reviewed?.Id != GameInputId || verifyGameInputArchive is null ||
+            !await verifyGameInputArchive(token).ConfigureAwait(false))) return null;
         if (reviewed is not null)
             return recipe.Architecture == "x64" && old.Language == "1033" && OlderMsi(old.ProductVersion, reviewed) &&
                 recipe.Hash == reviewed.Transition.PayloadSha256 && (reviewed.SourcePackageCode == ""
@@ -106,6 +112,29 @@ internal sealed partial class WinGetScopeGuard
             transition.OtherRemovalFamily, PinMachineContext: transition.PinMachineContext);
     }
 
+    private MsiRegistrationEvidence InspectRegistration(MsiRegistrationEvidence registration, bool requireUnpatched) =>
+        (readPackageArchitecture ?? MsiRegistrationReader.WithPackageArchitecture)(registration, requireUnpatched);
+
+    // A normal ARP read never opens the cached installer. Repeat the same
+    // enrichment as preparation instead of trusting the architecture in the plan.
+    private bool DispatchCopyMatches(WinGetScopeBinding binding)
+    {
+        if (binding.CopyEvidence is not { } expected) return true;
+        var observed = readCopyEvidence?.Invoke(binding.LocalId);
+        if (binding.MsiMajorUpgrade is { } transition)
+        {
+            if (observed?.MsiRegistration is not { } registration || expected.MsiRegistration is not { } approved ||
+                registration with { PackageArchitecture = "" } != approved with { PackageArchitecture = "" })
+                return false;
+            var reviewed = MsiReceipts.FirstOrDefault(r => r.Transition == transition);
+            if (transition.TargetPackageCode.Length > 0)
+                observed = observed with { MsiRegistration = InspectRegistration(registration, reviewed is { SourcePackageCode.Length: > 0 }) };
+            if (!MsiFamilyMatches(transition, reviewed?.OtherRemovalFamily ?? transition.OtherRemovalFamily, binding, false))
+                return false;
+        }
+        return observed == expected with { UnspecifiedScope = false };
+    }
+
     private async Task<WinGetScopeBinding?> TryPrepareMsiMajorAsync(UpdateItem item, string manifest, WinGetInstallerMetadata metadata,
         InstalledIdentity identity, WinGetCopyEvidence copy, string sid, string clientVersion, CancellationToken token)
     {
@@ -116,11 +145,11 @@ internal sealed partial class WinGetScopeGuard
         if (reviewed is null || reviewed.SourcePackageCode != "")
         {
             if (reviewed is null && readMsiPackage is null) return null;
-            old = MsiRegistrationReader.WithPackageArchitecture(old, requireUnpatched: reviewed is not null);
+            old = InspectRegistration(old, requireUnpatched: reviewed is not null);
             if (old.PackageArchitecture == "" || identity.Architecture.Length > 0 && identity.Architecture != old.PackageArchitecture) return null;
         }
         var arch = identity.Architecture.Length > 0 ? identity.Architecture : old.PackageArchitecture;
-        if (!LocalArchitectureMatches(identity.LocalId, arch) || DirectRecipe(metadata, arch) is not { } recipe ||
+        if (!LocalArchitectureMatches(identity.LocalId, arch) || MajorRecipe(metadata, arch) is not { } recipe ||
             (recipe.Scope == "") != copy.UnspecifiedScope) return null;
         if (SoftwareVersionEvidence.Compare(item.InstalledVersion, old.ProductVersion) != SoftwareVersionRelation.Equal)
         {
@@ -131,7 +160,8 @@ internal sealed partial class WinGetScopeGuard
                 sourceRecipe.DisplayVersion.Length == 0 ||
                 !MsiPackageFacts.MatchesAdvertisedVersion(sourceRecipe, item.InstalledVersion, old.ProductCode, old.ProductVersion)) return null;
         }
-        var binding = new WinGetScopeBinding("machine", identity.LocalId, sid, clientVersion, Digest(manifest), recipe.Type, arch,
+        var binding = new WinGetScopeBinding("machine", identity.LocalId, sid, clientVersion, Digest(manifest),
+            recipe.Type == "zip" ? recipe.NestedType : recipe.Type, arch,
             nameof(WinGetUpgradeSafety.RemovesPreviousVersion), recipe.Elevation, CopyEvidence: copy with { MsiRegistration = old },
             RegisteredInstallerCategory: identity.InstallerType);
         // Match both catalogs before retrieving the installer or trusting a previous receipt.
@@ -151,16 +181,21 @@ internal sealed partial class WinGetScopeGuard
         return binding;
     }
 
-    private static string TargetLocal(WinGetScopeBinding binding, MsiReceipt receipt) =>
-        binding.LocalId[..(binding.LocalId.LastIndexOf('\\') + 1)] + receipt.Transition.TargetProductCode;
+    private static string TargetLocal(WinGetScopeBinding binding, MsiMajorUpgradeBinding transition) =>
+        binding.LocalId[..(binding.LocalId.LastIndexOf('\\') + 1)] + transition.TargetProductCode;
 
-    private bool MsiFamilyMatches(MsiReceipt receipt, WinGetScopeBinding binding, bool completed)
+    private bool MsiFamilyMatches(MsiReceipt receipt, WinGetScopeBinding binding, bool completed) =>
+        MsiFamilyMatches(receipt.Transition, receipt.OtherRemovalFamily, binding, completed);
+
+    private bool MsiFamilyMatches(MsiMajorUpgradeBinding transition, string otherFamily, WinGetScopeBinding binding, bool completed)
     {
         var old = binding.CopyEvidence!.MsiRegistration!.ProductCode;
-        var target = receipt.Transition.TargetProductCode;
-        return registrationExists?.Invoke(binding.LocalId) == !completed && registrationExists?.Invoke(TargetLocal(binding, receipt)) == completed &&
-            matchesMsiFamily?.Invoke(receipt.Transition.UpgradeCode, completed ? target : old, completed ? old : target,
-                receipt.OtherRemovalFamily) == true;
+        var target = transition.TargetProductCode;
+        var targetLocal = TargetLocal(binding, transition);
+        return registrationExists?.Invoke(binding.LocalId) == !completed && registrationExists?.Invoke(targetLocal) == completed &&
+            matchesMsiFamily?.Invoke(transition.UpgradeCode, completed ? target : old, completed ? old : target, otherFamily) == true &&
+            (transition != GameInputReceipt.Transition || matchesMsiFamily(transition.UpgradeCode,
+                completed ? target : old, completed ? old : target, GameInputSecondLegacy));
     }
 
     private async Task<ProcessResult?> ValidateMsiMajorAsync(PlanItem item, string manifest, CancellationToken token)
@@ -178,10 +213,10 @@ internal sealed partial class WinGetScopeGuard
         var manifest = await readManifest(item.Id, item.AvailableVersion, token).ConfigureAwait(false);
         if (!ValidBinding(binding) || manifest is null || Digest(manifest) != binding.ManifestSha256 ||
             WinGetInstallerMetadata.Parse(manifest) is not { } metadata || metadata.Id != item.Id || metadata.Version != item.AvailableVersion ||
-            DirectRecipe(metadata, binding.Architecture) is not { } recipe ||
+            MajorRecipe(metadata, binding.Architecture) is not { } recipe ||
             await ReadReceiptAsync(item.Id, item.AvailableVersion, manifest, recipe, binding.CopyEvidence!.MsiRegistration!, token).ConfigureAwait(false) is not { } receipt ||
             receipt.Transition != binding.MsiMajorUpgrade || !MsiFamilyMatches(receipt, binding, true)) return Unavailable();
-        var local = TargetLocal(binding, receipt);
+        var local = TargetLocal(binding, receipt.Transition);
         async Task<(InstalledIdentity? Identity, bool Missing)> ReadTarget(string scope)
         {
             var result = await execute(IdentityArguments(item.Id, item.Source, scope), token, TimeSpan.FromSeconds(45)).ConfigureAwait(false);
@@ -194,21 +229,21 @@ internal sealed partial class WinGetScopeGuard
         var targetLanguage = receipt.Transition.TargetLanguage == "" ? "1033" : receipt.Transition.TargetLanguage;
         // A reviewed source/target pair can be verified directly by Windows Installer when
         // WinGet loses the association. Any positive, conflicting WinGet identity still fails.
-        if (identity is null ? !scoped.Missing || receipt.SourcePackageCode == "" :
+        if (identity is null ? !scoped.Missing || receipt.SourcePackageCode == "" || receipt.Id == GameInputId :
             identity.Scope != "machine" || identity.InstallerType is not ("msi" or "wix") ||
             identity.Architecture.Length > 0 && identity.Architecture != binding.Architecture ||
             !identity.LocalId.Equals(local, StringComparison.OrdinalIgnoreCase) ||
             SoftwareVersionEvidence.Compare(identity.Version, item.AvailableVersion) != SoftwareVersionRelation.Equal)
             return Unavailable();
         if (copy?.MsiRegistration is not { Context: 4, UserSid: "" } registration || registration.Language != targetLanguage ||
-            (receipt.Transition.TargetPackageCode.Length > 0 || identity?.Architecture == "") &&
-                MsiRegistrationReader.WithPackageArchitecture(registration).PackageArchitecture != binding.Architecture ||
             !MsiRegistrationReader.Matches(registration, local, copy.DisplayVersion, binding.AccountSid) ||
             !string.Equals(registration.PackageCode, receipt.PackageCode, StringComparison.OrdinalIgnoreCase) ||
             SoftwareVersionEvidence.Compare(registration.ProductVersion, receipt.Version) != SoftwareVersionRelation.Equal ||
             await ReadTarget("").ConfigureAwait(false) != scoped ||
-            readCopyEvidence?.Invoke(local) != copy || readSid() != binding.AccountSid ||
-            !await ClientMatches(binding.ClientVersion, token).ConfigureAwait(false) || !MsiFamilyMatches(receipt, binding, true))
+            !await ClientMatches(binding.ClientVersion, token).ConfigureAwait(false) || readCopyEvidence?.Invoke(local) != copy ||
+            (receipt.Transition.TargetPackageCode.Length > 0 || identity?.Architecture == "") &&
+                InspectRegistration(registration, requireUnpatched: receipt.Id == GameInputId).PackageArchitecture != binding.Architecture ||
+            !MsiFamilyMatches(receipt, binding, true) || readSid() != binding.AccountSid)
             return Unavailable();
         return WinGetService.EvaluateVersionEvidence(identity?.Version ?? registration.ProductVersion, item.AvailableVersion);
     }

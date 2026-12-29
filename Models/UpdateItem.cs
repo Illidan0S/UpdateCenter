@@ -68,14 +68,109 @@ public sealed class UpdateItem : INotifyPropertyChanged
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public string? UnboundManifestSha256 { get; set; }
     public WinGetScopeBinding? WinGetBinding { get; set; }
+    // Local scan hint only. The runner must never treat an offer to inspect as approval.
+    private bool _inspectBurnChain;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool InspectBurnChain
+    {
+        get => _inspectBurnChain;
+        internal set
+        {
+            if (_inspectBurnChain == value) return;
+            _inspectBurnChain = value;
+            OnPropertyChanged();
+        }
+    }
+    private string _companionManifestDigest = "";
+    [System.Text.Json.Serialization.JsonIgnore]
+    internal string CompanionManifestDigest
+    {
+        get => _companionManifestDigest;
+        set
+        {
+            if (_companionManifestDigest == value) return;
+            _companionManifestDigest = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(CanInspectInstaller));
+            OnPropertyChanged(nameof(CanRecheckWinGet));
+        }
+    }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool CanInspectInstaller => !CanInstall && !HasCopyChoices && Kind == UpdateKind.Software &&
+        PackageOperation == PackageOperations.Upgrade && string.Equals(Source, "winget", StringComparison.OrdinalIgnoreCase) &&
+        CompanionManifestDigest is { Length: 64 } && CompanionManifestDigest.All(Uri.IsHexDigit);
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool CanRecheckWinGet => !CanInstall && Kind == UpdateKind.Software &&
+        PackageOperation == PackageOperations.Upgrade && Services.WinGetScopeGuard.IsOfficialSource(Source) &&
+        !CanInspectInstaller && !CopyChoices.Any(x => x.Eligible) &&
+        Services.WinGetService.IsSafePackageId(Id) && Services.WinGetService.IsExactPackageVersion(InstalledVersion) &&
+        Services.WinGetService.IsExactPackageVersion(AvailableVersion) &&
+        Services.WinGetScopeGuard.IsSupportedClientVersion(WinGetClientVersion);
     private IReadOnlyList<WinGetCopyChoice> _copyChoices = [];
     private WinGetCopyChoice? _selectedCopy;
     public IReadOnlyList<WinGetCopyChoice> CopyChoices
     {
         get => _copyChoices;
-        set { _copyChoices = value; OnPropertyChanged(); OnPropertyChanged(nameof(HasCopyChoices)); OnPropertyChanged(nameof(IsDeferrable)); }
+        set
+        {
+            _copyChoices = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(HasCopyChoices));
+            NotifyCopyPlacement();
+            OnPropertyChanged(nameof(CanInspectInstaller));
+            OnPropertyChanged(nameof(CanRecheckWinGet));
+            OnPropertyChanged(nameof(IsDeferrable));
+        }
     }
     public bool HasCopyChoices => CopyChoices.Count > 0;
+    private bool _isCopyAutoSelected;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool IsCopyAutoSelected
+    {
+        get => _isCopyAutoSelected && CanInstall && SelectedCopy is not null && CopyChoices.Contains(SelectedCopy);
+        internal set
+        {
+            if (_isCopyAutoSelected == value) return;
+            _isCopyAutoSelected = value;
+            NotifyCopyPlacement();
+        }
+    }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool HasSharedExecutable => CopyChoices.Any(c => c.SharesExecutable);
+    // A row that needs a target belongs in the main view. Only selecting
+    // and verifying a concrete copy may enable installation.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool NeedsCopyChoice => !CanInstall && SelectedCopy is null && Kind == UpdateKind.Software &&
+        PackageOperation == PackageOperations.Upgrade && CopyChoices.Any(c => c.Eligible);
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool? SelectionGroup => NeedsCopyChoice ? null : NeedsIndividualSelection;
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string CopyChoiceSummary
+    {
+        get
+        {
+            if (IsCopyAutoSelected && SelectedCopy is { } chosen)
+                return HasSharedExecutable
+                    ? Services.LocalizationService.Text($"{CopyChoices.Count} registrazioni · Eseguibile condiviso",
+                        $"{CopyChoices.Count} registrations · Shared executable")
+                    : Services.LocalizationService.Text($"{CopyChoices.Count} installazioni · Si aggiorna solo la {chosen.InstalledVersion}",
+                        $"{CopyChoices.Count} installations · Only {chosen.InstalledVersion} will be updated");
+            var count = CopyChoices.Count(c => c.Eligible);
+            return Services.LocalizationService.Text(
+                count == 1 ? $"1 copia idonea su {CopyChoices.Count}" : $"{count} copie idonee su {CopyChoices.Count}",
+                $"{count} of {CopyChoices.Count} copies eligible");
+        }
+    }
+    private void NotifyCopyPlacement()
+    {
+        OnPropertyChanged(nameof(IsCopyAutoSelected));
+        OnPropertyChanged(nameof(HasSharedExecutable));
+        OnPropertyChanged(nameof(NeedsCopyChoice));
+        OnPropertyChanged(nameof(CopyChoiceSummary));
+        OnPropertyChanged(nameof(SelectionGroup));
+        OnPropertyChanged(nameof(PriorityLabel));
+        OnPropertyChanged(nameof(PriorityDescription));
+    }
     [System.Text.Json.Serialization.JsonIgnore]
     public bool IsDeferrable => Kind == UpdateKind.Software && PackageOperation == PackageOperations.Upgrade &&
         !IsImportant && CanInstall && !HasCopyChoices && !string.IsNullOrWhiteSpace(Id) &&
@@ -91,7 +186,13 @@ public sealed class UpdateItem : INotifyPropertyChanged
     public WinGetCopyChoice? SelectedCopy
     {
         get => _selectedCopy;
-        set { _selectedCopy = value; OnPropertyChanged(); }
+        set
+        {
+            if (_selectedCopy != value) _isCopyAutoSelected = false;
+            _selectedCopy = value;
+            OnPropertyChanged();
+            NotifyCopyPlacement();
+        }
     }
     public WinGetVerificationBinding? WinGetVerification { get; set; }
     private string _size = "—";
@@ -115,6 +216,7 @@ public sealed class UpdateItem : INotifyPropertyChanged
             if (value) IsSelected = false;
             OnPropertyChanged();
             OnPropertyChanged(nameof(NeedsIndividualSelection));
+            OnPropertyChanged(nameof(SelectionGroup));
             OnPropertyChanged(nameof(SelectionWarning));
             OnPropertyChanged(nameof(PriorityLabel));
             OnPropertyChanged(nameof(PriorityDescription));
@@ -130,11 +232,12 @@ public sealed class UpdateItem : INotifyPropertyChanged
             _canInstall = value;
             if (!value) _isSelected = false;
             OnPropertyChanged();
+            NotifyCopyPlacement();
             OnPropertyChanged(nameof(IsSelected));
+            OnPropertyChanged(nameof(CanInspectInstaller));
+            OnPropertyChanged(nameof(CanRecheckWinGet));
             OnPropertyChanged(nameof(IsDeferrable));
             OnPropertyChanged(nameof(SelectionWarning));
-            OnPropertyChanged(nameof(PriorityLabel));
-            OnPropertyChanged(nameof(PriorityDescription));
             OnPropertyChanged(nameof(CanRetry));
         }
     }
@@ -161,7 +264,9 @@ public sealed class UpdateItem : INotifyPropertyChanged
     public string SourceSummary => string.IsNullOrWhiteSpace(SourceConfidence)
         ? Source
         : $"{Source} · {SourceConfidence}";
-    public string PriorityLabel => !CanInstall
+    public string PriorityLabel => NeedsCopyChoice
+        ? Services.LocalizationService.Text("Più copie", "Multiple copies")
+        : !CanInstall
         ? UpdateCenter.Services.LocalizationService.Text("Solo verifica", "Review only")
         : RequiresRiskConfirmation
         ? UpdateCenter.Services.LocalizationService.Text("Conferma", "Confirm")
@@ -172,7 +277,10 @@ public sealed class UpdateItem : INotifyPropertyChanged
         : IsOptional
             ? UpdateCenter.Services.LocalizationService.Text("Facoltativo", "Optional")
             : "Standard";
-    public string PriorityDescription => !CanInstall
+    public string PriorityDescription => NeedsCopyChoice
+        ? Services.LocalizationService.Text("Scegli una copia e attendi la verifica prima di selezionare l’aggiornamento.",
+            "Choose a copy and wait for verification before selecting the update.")
+        : !CanInstall
         ? UpdateCenter.Services.LocalizationService.Text(
             "Questo elemento non è selezionabile in UpdateCenter. Consulta la colonna Stato per i dettagli.",
             "This item cannot be selected in UpdateCenter. See the Status column for details.")
@@ -267,6 +375,7 @@ public sealed class UpdateItem : INotifyPropertyChanged
         OnPropertyChanged(nameof(SelectionWarning));
         OnPropertyChanged(nameof(PriorityLabel));
         OnPropertyChanged(nameof(PriorityDescription));
+        OnPropertyChanged(nameof(CopyChoiceSummary));
         OnPropertyChanged(nameof(RestartLabel));
     }
 

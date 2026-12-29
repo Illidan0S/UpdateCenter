@@ -50,7 +50,10 @@ public static class WinGetApplicabilityStore
     internal static bool IsChoiceSuppressed(IReadOnlyList<WinGetApplicabilitySuppression> entries,
         UpdateItem item, WinGetCopyChoice choice) =>
         Contains(entries, item.Source, item.Id, choice.InstalledVersion, choice.AvailableVersion,
-            choice.ObservedBinding, null, item.WinGetClientVersion);
+            choice.ObservedBinding, null, item.WinGetClientVersion) ||
+        choice.ObservedBinding is { CopySelection: not null } binding &&
+        Contains(entries, item.Source, item.Id, choice.InstalledVersion, choice.AvailableVersion,
+            WinGetScopeGuard.AutomaticCopyBinding(binding), null, item.WinGetClientVersion);
 
     public static bool RecordNotApplicable(PlanItem item) =>
         Record(item, Fingerprint(item.WinGetBinding, item.WinGetVerification, item.WinGetClientVersion));

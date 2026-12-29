@@ -17,6 +17,8 @@
         <ResourceDictionary.MergedDictionaries>
             <ResourceDictionary Source="Styles/Shell.xaml" />
         </ResourceDictionary.MergedDictionaries>
+        <ux:SoftwareRiskWarnings x:Key="SoftwareRiskWarnings" />
+        <ux:PendingRiskSummary x:Key="PendingRiskSummary" />
         <Style x:Key="Card" TargetType="Border">
             <Setter Property="Background" Value="{DynamicResource SurfaceBrush}" />
             <Setter Property="BorderBrush" Value="{DynamicResource BorderBrush}" />
@@ -209,6 +211,9 @@
                                 <DataTrigger Binding="{Binding Visibility, ElementName=HomePage}" Value="Visible">
                                     <Setter Property="Visibility" Value="Collapsed" />
                                 </DataTrigger>
+                                <DataTrigger Binding="{Binding IsInspectingInstaller}" Value="True">
+                                    <Setter Property="Visibility" Value="Visible" />
+                                </DataTrigger>
                             </Style.Triggers>
                         </Style>
                     </Border.Style>
@@ -223,6 +228,9 @@
                         <StackPanel Grid.Column="1" VerticalAlignment="Center">
                             <Button Content="{Binding UiLabels[StopScan]}" Style="{StaticResource SecondaryButton}" Padding="12,7"
                                     Click="CancelScan_Click" Visibility="{Binding IsScanRunning, Converter={StaticResource BooleanToVisibility}}" />
+                            <Button x:Name="CancelInspectionButton" Content="{DynamicResource OperationsCancelInspectionText}"
+                                    Style="{StaticResource SecondaryButton}" Padding="12,7" Click="CancelInspection_Click"
+                                    Visibility="{Binding IsInspectingInstaller, Converter={StaticResource BooleanToVisibility}}" />
                             <Button Content="{Binding UiLabels[RetrySources]}" Style="{StaticResource SecondaryButton}" Padding="12,7"
                                     Click="RetrySources_Click" Visibility="{Binding CanRetryFailedSources, Converter={StaticResource BooleanToVisibility}}" />
                         </StackPanel>
@@ -310,14 +318,49 @@
                                                                    FontWeight="SemiBold" Margin="0,4,0,0" AutomationProperties.LiveSetting="Polite" />
                                                     </StackPanel>
                                                     <StackPanel Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right">
+                                                        <StackPanel.Style>
+                                                            <Style TargetType="StackPanel">
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsScanRunning}" Value="True">
+                                                                        <Setter Property="Visibility" Value="Collapsed" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </StackPanel.Style>
                                                         <TextBlock Text="Avanzamento" Style="{DynamicResource AppearanceDescription}" />
                                                         <TextBlock Text="{Binding ProgressText}" FontWeight="SemiBold" HorizontalAlignment="Right" Margin="0,4,0,0" />
                                                     </StackPanel>
                                                 </Grid>
+                                                <TextBlock x:Name="HomeScanProgressSummary" Text="{Binding ScanSourcesSummary}"
+                                                           TextWrapping="Wrap" TextTrimming="None" Margin="0,5,0,0"
+                                                           AutomationProperties.LiveSetting="Polite">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock" BasedOn="{StaticResource AppearanceDescription}">
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding IsScanRunning}" Value="False">
+                                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                                </DataTrigger>
+                                                                <DataTrigger Binding="{Binding ScanSourcesSummary}" Value="">
+                                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
                                                 <ProgressBar x:Name="HomeProgress" Style="{StaticResource ScanProgressBar}" Value="{Binding Progress, Mode=OneWay}" IsIndeterminate="{Binding IsProgressIndeterminate}" Maximum="100" Height="6"
                                                              Foreground="{DynamicResource AccentBrush}" Margin="0,14,0,12"
                                                              AutomationProperties.LabeledBy="{Binding ElementName=HomeActivityLabel}" />
-                                                <TextBlock x:Name="HomeCurrentItemText" Text="{Binding CurrentItemText}" Style="{DynamicResource AppearanceDescription}" />
+                                                <TextBlock x:Name="HomeCurrentItemText" Text="{Binding CurrentItemText}" TextWrapping="Wrap">
+                                                    <TextBlock.Style>
+                                                        <Style TargetType="TextBlock" BasedOn="{StaticResource AppearanceDescription}">
+                                                            <Style.Triggers>
+                                                                <DataTrigger Binding="{Binding Visibility, ElementName=HomeScanProgressSummary}" Value="Visible">
+                                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                                </DataTrigger>
+                                                            </Style.Triggers>
+                                                        </Style>
+                                                    </TextBlock.Style>
+                                                </TextBlock>
                                             </StackPanel>
                                         </Border>
 
@@ -388,7 +431,17 @@
                                                         </ToggleButton>
                                                     </WrapPanel>
                                                     <TextBlock x:Name="HomeLastScanText" Text="{Binding LastCompleteScanLabel}" FontSize="{DynamicResource FontSize17}" FontWeight="SemiBold" Margin="0,6,0,4" />
-                                                    <TextBlock Text="{Binding HomeScanSummary}" Style="{DynamicResource AppearanceDescription}" />
+                                                    <TextBlock Text="{Binding HomeScanSummary}">
+                                                        <TextBlock.Style>
+                                                            <Style TargetType="TextBlock" BasedOn="{StaticResource AppearanceDescription}">
+                                                                <Style.Triggers>
+                                                                    <DataTrigger Binding="{Binding IsScanRunning}" Value="True">
+                                                                        <Setter Property="Visibility" Value="Collapsed" />
+                                                                    </DataTrigger>
+                                                                </Style.Triggers>
+                                                            </Style>
+                                                        </TextBlock.Style>
+                                                    </TextBlock>
                                                     <StackPanel Margin="0,6,0,0"
                                                                 Visibility="{Binding IsChecked, ElementName=ScanDetailsToggle, Converter={StaticResource BooleanToVisibility}}">
                                                             <TextBlock Text="{Binding ScanSourcesDetails}" Style="{DynamicResource AppearanceDescription}" />
@@ -685,15 +738,43 @@
                                         </GroupStyle.Panel>
                                         <GroupStyle.HeaderTemplate>
                                             <DataTemplate>
-                                                <Border x:Name="GroupBar" Padding="12,7" Background="{DynamicResource SurfaceAltBrush}">
-                                                    <StackPanel Orientation="Horizontal">
-                                                        <TextBlock x:Name="GroupLabel" Text="Standard" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" />
-                                                        <TextBlock Text="{Binding ItemCount}" Margin="8,0,0,0" Foreground="{DynamicResource MutedTextBrush}" />
+                                                <Border x:Name="GroupBar" Padding="12,7" Background="{DynamicResource SurfaceAltBrush}"
+                                                        MaxWidth="{Binding ActualWidth, RelativeSource={RelativeSource AncestorType=DataGrid}}">
+                                                    <StackPanel>
+                                                        <StackPanel Orientation="Horizontal">
+                                                            <Path x:Name="RiskIcon" Visibility="Collapsed" Width="16" Height="16" Margin="0,0,8,0"
+                                                                  Stroke="{DynamicResource ReviewWarningTextBrush}" StrokeThickness="1.5"
+                                                                  StrokeLineJoin="Round" StrokeStartLineCap="Round" StrokeEndLineCap="Round"
+                                                                  Data="M 8,1.5 L 15,14 L 1,14 Z M 8,6 L 8,9 M 8,11 L 8,11.4" />
+                                                        <TextBlock x:Name="GroupLabel" Text="Standard" FontSize="{DynamicResource FontSize13}" FontWeight="SemiBold" Foreground="{DynamicResource TextBrush}" />
+                                                        <TextBlock x:Name="GroupCount" Text="{Binding ItemCount}" FontSize="{DynamicResource FontSize12}" Margin="8,0,0,0" Foreground="{DynamicResource TextBrush}" />
+                                                        </StackPanel>
+                                                        <ItemsControl x:Name="RiskMessages" Visibility="Collapsed" Focusable="False">
+                                                            <ItemsControl.ItemsSource>
+                                                                <MultiBinding Converter="{StaticResource SoftwareRiskWarnings}">
+                                                                    <Binding />
+                                                                    <Binding Path="ItemCount" />
+                                                                </MultiBinding>
+                                                            </ItemsControl.ItemsSource>
+                                                            <ItemsControl.ItemTemplate>
+                                                                <DataTemplate>
+                                                                    <TextBlock Text="{Binding SelectionWarning}" TextWrapping="Wrap" TextTrimming="None"
+                                                                               FontSize="{DynamicResource FontSize12}" Foreground="{DynamicResource TextBrush}"
+                                                                               Margin="24,4,0,1" ToolTip="{x:Null}" />
+                                                                </DataTemplate>
+                                                            </ItemsControl.ItemTemplate>
+                                                        </ItemsControl>
                                                     </StackPanel>
                                                 </Border>
                                                 <DataTemplate.Triggers>
+                                                    <DataTrigger Binding="{Binding Name}" Value="{x:Null}">
+                                                        <Setter TargetName="GroupLabel" Property="Text" Value="{DynamicResource OperationsCopiesGroup}" />
+                                                        <Setter TargetName="GroupBar" Property="Background" Value="{DynamicResource AccentSoftBrush}" />
+                                                    </DataTrigger>
                                                     <DataTrigger Binding="{Binding Name}" Value="True">
                                                         <Setter TargetName="GroupLabel" Property="Text" Value="{DynamicResource IndividualChoiceText}" />
+                                                        <Setter TargetName="RiskIcon" Property="Visibility" Value="Visible" />
+                                                        <Setter TargetName="RiskMessages" Property="Visibility" Value="Visible" />
                                                         <Setter TargetName="GroupBar" Property="Background" Value="{DynamicResource WarningSoftBrush}" />
                                                     </DataTrigger>
                                                 </DataTemplate.Triggers>
@@ -703,8 +784,23 @@
                                 </DataGrid.GroupStyle>
                                 <DataGrid.RowDetailsTemplate>
                                     <DataTemplate>
-                                        <Border Background="{DynamicResource WarningSoftBrush}" Padding="12,8" CornerRadius="7" Margin="12,0,12,8"
-                                                Visibility="{Binding NeedsIndividualSelection, Converter={StaticResource BooleanToVisibility}}">
+                                        <!-- Driver risks describe the particular device and stay on its own row. -->
+                                        <Border BorderBrush="{DynamicResource ReviewWarningTextBrush}" BorderThickness="3,0,0,0"
+                                                Padding="10,2" Margin="13,0,12,10">
+                                            <Border.Style>
+                                                <Style TargetType="Border">
+                                                    <Setter Property="Visibility" Value="Collapsed" />
+                                                    <Style.Triggers>
+                                                        <MultiDataTrigger>
+                                                            <MultiDataTrigger.Conditions>
+                                                                <Condition Binding="{Binding Kind}" Value="Driver" />
+                                                                <Condition Binding="{Binding NeedsIndividualSelection}" Value="True" />
+                                                            </MultiDataTrigger.Conditions>
+                                                            <Setter Property="Visibility" Value="Visible" />
+                                                        </MultiDataTrigger>
+                                                    </Style.Triggers>
+                                                </Style>
+                                            </Border.Style>
                                             <TextBlock Text="{Binding SelectionWarning}" TextWrapping="Wrap" TextTrimming="None"
                                                        FontSize="{DynamicResource FontSize12}" Foreground="{DynamicResource TextBrush}" />
                                         </Border>
@@ -770,6 +866,11 @@
                                                                 <MultiBinding StringFormat="{}{0} · {1}"><Binding Path="KindLabel" /><Binding Path="SourceSummary" /></MultiBinding>
                                                             </TextBlock.Text>
                                                         </TextBlock>
+                                                        <DockPanel Margin="0,3,0,0" Visibility="{Binding IsCopyAutoSelected, Converter={StaticResource BooleanToVisibility}}">
+                                                            <TextBlock Text="&#xE946;" FontFamily="Segoe MDL2 Assets" Margin="0,2,5,0" Foreground="{DynamicResource AccentBrush}" />
+                                                            <TextBlock x:Name="AutoCopySummary" Text="{Binding CopyChoiceSummary}" TextWrapping="Wrap" TextTrimming="None"
+                                                                       FontSize="{DynamicResource FontSize11}" Foreground="{DynamicResource TextBrush}" />
+                                                        </DockPanel>
                                                     </StackPanel>
                                                 </DockPanel>
                                             </DataTemplate>
@@ -874,13 +975,25 @@
                                                             <DockPanel>
                                                                 <TextBlock DockPanel.Dock="Right" Text="{DynamicResource DetailsLinkText}" TextDecorations="Underline"
                                                                            FontSize="{DynamicResource FontSize11}" Margin="6,0,0,0" Foreground="{DynamicResource MutedTextBrush}" />
-                                                                <TextBlock Style="{DynamicResource OperationsText}" Text="{Binding Status}" ToolTip="{x:Null}" FontWeight="SemiBold" />
+                                                                <TextBlock Text="{Binding Status}" ToolTip="{x:Null}" FontWeight="SemiBold">
+                                                                    <TextBlock.Style>
+                                                                        <Style TargetType="TextBlock" BasedOn="{StaticResource OperationsText}">
+                                                                            <Style.Triggers>
+                                                                                <DataTrigger Binding="{Binding RequiresRiskConfirmation}" Value="True">
+                                                                                    <Setter Property="TextWrapping" Value="Wrap" />
+                                                                                    <Setter Property="TextTrimming" Value="None" />
+                                                                                </DataTrigger>
+                                                                            </Style.Triggers>
+                                                                        </Style>
+                                                                    </TextBlock.Style>
+                                                                </TextBlock>
                                                             </DockPanel>
                                                             <TextBlock Text="{Binding PriorityLabel}" FontSize="{DynamicResource FontSize11}" Foreground="{DynamicResource TextBrush}">
                                                                 <TextBlock.Style>
                                                                     <Style TargetType="TextBlock" BasedOn="{StaticResource OperationsText}">
                                                                         <Setter Property="ToolTip" Value="{Binding PriorityDescription}" />
                                                                         <Style.Triggers>
+                                                                            <DataTrigger Binding="{Binding NeedsCopyChoice}" Value="True"><Setter Property="Visibility" Value="Collapsed" /></DataTrigger>
                                                                             <DataTrigger Binding="{Binding PriorityLabel}" Value="Standard"><Setter Property="Visibility" Value="Collapsed" /></DataTrigger>
                                                                             <DataTrigger Binding="{Binding NeedsIndividualSelection}" Value="True"><Setter Property="Visibility" Value="Collapsed" /></DataTrigger>
                                                                             <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource AncestorType=DataGrid}}" Value="True"><Setter Property="Visibility" Value="Collapsed" /></DataTrigger>
@@ -890,12 +1003,38 @@
                                                             </TextBlock>
                                                             <TextBlock Text="{DynamicResource OperationsRestartText}" FontSize="{DynamicResource FontSize11}"
                                                                        Visibility="{Binding RequiresRestart, Converter={StaticResource BooleanToVisibility}}" />
-                                                            <TextBlock Text="{Binding ResultDetails}" ToolTip="{x:Null}" Foreground="{DynamicResource MutedTextBrush}"
-                                                                       FontSize="{DynamicResource FontSize10}" Margin="0,2,0,0">
+                                                            <TextBlock ToolTip="{x:Null}" Margin="0,2,0,0" Tag="{DynamicResource OperationsRemovalHint}">
                                                                 <TextBlock.Style>
                                                                     <Style TargetType="TextBlock" BasedOn="{StaticResource OperationsText}">
+                                                                        <Setter Property="Text" Value="{Binding ResultDetails}" />
+                                                                        <Setter Property="FontSize" Value="{DynamicResource FontSize10}" />
+                                                                        <Setter Property="Foreground" Value="{DynamicResource MutedTextBrush}" />
                                                                         <Style.Triggers>
                                                                             <DataTrigger Binding="{Binding ResultDetails}" Value=""><Setter Property="Visibility" Value="Collapsed" /></DataTrigger>
+                                                                            <DataTrigger Binding="{Binding NeedsCopyChoice}" Value="True">
+                                                                                <Setter Property="Visibility" Value="Visible" />
+                                                                                <Setter Property="Text" Value="{Binding CopyChoiceSummary}" />
+                                                                            </DataTrigger>
+                                                                            <MultiDataTrigger>
+                                                                                <MultiDataTrigger.Conditions>
+                                                                                    <Condition Binding="{Binding Kind}" Value="Software" />
+                                                                                    <Condition Binding="{Binding CanInstall}" Value="True" />
+                                                                                    <Condition Binding="{Binding RequiresRiskConfirmation}" Value="True" />
+                                                                                    <Condition Binding="{Binding CanRetry}" Value="False" />
+                                                                                </MultiDataTrigger.Conditions>
+                                                                                <Setter Property="Text">
+                                                                                    <Setter.Value>
+                                                                                        <MultiBinding Converter="{StaticResource PendingRiskSummary}">
+                                                                                            <Binding Path="Status" />
+                                                                                            <Binding Path="ResultDetails" />
+                                                                                            <Binding Path="WinGetBinding" />
+                                                                                            <Binding RelativeSource="{RelativeSource Self}" Path="Tag" />
+                                                                                        </MultiBinding>
+                                                                                    </Setter.Value>
+                                                                                </Setter>
+                                                                                <Setter Property="FontSize" Value="{DynamicResource FontSize11}" />
+                                                                                <Setter Property="Foreground" Value="{DynamicResource ReviewWarningTextBrush}" />
+                                                                            </MultiDataTrigger>
                                                                         </Style.Triggers>
                                                                     </Style>
                                                                 </TextBlock.Style>
@@ -903,17 +1042,67 @@
                                                         </StackPanel>
                                                     </Button>
                                                     <WrapPanel HorizontalAlignment="Left">
-                                                        <Button x:Name="ChooseCopyButton" Content="{DynamicResource OperationsChooseCopyText}"
-                                                                Style="{DynamicResource OperationsRowButton}" Margin="0,6,0,0" Click="ChooseCopy_Click"
+                                                        <Button x:Name="RecheckWinGetButton" Content="{DynamicResource OperationsRecheckWinGetText}"
+                                                                ToolTip="{DynamicResource OperationsRecheckWinGetHelp}"
+                                                                AutomationProperties.HelpText="{Binding ToolTip, RelativeSource={RelativeSource Self}}"
+                                                                Style="{DynamicResource OperationsRowButton}" Margin="0,6,6,0" Click="RecheckWinGet_Click"
+                                                                Visibility="{Binding CanRecheckWinGet, Converter={StaticResource BooleanToVisibility}}"
+                                                                IsEnabled="{Binding DataContext.CanScan, RelativeSource={RelativeSource AncestorType=Window}, FallbackValue=False}">
+                                                            <AutomationProperties.Name>
+                                                                <MultiBinding StringFormat="{}{0} · {1}">
+                                                                    <Binding Path="Content" RelativeSource="{RelativeSource Self}" />
+                                                                    <Binding Path="Name" />
+                                                                </MultiBinding>
+                                                            </AutomationProperties.Name>
+                                                        </Button>
+                                                        <Button x:Name="ChooseCopyButton" Margin="0,6,0,0" Click="ChooseCopy_Click"
+                                                                ToolTip="{DynamicResource OperationsCopiesHelp}"
+                                                                AutomationProperties.HelpText="{Binding ToolTip, RelativeSource={RelativeSource Self}}"
                                                                 Visibility="{Binding HasCopyChoices, Converter={StaticResource BooleanToVisibility}}"
-                                                                IsEnabled="{Binding DataContext.CanScan, RelativeSource={RelativeSource AncestorType=Window}, FallbackValue=False}" />
+                                                                IsEnabled="{Binding DataContext.CanScan, RelativeSource={RelativeSource AncestorType=Window}, FallbackValue=False}">
+                                                            <Button.Style>
+                                                                <Style TargetType="Button" BasedOn="{StaticResource OperationsRowButton}">
+                                                                    <Setter Property="Content" Value="{DynamicResource OperationsManageCopiesText}" />
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding NeedsCopyChoice}" Value="True">
+                                                                            <Setter Property="Content" Value="{DynamicResource OperationsChooseCopyText}" />
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </Button.Style>
+                                                            <AutomationProperties.Name>
+                                                                <MultiBinding StringFormat="{}{0} · {1}">
+                                                                    <Binding Path="Content" RelativeSource="{RelativeSource Self}" />
+                                                                    <Binding Path="Name" />
+                                                                </MultiBinding>
+                                                            </AutomationProperties.Name>
+                                                        </Button>
+                                                        <Button x:Name="InspectInstallerButton" Margin="0,6,0,0" Click="InspectInstaller_Click"
+                                                                AutomationProperties.Name="{Binding Content, RelativeSource={RelativeSource Self}}"
+                                                                AutomationProperties.HelpText="{Binding ToolTip, RelativeSource={RelativeSource Self}}"
+                                                                Visibility="{Binding CanInspectInstaller, Converter={StaticResource BooleanToVisibility}}"
+                                                                IsEnabled="{Binding DataContext.CanScan, RelativeSource={RelativeSource AncestorType=Window}, FallbackValue=False}">
+                                                            <Button.Style>
+                                                                <Style TargetType="Button" BasedOn="{StaticResource OperationsRowButton}">
+                                                                    <Setter Property="Content" Value="{DynamicResource OperationsInspectInstallerText}" />
+                                                                    <Setter Property="ToolTip" Value="{DynamicResource OperationsInspectInstallerHelp}" />
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding InspectBurnChain}" Value="True">
+                                                                            <Setter Property="Content" Value="{DynamicResource OperationsInspectPackagesText}" />
+                                                                            <Setter Property="ToolTip" Value="{DynamicResource OperationsInspectPackagesHelp}" />
+                                                                        </DataTrigger>
+                                                                    </Style.Triggers>
+                                                                </Style>
+                                                            </Button.Style>
+                                                        </Button>
                                                         <TextBlock Text="{Binding SelectedCopy.LocalId}"
                                                                    FontSize="{DynamicResource FontSize10}" Foreground="{DynamicResource MutedTextBrush}">
                                                             <TextBlock.Style>
                                                                 <Style TargetType="TextBlock" BasedOn="{StaticResource OperationsText}">
-                                                                    <Style.Triggers><DataTrigger Binding="{Binding SelectedCopy}" Value="{x:Null}">
-                                                                        <Setter Property="Visibility" Value="Collapsed" />
-                                                                    </DataTrigger></Style.Triggers>
+                                                                    <Style.Triggers>
+                                                                        <DataTrigger Binding="{Binding SelectedCopy}" Value="{x:Null}"><Setter Property="Visibility" Value="Collapsed" /></DataTrigger>
+                                                                        <DataTrigger Binding="{Binding IsCopyAutoSelected}" Value="True"><Setter Property="Visibility" Value="Collapsed" /></DataTrigger>
+                                                                    </Style.Triggers>
                                                                 </Style>
                                                             </TextBlock.Style>
                                                         </TextBlock>

@@ -17,12 +17,16 @@ public sealed record ProcessResult(
 
 public static class ProcessRunner
 {
-    public static async Task<ProcessResult> RunAsync(
+    public static Task<ProcessResult> RunAsync(
         string fileName,
         IEnumerable<string> arguments,
         CancellationToken cancellationToken = default,
         TimeSpan? timeout = null,
-        bool createWindow = false)
+        bool createWindow = false) =>
+        RunCoreAsync(fileName, arguments, cancellationToken, timeout, createWindow, null);
+
+    internal static async Task<ProcessResult> RunCoreAsync(string fileName, IEnumerable<string> arguments,
+        CancellationToken cancellationToken, TimeSpan? timeout, bool createWindow, string? privateTemp)
     {
         var stopwatch = Stopwatch.StartNew();
         using var process = new Process
@@ -40,6 +44,8 @@ public static class ProcessRunner
             EnableRaisingEvents = true
         };
 
+        if (privateTemp is not null)
+            process.StartInfo.Environment["TMP"] = process.StartInfo.Environment["TEMP"] = privateTemp;
         foreach (var argument in arguments)
             process.StartInfo.ArgumentList.Add(argument);
 

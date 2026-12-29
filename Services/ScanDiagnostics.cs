@@ -165,6 +165,26 @@ internal sealed class ScanDiagnostics : IDisposable
                 if (!_scan._closed && Ended is null) Outcome = outcome;
         }
 
+        // The provider records completion before its task resumes the caller.
+        // Scheduler latency after that point belongs to the scan, not the wait.
+        internal void CompleteProviderWait(string provider)
+        {
+            lock (_scan._gate)
+            {
+                if (_scan._closed || Ended is not null) return;
+                Outcome = "success";
+                Phase? source = null;
+                foreach (var phase in _scan._phases)
+                {
+                    if (phase.Name != provider) continue;
+                    if (source is not null) return; // Ambiguous. Keep the observed interval.
+                    source = phase;
+                }
+                // Missing or incomplete instrumentation falls back to Dispose.
+                if (source?.Ended is long ready) Ended = Math.Max(Started, ready);
+            }
+        }
+
         public void Dispose()
         {
             lock (_scan._gate)

@@ -7,7 +7,7 @@ namespace UpdateCenter.Services;
 internal sealed partial class WinGetScopeGuard
 {
     internal sealed record CopyDetail(InstalledIdentity Identity, IReadOnlyList<string> Offers);
-    private sealed record CopyInventory(CopyDetail[] Copies, string Sid);
+    private sealed record CopyInventory(CopyDetail[] Copies, string Sid, WinGetPackageRow[] Rows, bool Automatic = false);
     internal static string IncompleteCopyList() => LocalizationService.Text(
         "WinGet non ha confermato tutte le registrazioni dell’inventario.", "WinGet could not confirm all inventory registrations.");
     private static string UnprovenRecipe() => LocalizationService.Text(
@@ -43,6 +43,9 @@ internal sealed partial class WinGetScopeGuard
 
     internal static bool ValidCopySelection(WinGetScopeBinding binding) => binding.CopySelection is not { } proof ||
         proof.CopyCount is >= 2 and <= 64 && proof.SiblingsSha256 is { Length: 64 } &&
+        binding.LocalId is not (CursorLegacyLocal or CrystalLegacyLocal) &&
+        (binding.LocalId != CursorLocal || CursorBinding(binding)) &&
+        (binding.LocalId != CrystalLocal || CrystalBinding(binding)) &&
         Regex.IsMatch(proof.SiblingsSha256, "^[A-F0-9]{64}$") && (proof.ExactName is null || ValidCopyName(proof.ExactName)) &&
         !(proof.UseLocalId && proof.ExactName is not null) &&
         (proof.TargetMsiPackageCode is null || binding.CopyEvidence?.MsiRegistration is not null && MsiPackageFacts.IsCode(proof.TargetMsiPackageCode)) &&
@@ -65,6 +68,17 @@ internal sealed partial class WinGetScopeGuard
         }
         var matching = rows.Where(x => x.Id.Equals(id, StringComparison.OrdinalIgnoreCase)).ToArray();
         if (matching.Length is < 2 or > 64 || matching.Any(x => !ValidCopyName(x.Name) || !IsOfficialSource(x.Source))) return null;
+        if (id == CursorId || id == CrystalId)
+        {
+            // Resolve the complete pair by ID. A name filter can miss the older
+            // registration and can also correlate both rows to a single name.
+            var result = await execute(IdentityArguments(id, source, ""), token, TimeSpan.FromSeconds(45)).ConfigureAwait(false);
+            var pair = result.Success ? ParseCopyDetails(result.StandardOutput, id).ToArray() : [];
+            if (matching.Length != 2 || pair.Length != 2 || !(id == CursorId ? CursorPair(pair) : CrystalPair(pair)) || readSid() != sid ||
+                pair.Any(d => matching.Count(row => row.Name == d.Identity.Name &&
+                    row.InstalledVersion == d.Identity.Version) != 1)) return null;
+            return new(pair, sid, matching);
+        }
         var copies = new List<CopyDetail>();
         foreach (var group in matching.GroupBy(x => x.Name, StringComparer.Ordinal))
         {
@@ -79,8 +93,19 @@ internal sealed partial class WinGetScopeGuard
         }
         if (copies.Select(x => x.Identity.LocalId).Distinct(StringComparer.OrdinalIgnoreCase).Count() != matching.Length ||
             readSid() != sid) return null;
-        return new(copies.ToArray(), sid);
+        return new(copies.ToArray(), sid, matching);
     }
+
+    private enum ReviewedSibling { None, SharedExecutable, SeparateInstallation }
+
+    // Both reviewed relationships require the matching pair, local evidence and
+    // a verified legacy hash in SiblingsDigest before a binding can be returned.
+    private static ReviewedSibling Relationship(string chosen, string other) => (chosen, other) switch
+    {
+        (CursorLocal, CursorLegacyLocal) => ReviewedSibling.SharedExecutable,
+        (CrystalLocal, CrystalLegacyLocal) => ReviewedSibling.SeparateInstallation,
+        _ => ReviewedSibling.None
+    };
 
     private string? SiblingsDigest(CopyInventory inventory, InstalledIdentity chosen)
     {
@@ -90,10 +115,25 @@ internal sealed partial class WinGetScopeGuard
         {
             var version = readDisplayVersion?.Invoke(other.LocalId);
             if (registrationExists?.Invoke(other.LocalId) != true || string.IsNullOrWhiteSpace(version)) return null;
+            if (Relationship(chosen.LocalId, other.LocalId) != ReviewedSibling.None)
+            {
+                var legacyHash = chosen.LocalId == CursorLocal ? CursorLegacyHash() : CrystalLegacyHash();
+                if (version != other.Version || legacyHash is not { Length: 64 } || !Regex.IsMatch(legacyHash, "^[A-F0-9]{64}$")) return null;
+                facts.Add(new { other, version, legacyHash });
+                continue;
+            }
             facts.Add(new { other, version, evidence = readCopyEvidence?.Invoke(other.LocalId) });
         }
         return Digest(JsonSerializer.Serialize(facts));
     }
+
+    private WinGetCopyEvidence? ReadSelectedCopyEvidence(WinGetScopeBinding binding) =>
+        (binding.CopySelection, binding.LocalId) switch
+        {
+            (not null, CursorLocal) => CursorProduct(),
+            (not null, CrystalLocal) => CrystalProduct(),
+            _ => readCopyEvidence?.Invoke(binding.LocalId)
+        };
 
     private async Task<InstalledIdentity?> ReadSelectedIdentity(string id, string source, string scope, string? name,
         CancellationToken token, string? localId = null, string? requiredOffer = null)
@@ -103,7 +143,8 @@ internal sealed partial class WinGetScopeGuard
         args.AddRange(["--details", "--disable-interactivity", "--nowarn"]);
         var result = await execute(args, token, TimeSpan.FromSeconds(45)).ConfigureAwait(false);
         return result.Success && ParseCopyDetails(result.StandardOutput, id) is [var only] &&
-            (requiredOffer is null || only.Offers.Contains(requiredOffer, StringComparer.Ordinal)) ? only.Identity : null;
+            (requiredOffer is null || only.Offers.Contains(requiredOffer, StringComparer.Ordinal) &&
+                (id is not (CursorId or CrystalId) || only.Offers.Count == 1)) ? only.Identity : null;
     }
 
     private static UpdateItem ForCopy(UpdateItem item, InstalledIdentity copy, string target) => new()
@@ -126,7 +167,18 @@ internal sealed partial class WinGetScopeGuard
         if (manifest is null || WinGetInstallerMetadata.Parse(manifest) is not { } metadata ||
             metadata.Id != item.Id || metadata.Version != item.AvailableVersion ||
             !IsSupportedClientVersion(item.WinGetClientVersion) || PythonBurnTransitionService.IsCandidate(item.Id)) return (null, UnprovenRecipe());
-        var exactName = sameScope && scopePeers.Count(x => x.Identity.Name.Equals(identity.Name, StringComparison.OrdinalIgnoreCase)) == 1 &&
+        var cursor = sameScope && item.Id == CursorId && CursorPair(inventory.Copies);
+        var crystal = sameScope && item.Id == CrystalId && CrystalPair(inventory.Copies);
+        if (item.Id == CursorId && !cursor || item.Id == CrystalId && !crystal) return (null, UnprovenRecipe());
+        if (cursor && identity.LocalId != CursorLocal)
+            return (null, LocalizationService.Text("Questa registrazione precedente non può essere aggiornata separatamente.",
+                "This older registration cannot be updated separately."));
+        if (crystal && identity.LocalId != CrystalLocal)
+            return (null, LocalizationService.Text("Questa versione deve rimanere separata dalla versione più recente.",
+                "This version must remain separate from the newer version."));
+        if (crystal && !await WinGetClientContract.SupportsInstallerOverrideAsync(item.WinGetClientVersion, execute, token)
+            .ConfigureAwait(false)) return (null, UnprovenRecipe());
+        var exactName = sameScope && !cursor && !crystal && scopePeers.Count(x => x.Identity.Name.Equals(identity.Name, StringComparison.OrdinalIgnoreCase)) == 1 &&
             await WinGetClientContract.SupportsNamedUpgradeAsync(item.WinGetClientVersion, execute, token).ConfigureAwait(false)
             ? identity.Name : null;
         var useLocalId = sameScope && exactName is null;
@@ -142,11 +194,16 @@ internal sealed partial class WinGetScopeGuard
         if (observed != identity)
             return (null, LocalizationService.Text("Il selettore esatto di WinGet non restituisce questa singola copia.",
                 "The exact WinGet selector does not return this single copy."));
-        var copy = readCopyEvidence?.Invoke(identity.LocalId);
+        var copy = cursor ? CursorProduct() : crystal ? CrystalProduct() : readCopyEvidence?.Invoke(identity.LocalId);
         if (copy is null || !WinGetCopyEvidenceReader.Valid(copy) || copy.UnspecifiedScope ||
             registrationExists?.Invoke(identity.LocalId) != true) return (null, UnprovenRecipe());
         var selection = Select(manifest, item.Id, item.AvailableVersion, identity.Scope, identity.Architecture, identity.LocalId);
         var installedType = "";
+        if (crystal)
+        {
+            selection ??= ("inno", WinGetUpgradeSafety.Safe);
+            installedType = "exe";
+        }
         if (selection is null && ExactCopyRecipe(metadata, item.Id, identity.Version, item.AvailableVersion, identity, copy) is { } recipe)
         {
             installedType = identity.InstallerType;
@@ -169,12 +226,13 @@ internal sealed partial class WinGetScopeGuard
         var recipes = metadata.DispatchRecipes(identity.Scope, selected.Type, identity.Architecture);
         // A same-scope selector identifies the registered app; the installer must also bind to its product key.
         if (recipes.Length == 0 || recipes.Any(r => r.HasDependencies || r.Scope != identity.Scope || r.Type != selected.Type ||
-            sameScope && !r.ProductCode.Equals(identity.LocalId.Split('\\', 4).Last(), StringComparison.OrdinalIgnoreCase)))
+            sameScope && !(crystal && r.ProductCode.Length == 0) &&
+            !r.ProductCode.Equals(identity.LocalId.Split('\\', 4).Last(), StringComparison.OrdinalIgnoreCase)))
             return (null, sameScope ? LocalizationService.Text("WinGet identifica la copia, ma l’installer non vincola l’aggiornamento a questa registrazione nello stesso ambito.",
                 "WinGet identifies the copy, but the installer does not bind this upgrade to its registration within the same scope.") : UnprovenRecipe());
         // An EXE manifest's ProductCode helps catalog correlation; the executable does not receive it.
         // Windows Installer itself targets its registered ProductCode for a same-product update.
-        if (sameScope && (copy.MsiRegistration is null || selected.Type is not ("msi" or "wix")))
+        if (sameScope && !cursor && !crystal && (copy.MsiRegistration is null || selected.Type is not ("msi" or "wix")))
             return (null, UnprovenRecipe());
         var siblings = SiblingsDigest(inventory, identity);
         if (siblings is null) return (null, IncompleteCopyList());
@@ -183,6 +241,10 @@ internal sealed partial class WinGetScopeGuard
             BoundElevation(metadata, identity.Scope, selected.Type, identity.Architecture), CopyEvidence: copy,
             InstalledType: installedType, RegisteredInstallerCategory: identity.InstallerType,
             CopySelection: new(inventory.Copies.Length, siblings, exactName, useLocalId));
+        if ((cursor || crystal) && (!(cursor ? CursorRecipe(item, binding, detail, manifest, recipes)
+                                                : CrystalRecipe(item, binding, detail, manifest, recipes)) ||
+            !await CatalogPayloadMatchesAsync(item.Id, item.AvailableVersion, binding, metadata, token).ConfigureAwait(false)))
+            return (null, UnprovenRecipe());
         if (selected.Type is "msi" or "wix")
         {
             if (copy.MsiRegistration is not { } registration) return (null, UnprovenRecipe());
@@ -206,7 +268,7 @@ internal sealed partial class WinGetScopeGuard
         WinGetManifestSafetyService.ApplyInstallationRequirements(selectedItem, AssessRequirements(metadata, item.Id,
             item.AvailableVersion, architecture, identity.Scope, binding, windowsVersion, (isAdministrator ?? CurrentIsAdministrator)()));
         if (!selectedItem.CanInstall) return (null, selectedItem.ResultDetails);
-        if (readSid() != inventory.Sid || readCopyEvidence?.Invoke(identity.LocalId) != copy ||
+        if (readSid() != inventory.Sid || ReadSelectedCopyEvidence(binding) != copy ||
             SiblingsDigest(inventory, identity) != siblings || !await ClientMatches(item.WinGetClientVersion, token).ConfigureAwait(false))
             return (null, IncompleteCopyList());
         return (selectedItem, "");
@@ -229,38 +291,122 @@ internal sealed partial class WinGetScopeGuard
             choices.Add(new(id.Name, id.Version, id.Scope, id.Architecture, id.LocalId, reason)
                 { AvailableVersion = target, ObservedBinding = prepared?.WinGetBinding });
         }
+        if (choices.Where(x => x.ObservedBinding is not null).ToArray() is [var active])
+        {
+            var index = choices.IndexOf(active);
+            if (OnlyTarget(inventory, inventory.Copies[index], active.AvailableVersion))
+                choices[index] = active with { SoleTargetVerified = true };
+            for (var i = 0; i < choices.Count; ++i)
+                if (Relationship(active.LocalId, choices[i].LocalId) == ReviewedSibling.SharedExecutable)
+                    choices[i] = choices[i] with { SharesExecutable = true };
+        }
         return choices;
     }
 
+    // One apparent option is insufficient. Every other registration must be
+    // independently excluded, never merely missing a manifest or failing a probe.
+    private bool OnlyTarget(CopyInventory inventory, CopyDetail chosen, string target)
+    {
+        if (chosen.Offers is not [var offer] || offer != target ||
+            inventory.Rows.Any(row => row.AvailableVersion.Length != 0 && row.AvailableVersion != target)) return false;
+        foreach (var other in inventory.Copies.Where(x => x.Identity.LocalId != chosen.Identity.LocalId))
+        {
+            if (Relationship(chosen.Identity.LocalId, other.Identity.LocalId) != ReviewedSibling.None)
+            {
+                if (other.Offers.Count > 1 || other.Offers.Count == 1 && other.Offers[0] != target) return false;
+                continue;
+            }
+            // A sibling already at the exact offered version is not a target.
+            // No offer alone could equally mean an incomplete provider response.
+            var id = other.Identity.LocalId;
+            if (other.Offers.Count != 0 || other.Identity.Version != target || readDisplayVersion?.Invoke(id) != target ||
+                readCopyEvidence?.Invoke(id) is not { UnspecifiedScope: false } evidence ||
+                evidence.DisplayVersion != target || !WinGetCopyEvidenceReader.Valid(evidence)) return false;
+        }
+        return true;
+    }
+
+    // Domain-separate an automatic choice from the existing explicit selection
+    // proof. The full sibling digest remains bound, with no change to plan JSON.
+    private static string AutomaticDigest(string siblings) => Digest("SoleWinGetCopy/v1/" + siblings);
+
+    internal static WinGetScopeBinding AutomaticCopyBinding(WinGetScopeBinding binding) =>
+        binding.CopySelection is { } proof ? binding with
+        {
+            CopySelection = proof with { SiblingsSha256 = AutomaticDigest(proof.SiblingsSha256) }
+        } : throw new InvalidOperationException("Missing copy selection proof.");
+
+    private bool SiblingsMatch(CopyInventory inventory, InstalledIdentity identity, WinGetCopySelectionBinding proof) =>
+        SiblingsDigest(inventory, identity) is { } siblings &&
+        (inventory.Automatic ? AutomaticDigest(siblings) : siblings) == proof.SiblingsSha256;
+
     internal async Task<UpdateItem?> ResolveSelectedCopyAsync(UpdateItem item, string localId, string manifest,
-        IReadOnlyList<WinGetPackageRow>? rows, CancellationToken token, string? target = null)
+        IReadOnlyList<WinGetPackageRow>? rows, CancellationToken token, string? target = null, bool requireOnlyTarget = false,
+        WinGetScopeBinding? approved = null, bool preflight = false)
     {
         var inventory = await ReadCopyInventory(item.Id, item.Source, rows, token).ConfigureAwait(false);
         if (inventory?.Copies.SingleOrDefault(x => x.Identity.LocalId == localId) is not { } selected) return null;
         var candidate = ForCopy(item, selected.Identity, target ?? item.AvailableVersion);
+        if (requireOnlyTarget && !OnlyTarget(inventory, selected, candidate.AvailableVersion)) return null;
         var (updated, _) = await PrepareOneCopy(candidate, manifest, inventory, selected, token).ConfigureAwait(false);
+        if (approved is not null && updated?.WinGetBinding is { CopySelection: not null } current && current != approved)
+        {
+            if (AutomaticCopyBinding(current) != approved || !OnlyTarget(inventory, selected, candidate.AvailableVersion) ||
+                preflight && !await WinGetAlternativePins.AllowsAsync(item.Id, item.Source, candidate.AvailableVersion,
+                    localId, execute, token).ConfigureAwait(false)) return null;
+            updated.WinGetBinding = approved;
+        }
         return updated;
     }
 
-    private async Task<bool> SiblingsUnchanged(PlanItem item, WinGetScopeBinding binding, CancellationToken token)
+    private async Task<bool> SiblingsUnchanged(PlanItem item, WinGetScopeBinding binding, CancellationToken token) =>
+        await ReadUnchangedInventoryAsync(item, binding, token).ConfigureAwait(false) is not null;
+
+    private async Task<CopyInventory?> ReadUnchangedInventoryAsync(PlanItem item, WinGetScopeBinding binding, CancellationToken token)
     {
         var inventory = await ReadCopyInventory(item.Id, item.Source, null, token).ConfigureAwait(false);
-        return inventory is not null && binding.CopySelection is { } proof && inventory.Sid == binding.AccountSid &&
-            inventory.Copies.Length == proof.CopyCount &&
-            inventory.Copies.SingleOrDefault(x => x.Identity.LocalId == binding.LocalId) is { } selected &&
-            selected.Identity.Scope == binding.Scope && selected.Identity.Architecture == binding.Architecture &&
-            SiblingsDigest(inventory, selected.Identity) == proof.SiblingsSha256;
+        if (inventory is null || binding.CopySelection is not { } proof || inventory.Sid != binding.AccountSid ||
+            inventory.Copies.Length != proof.CopyCount ||
+            inventory.Copies.SingleOrDefault(x => x.Identity.LocalId == binding.LocalId) is not { } selected ||
+            selected.Identity.Scope != binding.Scope || selected.Identity.Architecture != binding.Architecture ||
+            SiblingsDigest(inventory, selected.Identity) is not { } siblings) return null;
+        // After installation the offer will normally have disappeared. Always
+        // verify the preserved copies, but only require a live offer before launch.
+        if (siblings == proof.SiblingsSha256) return inventory;
+        return AutomaticDigest(siblings) == proof.SiblingsSha256 ? inventory with { Automatic = true } : null;
     }
 
-    internal async Task<bool> SelectedDispatchStillCurrentAsync(PlanItem item, CancellationToken token)
+    internal async Task<bool> SelectedDispatchStillCurrentAsync(PlanItem item, CancellationToken token,
+        WinGetCommand? pinReader = null)
     {
         if (item.WinGetBinding is not { CopySelection: { } proof } binding || item.ChosenLocalId != binding.LocalId ||
-            !ValidBinding(binding) || !await SiblingsUnchanged(item, binding, token).ConfigureAwait(false)) return false;
+            !ValidBinding(binding)) return false;
+        if (item.Id is CursorId or CrystalId || binding.LocalId is CursorLocal or CrystalLocal)
+        {
+            if (item.PackageOperation != PackageOperations.Upgrade || !IsOfficialSource(item.Source) ||
+                (item.Id, binding.LocalId) is not ((CursorId, CursorLocal) or (CrystalId, CrystalLocal))) return false;
+            using var source = WinGetCommunitySource.Observe(execute, token);
+            var manifest = await readManifest(item.Id, item.AvailableVersion, token).ConfigureAwait(false);
+            if (manifest is null || Digest(manifest) != binding.ManifestSha256) return false;
+            // Repeat the catalog payload, account, privileges and installer checks
+            // before the final two live reads of the sibling and selected key.
+            var selected = await ResolveSelectedCopyAsync(new RunnerPlanItem(item).ToUpdateItem(), binding.LocalId,
+                manifest, null, token, approved: binding).ConfigureAwait(false);
+            if (selected is null || selected.WinGetBinding != binding || selected.Name != item.Name ||
+                selected.InstalledVersion != item.InstalledVersion) return false;
+        }
+        var inventory = await ReadUnchangedInventoryAsync(item, binding, token).ConfigureAwait(false);
+        if (inventory is null) return false;
         var identity = await ReadSelectedIdentity(item.Id, item.Source, binding.Scope, proof.ExactName, token,
             proof.UseLocalId ? binding.LocalId : null, item.AvailableVersion).ConfigureAwait(false);
+        if (inventory.Automatic && (!OnlyTarget(inventory,
+                inventory.Copies.Single(x => x.Identity.LocalId == binding.LocalId), item.AvailableVersion) ||
+            !await WinGetAlternativePins.AllowsAsync(item.Id, item.Source, item.AvailableVersion, binding.LocalId,
+                pinReader ?? execute, token).ConfigureAwait(false))) return false;
         return identity is not null && identity.LocalId == binding.LocalId && identity.Name == item.Name &&
             identity.Version == item.InstalledVersion && identity.Scope == binding.Scope && identity.Architecture == binding.Architecture &&
-            MatchesRegisteredCategory(binding, identity.InstallerType) && readCopyEvidence?.Invoke(binding.LocalId) == binding.CopyEvidence &&
+            MatchesRegisteredCategory(binding, identity.InstallerType) && ReadSelectedCopyEvidence(binding) == binding.CopyEvidence &&
+            (!inventory.Automatic && item.Id is not (CursorId or CrystalId) || SiblingsMatch(inventory, identity, proof)) &&
             readSid() == binding.AccountSid;
     }
 }

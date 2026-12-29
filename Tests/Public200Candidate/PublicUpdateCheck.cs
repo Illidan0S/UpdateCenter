@@ -9,7 +9,11 @@ using UpdateCenter.Services;
 
 internal static class PublicUpdateCheck
 {
-#if PUBLIC212
+#if PUBLIC213
+    private const string PublicAssemblyHash = "372A2876285ED1F5F1DF8D9971F9DD462883C26E0B7AEF96936AD12B52E20B3D";
+    private static readonly SemanticVersion Previous = new(2, 1, 3);
+    internal const string Source = "Public213";
+#elif PUBLIC212
     private const string PublicAssemblyHash = "8C1FEAE17E0C3BE038B279D6154A39493A9CD6CB3A40463F56A21374BB7201E6";
     private static readonly SemanticVersion Previous = new(2, 1, 2);
     internal const string Source = "Public212";
@@ -31,7 +35,9 @@ internal static class PublicUpdateCheck
     internal const string Source = "Public200";
 #endif
 
-#if TARGET213
+#if TARGET214
+    private static readonly SemanticVersion Candidate = new(2, 1, 4);
+#elif TARGET213
     private static readonly SemanticVersion Candidate = new(2, 1, 3);
 #elif TARGET212
     private static readonly SemanticVersion Candidate = new(2, 1, 2);
@@ -47,10 +53,10 @@ internal static class PublicUpdateCheck
     {
         var profileOnly = args is [_, _, "--profile-only"];
         var offlinePair = args is [_, _, "--offline-fixture"];
-        if (offlinePair && Candidate != new SemanticVersion(2, 1, 3))
+        if (offlinePair && Candidate != new SemanticVersion(2, 1, 3) && Candidate != new SemanticVersion(2, 1, 4))
             throw new InvalidOperationException("Unexpected PE fixture version.");
         if (profileOnly && Candidate != new SemanticVersion(2, 1, 1) && Candidate != new SemanticVersion(2, 1, 2)
-            && Candidate != new SemanticVersion(2, 1, 3))
+            && Candidate != new SemanticVersion(2, 1, 3) && Candidate != new SemanticVersion(2, 1, 4))
             throw new InvalidOperationException("Unsupported synthetic migration target.");
         var targetSuffix = Candidate.ToString().Replace(".", "");
         if (args.Length != 3) throw new ArgumentException("Expected public directory, candidate directory and new receipt path.");
@@ -134,7 +140,7 @@ internal static class PublicUpdateCheck
                 feed.HideMarker = false;
                 Console.WriteLine($"PASS {Source}RequiresMarkerForUnsignedRc{kind}");
                 Require(await Verify(), "Unsigned package authorization failed");
-                Console.WriteLine(offlinePair ? $"PASS {Source}ChecksOfflineFixture213{kind}" : $"PASS {Source}VerifiesRealRcBytesAndMarker{kind}");
+                Console.WriteLine(offlinePair ? $"PASS {Source}ChecksOfflineFixture{targetSuffix}{kind}" : $"PASS {Source}VerifiesRealRcBytesAndMarker{kind}");
                 if (setup)
                 {
                     var request = VerifySetupHandoff(staged);
@@ -161,7 +167,7 @@ internal static class PublicUpdateCheck
             throw new InvalidOperationException("Missing a completed package check.");
         if (offlinePair)
         {
-            Console.WriteLine($"PASS {Source}OfflineFixture213NoReleaseReceipt");
+            Console.WriteLine($"PASS {Source}OfflineFixture{targetSuffix}NoReleaseReceipt");
             return;
         }
         using var receipt = new StreamWriter(new FileStream(args[2], FileMode.CreateNew, FileAccess.Write, FileShare.None));

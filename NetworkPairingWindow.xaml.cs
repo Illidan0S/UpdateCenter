@@ -12,6 +12,7 @@ public partial class NetworkPairingWindow : Window
     public NetworkPairingWindow(NetworkManagementViewModel viewModel, NetworkAgentItem agent)
     {
         InitializeComponent();
+        DialogPlacement.Attach(this);
         MainWindow.UpdateSettingsCardTheme(this, "HardwareNetwork");
         _viewModel = viewModel;
         _viewModel.SelectedAgent = agent;

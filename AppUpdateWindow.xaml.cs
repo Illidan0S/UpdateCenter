@@ -73,6 +73,7 @@ public partial class AppUpdateWindow : Window
         try
         {
             await _service.DownloadAndStartUpdateAsync(_update, progress, CancellationToken.None);
+            App.NextUpdateStarted = true;
             acceptingProgress = false;
             DownloadStatus.Text = LocalizationService.Text("Aggiornamento verificato. Update Center verrà riavviato…", "Update verified. Update Center will restart…");
             await Task.Delay(350);

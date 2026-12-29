@@ -129,6 +129,28 @@ internal static class ScanBaselineTests
               quick.GetProperty("Counts").GetProperty("quick.errors").GetInt64() == 1,
               "Recovered quick-provider errors disappeared from diagnostics.");
 
+        // Simulate resumption after the provider finished, without depending on
+        // OS scheduling or a tolerance. Also cover an already available result.
+        using (var scan = ScanDiagnostics.Start())
+        {
+            using var provider = ScanDiagnostics.Begin("fixture.hardware")!;
+            using var wait = ScanDiagnostics.Begin("fixture.wait")!;
+            provider.Complete();
+            provider.Dispose();
+            await Task.Yield();
+            wait.CompleteProviderWait("fixture.hardware");
+            Check(provider.Ended.HasValue && wait.Ended == provider.Ended, "Wait included scheduling delay.");
+            using var ready = ScanDiagnostics.Begin("fixture.ready")!;
+            ready.CompleteProviderWait("fixture.hardware");
+            Check(ready.Ended == ready.Started, "Already available inventory caused a wait.");
+            using var missing = ScanDiagnostics.Begin("fixture.missing")!;
+            missing.CompleteProviderWait("fixture.absent");
+            Check(missing.Ended is null && missing.Outcome == "success", "Missing provider fabricated a timestamp.");
+            missing.Dispose();
+            Check(missing.Ended >= missing.Started, "Fallback lost the observed interval.");
+            scan!.Complete("success");
+        }
+
         var pending = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
         Task<int> observed;
         using (var scan = ScanDiagnostics.Start())

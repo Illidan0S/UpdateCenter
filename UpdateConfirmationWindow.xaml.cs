@@ -1,5 +1,6 @@
 using System.Windows;
 using System.Windows.Input;
+using System.Windows.Threading;
 using UpdateCenter.Models;
 using UpdateCenter.Services;
 using UpdateCenter.ViewModels;
@@ -15,6 +16,10 @@ public partial class UpdateConfirmationWindow : Window
 
     private bool _decisionMade;
     private readonly bool _authoritative;
+    private readonly PreflightResult? _localChecks;
+    private readonly bool _removal;
+    private readonly int _rowCount;
+    private bool _compact;
 
     internal UpdateConfirmationWindow(IReadOnlyList<RunnerPlanSnapshot> plans, PreflightResult preflight,
         IReadOnlyList<InstallationSummaryHint>? hints = null)
@@ -22,14 +27,28 @@ public partial class UpdateConfirmationWindow : Window
         InitializeComponent();
         DialogPresentation.Initialize(this, () => Cancel_Click(this, new RoutedEventArgs()), () => CancelButton);
         _authoritative = true;
-        _preflightCanContinue = preflight.CanContinue && plans.Count > 0;
+        _localChecks = preflight;
+        // A live power block can be lifted by a verified change. Any unrelated
+        // initial failure requires a new preflight, even if a list is mutated.
+        _preflightCanContinue = plans.Count > 0 && (preflight.CanContinue ||
+            preflight.PowerBlock is { } block && preflight.BlockingIssues is [var issue] && issue == block);
         var frozen = plans.SelectMany(plan => plan.Items).ToArray();
         if (hints is not null && (hints.Count != frozen.Length || frozen.Any(item => hints.Count(hint => hint.Matches(item)) != 1)))
             throw UnifiedConsentGate.RestartRequired();
         var rows = frozen.Select(item => InstallationSummaryRow.From(item, hints?.Single(hint => hint.Matches(item)))).ToArray();
-        // Estimate ordinary two-line rows only. FitToOwner still caps the request
-        // at the actual owner and work area. Wrapped content scrolls in the grid.
-        Height = Math.Clamp(284 + 46d * rows.Length, Height, 1250);
+        _rowCount = rows.Length;
+        _removal = rows.Any(row => row.RemovalPlanned);
+        Title = ReviewTitle.Text = LocalizationService.Text("Rivedi selezione", "Review selection");
+        Width = 920;
+        Height = Math.Clamp(214 + 42d * rows.Length + (_removal ? 68 : 0) +
+            (preflight.Power is { LowBattery: true } ? 68 : 0) +
+            (preflight.BlockingIssues.Count + preflight.Warnings.Count > 0 || plans.Any(p => p.CreateRestorePoint) ? 160 : 0), 360, 680);
+        RemovalNotice.Visibility = _removal ? Visibility.Visible : Visibility.Collapsed;
+        BatteryAdvice.Text = LocalizationService.Text("La carica è sotto il 30%. Collega l’alimentatore prima di aggiornare.",
+            "Charge is below 30%. Plug in the power adapter before updating.");
+        RemovalAdvice.Text = LocalizationService.Text("In caso di errore potrebbe essere necessario reinstallare il programma.",
+            "If the update fails, you may need to reinstall the app.");
+        UpdateNoticeText();
         // The remote/preliminary risk controls are not part of the local dialog.
         ((System.Windows.Controls.Panel)RiskConfirmationPanel.Parent).Children.Remove(RiskConfirmationPanel);
         SummaryText.Text = LocalizationService.Text($"{rows.Length} aggiornamenti selezionati", $"{rows.Length} updates selected");
@@ -38,22 +57,11 @@ public partial class UpdateConfirmationWindow : Window
         SoftwareCountText.Text = frozen.Count(item => item.Kind is nameof(UpdateKind.Software) or nameof(UpdateKind.Runtime)).ToString();
         DriverCountText.Text = frozen.Count(item => item.Kind == nameof(UpdateKind.Driver)).ToString();
         ConfirmationPurposeText.Visibility = Visibility.Collapsed;
-        PowerStatusText.Text = preflight.PowerStatus;
         DiskStatusText.Text = preflight.DiskStatus;
         RestorePointPanel.Visibility = plans.Any(plan => plan.CreateRestorePoint) ? Visibility.Visible : Visibility.Collapsed;
         RestorePointText.Text = LocalizationService.Text("Prima dell'installazione verrà richiesto un punto di ripristino.",
             "A restore point will be requested before installation.");
-        if (preflight.BlockingIssues.Count > 0)
-        {
-            BlockingList.ItemsSource = preflight.BlockingIssues.ToArray();
-            BlockingPanel.Visibility = Visibility.Visible;
-        }
-        if (preflight.Warnings.Count > 0)
-        {
-            WarningsList.ItemsSource = preflight.Warnings.ToArray();
-            WarningsPanel.Visibility = Visibility.Visible;
-        }
-        FooterInfoText.Text = LocalizationService.Text("L'installazione inizierà dopo la conferma.", "Installation will start after confirmation.");
+        FooterInfoText.Text = "";
         ItemsGrid.Columns.Clear();
         ItemsGrid.Columns.Add(new System.Windows.Controls.DataGridTemplateColumn
         {
@@ -68,12 +76,106 @@ public partial class UpdateConfirmationWindow : Window
                 Width = new System.Windows.Controls.DataGridLength(1, System.Windows.Controls.DataGridLengthUnitType.Star), MinWidth = 85,
                 ElementStyle = (Style)ItemsGrid.FindResource("VersionText") });
         ItemsGrid.ItemsSource = rows;
-        ConfirmButton.IsEnabled = _preflightCanContinue;
-        ConfirmButton.Content = _preflightCanContinue ? LocalizationService.Text("Conferma e aggiorna", "Confirm and update")
-            : LocalizationService.Text("Controlli non superati", "Pre-checks failed");
-        if (_preflightCanContinue && frozen.Select(item => item.ToPlanItem()).Any(item =>
-                item.RemovalManifestSha256.Length > 0 || item.WinGetBinding?.Safety == "RemovesPreviousVersion"))
-            ConfirmButton.Content = LocalizationService.Text("Accetto la rimozione e aggiorno", "Accept removal and update");
+        ItemsGrid.AddHandler(System.Windows.Controls.ScrollViewer.ScrollChangedEvent,
+            new System.Windows.Controls.ScrollChangedEventHandler((_, _) => UpdateVisibleRange()));
+        ItemsGrid.LoadingRow += (_, _) => QueueRangeUpdate();
+        RenderChecks();
+        if (preflight.PowerProbe is not null)
+        {
+            var timer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher) { Interval = TimeSpan.FromSeconds(4) };
+            timer.Tick += (_, _) => RefreshPower();
+            Loaded += (_, _) => { RefreshPower(); timer.Start(); };
+            Closed += (_, _) => timer.Stop();
+        }
+    }
+
+    private void RenderChecks()
+    {
+        var checks = _localChecks!;
+        PowerStatusText.Text = checks.PowerStatus;
+        BatteryNotice.Visibility = checks.Power is { LowBattery: true } ? Visibility.Visible : Visibility.Collapsed;
+        if (checks.Power is { LowBattery: true } power)
+        {
+            UpdateNoticeText();
+            BatteryFill.Width = 28d * power.Percent / 100;
+        }
+        BlockingList.ItemsSource = checks.BlockingIssues.ToArray();
+        BlockingPanel.Visibility = checks.CanContinue ? Visibility.Collapsed : Visibility.Visible;
+        WarningsList.ItemsSource = checks.Warnings.ToArray();
+        WarningsPanel.Visibility = checks.Warnings.Count == 0 ? Visibility.Collapsed : Visibility.Visible;
+        ConfirmButton.IsEnabled = _preflightCanContinue && checks.CanContinue && _rowCount > 0;
+        ConfirmButton.Content = !ConfirmButton.IsEnabled ? LocalizationService.Text("Controlli non superati", "Pre-checks failed")
+            : _removal ? LocalizationService.Text("Accetto la rimozione e aggiorno", "Accept removal and update")
+            : LocalizationService.Text("Conferma e aggiorna", "Confirm and update");
+    }
+
+    // Recheck before consent as well as while the modal is open. If a new
+    // warning arrives with the click, leave the plan pending for review.
+    internal bool RefreshPower()
+    {
+        if (_localChecks is not { } checks || _decisionMade) return false;
+        var low = checks.Power is { LowBattery: true };
+        var warned = checks.PowerWarning is not null;
+        if (!PreflightService.RefreshPower(checks)) return false;
+        var changed = !checks.CanContinue || (!low && checks.Power is { LowBattery: true }) ||
+            (!warned && checks.PowerWarning is not null);
+        if (changed) _showChecks = null;
+        RenderChecks();
+        ArrangeReview();
+        return changed;
+    }
+
+    private void UpdateNoticeText()
+    {
+        BatteryAdvice.Visibility = RemovalAdvice.Visibility = _compact ? Visibility.Collapsed : Visibility.Visible;
+        if (_localChecks?.Power is { LowBattery: true } power)
+            BatteryTitle.Text = _compact ? LocalizationService.Text($"Batteria al {power.Percent}% · Collega l’alimentatore",
+                $"Battery at {power.Percent}% · Plug in the power adapter") :
+                LocalizationService.Text($"Batteria al {power.Percent}% · Alimentatore scollegato",
+                    $"Battery at {power.Percent}% · Power adapter unplugged");
+        RemovalTitle.Text = _compact ? LocalizationService.Text("Rimozione prevista. Possibile reinstallazione.",
+            "Removal planned. Reinstall may be needed.")
+            : LocalizationService.Text("Gli aggiornamenti indicati rimuoveranno la versione attuale.",
+                "The marked updates will remove the current version.");
+    }
+
+    private bool _rangeQueued;
+    private void QueueRangeUpdate()
+    {
+        if (_rangeQueued) return;
+        _rangeQueued = true;
+        Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => { _rangeQueued = false; UpdateVisibleRange(); }));
+    }
+
+    private void UpdateVisibleRange()
+    {
+        if (!_authoritative || !ItemsGrid.IsVisible) return;
+        var first = int.MaxValue;
+        var last = -1;
+        foreach (var row in RealizedRows(ItemsGrid))
+        {
+            if (!row.IsVisible || row.ActualHeight <= 0) continue;
+            if (System.Windows.Media.VisualTreeHelper.GetParent(row) is not System.Windows.Controls.Primitives.DataGridRowsPresenter viewport)
+                continue;
+            var bounds = row.TransformToAncestor(viewport).TransformBounds(new Rect(row.RenderSize));
+            if (bounds.Bottom <= 0 || bounds.Top >= viewport.ActualHeight) continue;
+            var index = row.GetIndex();
+            if (index < 0) continue;
+            first = Math.Min(first, index);
+            last = Math.Max(last, index);
+        }
+        if (last < 0) return;
+        FooterInfoText.Text = LocalizationService.Text($"{first + 1}–{last + 1} di {_rowCount}", $"{first + 1}–{last + 1} of {_rowCount}");
+    }
+
+    private static IEnumerable<System.Windows.Controls.DataGridRow> RealizedRows(DependencyObject node)
+    {
+        for (int i = 0; i < System.Windows.Media.VisualTreeHelper.GetChildrenCount(node); ++i)
+        {
+            var child = System.Windows.Media.VisualTreeHelper.GetChild(node, i);
+            if (child is System.Windows.Controls.DataGridRow row) yield return row;
+            else foreach (var nested in RealizedRows(child)) yield return nested;
+        }
     }
     public UpdateConfirmationWindow(
         IReadOnlyList<UpdateItem> items,
@@ -202,30 +304,71 @@ public partial class UpdateConfirmationWindow : Window
         System.Windows.Controls.Grid.SetRow(DialogActions, wideFooter ? 0 : 1);
         System.Windows.Controls.Grid.SetColumn(DialogActions, wideFooter ? 1 : 0);
         DialogActions.Margin = wideFooter ? new Thickness(12, 0, 0, 0) : new Thickness(0, 5, 0, 0);
-        var separate = ReviewBody.ActualHeight < ReviewSummary.DesiredSize.Height + 225;
+        var compact = ReviewBody.ActualHeight < 340 || ReviewBody.ActualWidth < 570;
+        if (compact != _compact)
+        {
+            _compact = compact;
+            UpdateNoticeText();
+            BatteryNotice.Margin = RemovalNotice.Margin = new Thickness(0, 0, 0, compact ? 3 : 8);
+            BatteryNotice.Padding = RemovalNotice.Padding = compact ? new Thickness(8, 3, 8, 3) : new Thickness(14, 8, 14, 8);
+            if (_authoritative && ItemsGrid.Columns.Count == 3)
+            {
+                ItemsGrid.Columns[1].Header = compact ? LocalizationService.Text("Attuale", "Current")
+                    : LocalizationService.Text("Versione attuale", "Current version");
+                ItemsGrid.Columns[2].Header = compact ? LocalizationService.Text("Nuova", "New")
+                    : LocalizationService.Text("Nuova versione", "New version");
+            }
+        }
         var hasNotices = BlockingPanel.Visibility == Visibility.Visible ||
             WarningsPanel.Visibility == Visibility.Visible || RiskConfirmationPanel.Visibility == Visibility.Visible ||
             RestorePointPanel.Visibility == Visibility.Visible;
+        var separate = (_authoritative && !hasNotices) || ReviewBody.ActualHeight < ReviewSummary.DesiredSize.Height + Alerts.ActualHeight + 225;
         var checksFirst = _showChecks ?? hasNotices;
         ReviewToggle.Visibility = separate ? Visibility.Visible : Visibility.Collapsed;
         ReviewToggle.Content = checksFirst
             ? LocalizationService.Text("Mostra elenco", "Show list")
             : LocalizationService.Text("Controlli e avvisi", "Checks and warnings");
-        System.Windows.Controls.Grid.SetRow(ChecksViewport, separate ? 2 : 1);
+        System.Windows.Controls.Grid.SetRow(ChecksViewport, separate ? 3 : 2);
         ChecksViewport.Visibility = !separate || checksFirst ? Visibility.Visible : Visibility.Hidden;
         ChecksViewport.Focusable = separate;
         ItemsGridBorder.Visibility = separate && checksFirst ? Visibility.Hidden : Visibility.Visible;
+        if (_authoritative)
+        {
+            FooterInfoText.Visibility = !wideFooter ? Visibility.Collapsed :
+                separate && checksFirst ? Visibility.Hidden : Visibility.Visible;
+            if (!wideFooter) DialogActions.Margin = new Thickness(0);
+            QueueRangeUpdate();
+        }
     }
 
     private void TitleBar_MouseLeftButtonDown(object sender, MouseButtonEventArgs e)
     {
-        if (e.ButtonState == MouseButtonState.Pressed)
+        if (e.ClickCount == 2) Maximize_Click(sender, e);
+        else if (e.ButtonState == MouseButtonState.Pressed && WindowState != WindowState.Maximized)
             DragMove();
+    }
+
+    private void Maximize_Click(object sender, RoutedEventArgs e) =>
+        WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+
+    private void TitleBar_Loaded(object sender, RoutedEventArgs args)
+    {
+        StateChanged -= UpdateMaximizeLabel;
+        StateChanged += UpdateMaximizeLabel;
+        UpdateMaximizeLabel(this, EventArgs.Empty);
+    }
+
+    private void UpdateMaximizeLabel(object? sender, EventArgs e)
+    {
+        var maximized = WindowState == WindowState.Maximized;
+        MaximizeButton.Content = maximized ? "\uE923" : "\uE922";
+        MaximizeButton.ToolTip = maximized ? LocalizationService.Text("Ripristina", "Restore") : LocalizationService.Text("Ingrandisci", "Maximize");
     }
 
     private void Confirm_Click(object sender, RoutedEventArgs e)
     {
         if (_decisionMade || !ConfirmButton.IsEnabled || (_authoritative && !_preflightCanContinue)) return;
+        if (_authoritative && (RefreshPower() || _localChecks?.CanContinue != true)) return;
         _decisionMade = true;
         ConfirmButton.IsEnabled = false;
         DialogResult = true;

@@ -53,7 +53,7 @@ internal static class CoverageInventory
         var started = DateTime.UtcNow;
         await vm.ScanAsync();
         if (!softwareCompleted) throw new InvalidDataException("Software inventory unavailable.");
-        if (vm.Progress != 100 || vm.Settings.LastScanUtc is null || vm.Settings.LastScanUtc < started)
+        if (!vm.LastScanFinalized || vm.Progress != 100 || vm.Settings.LastScanUtc is null || vm.Settings.LastScanUtc < started)
             throw new InvalidOperationException("The scan did not complete.");
         return vm;
     }
@@ -70,6 +70,7 @@ internal static class CoverageInventory
             if (File.Exists(source)) File.Copy(source, file);
         }
         Environment.SetEnvironmentVariable("UPDATECENTER_SCAN_DIAGNOSTICS", "1");
+        var scanOnly = Environment.GetEnvironmentVariable("UPDATECENTER_COVERAGE_SCAN_ONLY") == "1";
         if (catalogRoot is not null && !Directory.Exists(Path.Combine(catalogRoot, "manifests")))
             throw new DirectoryNotFoundException("The catalog snapshot has no manifests directory.");
         var offers = offersPath is null ? null : File.ReadAllText(offersPath);
@@ -98,9 +99,10 @@ internal static class CoverageInventory
                 new(WinGetManifestSafetyService.ParseUpgradeSafety(manifest), 0,
                     WinGetManifestSafetyService.ParseInstallerScope(manifest), manifest);
         }
-        var safety = catalogRoot is null ? null : new WinGetManifestSafetyService(Inspect,
-            createGuard: read => WinGetScopeGuard.Native(read, ReadManifest));
-        var software = new WinGetService(ScanRead, safety);
+        var safety = catalogRoot is null
+            ? new WinGetManifestSafetyService { DeferSizeLookup = scanOnly }
+            : new WinGetManifestSafetyService(Inspect, createGuard: read => WinGetScopeGuard.Native(read, ReadManifest));
+        var software = new WinGetService(ScanRead, safety, resolveUniqueCopies: true);
         var providers = ScanServices.Create() with { Software = software.ScanAsync };
         var started = DateTime.UtcNow;
         var vm = await ScanCheckedAsync(providers);
@@ -112,10 +114,13 @@ internal static class CoverageInventory
         var simulatedPortable = 0;
         var admitted = 0;
         var admittedAfterChoice = 0;
+        var afterInspection = 0;
+        var inspectionFile = Environment.GetEnvironmentVariable("UPDATECENTER_COVERAGE_COMPANION_MSI");
         var guard = WinGetScopeGuard.Native(ReadOnlyCommand, ReadManifest);
         foreach (var item in items)
         {
-            var observation = await MeasureAsync(item, vm.Settings.SilentSoftwareInstall, guard, ReadOnlyCommand);
+            var observation = scanOnly ? new Observation() :
+                await MeasureAsync(item, vm.Settings.SilentSoftwareInstall, guard, ReadOnlyCommand);
             if (observation.PreflightAdmitted == true) admitted++;
             if (observation.SimulatedDispatch == true)
             {
@@ -128,7 +133,7 @@ internal static class CoverageInventory
             {
                 Observation choiceResult = new();
                 var reason = choice.BlockReason;
-                if (choice.Eligible)
+                if (!scanOnly && choice.Eligible && !item.IsCopyAutoSelected)
                 {
                     var chosen = await software.SelectCopyAsync(item, choice, CancellationToken.None, vm.Settings.SilentSoftwareInstall);
                     if (chosen?.CanInstall == true && chosen.WinGetBinding?.CopySelection is not null)
@@ -144,22 +149,72 @@ internal static class CoverageInventory
                     choiceResult.SourceVerified, choiceResult.SimulatedDispatch, Reason = reason });
             }
             if (observation.PreflightAdmitted != true && anyChoicePassed) admittedAfterChoice++;
-            checks.Add(new { item.Id, item.InstalledVersion, item.AvailableVersion, item.Status, item.CanInstall, item.IsSelected,
+            Observation? inspected = null;
+            if (!scanOnly && item.CanInspectInstaller && item.InspectBurnChain &&
+                Environment.GetEnvironmentVariable("UPDATECENTER_COVERAGE_INSPECT_BURN") == "1")
+            {
+                var inspectedBundle = await software.InspectCompanionAsync(item, default, vm.Settings.SilentSoftwareInstall);
+                if (inspectedBundle is { CanInstall: true, IsSelected: false, RequiresRiskConfirmation: true, WinGetBinding.BurnChain: not null })
+                {
+                    inspected = await MeasureAsync(inspectedBundle, vm.Settings.SilentSoftwareInstall, guard, ReadOnlyCommand);
+                    if (inspected is { PreflightAdmitted: true, DispatchChecksPassed: true, SourceVerified: true, SimulatedDispatch: true })
+                        afterInspection++;
+                }
+            }
+            else if (!scanOnly && item.CanInspectInstaller && !item.InspectBurnChain && !string.IsNullOrEmpty(inspectionFile))
+            {
+                var raw = await ReadManifest(item.Id, item.AvailableVersion, default);
+                var recipe = raw is null ? null : WinGetScopeGuard.CompanionRecipe(
+                    WinGetInstallerMetadata.Parse(raw), "x64", Environment.OSVersion.Version);
+                if (recipe is not null)
+                {
+                    // Copy only the pinned inspection bytes into the already isolated profile.
+                    using var input = File.OpenRead(inspectionFile);
+                    if (input.Length > 384L * 1024 * 1024 ||
+                        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(input)) != recipe.Hash.ToUpperInvariant())
+                        throw new InvalidDataException("Unexpected inspection file.");
+                    input.Position = 0;
+                    using (var outputFile = new FileStream(CompanionTarget.InspectionPath(recipe.Hash), FileMode.CreateNew))
+                        input.CopyTo(outputFile);
+                    var proposed = await software.InspectCompanionAsync(item, default, vm.Settings.SilentSoftwareInstall);
+                    if (proposed is { CanInstall: true, IsSelected: false, RequiresRiskConfirmation: true, WinGetBinding.CompanionMsi: not null })
+                    {
+                        inspected = await MeasureAsync(proposed, vm.Settings.SilentSoftwareInstall, guard, ReadOnlyCommand);
+                        if (inspected is { PreflightAdmitted: true, DispatchChecksPassed: true, SourceVerified: true, SimulatedDispatch: true })
+                            afterInspection++;
+                    }
+                }
+            }
+            checks.Add(new { item.Id, item.Name, Kind = item.Kind.ToString(), item.Source, item.PackageOperation,
+                item.InstalledVersion, item.AvailableVersion, item.Status, item.CanInstall, item.IsSelected,
+                item.IsCopyAutoSelected, item.HasSharedExecutable,
+                Scope = item.WinGetBinding?.Scope ?? item.WinGetVerification?.Scope,
+                Architecture = item.WinGetBinding?.Architecture ?? item.WinGetVerification?.Architecture,
+                InstallerType = item.WinGetBinding?.InstallerType, HasBinding = item.WinGetBinding is not null,
+                HasVerificationProof = item.WinGetVerification is not null, HasUnboundIdentity = item.UnboundIdentitySha256 is not null,
+                HasUnboundManifest = item.UnboundManifestSha256 is not null, item.HasUnverifiedInstallerMetadata,
                 item.RequiresRiskConfirmation, ConsentGranted = (bool?)null, item.WinGetClientVersion, item.WinGetClientIssue,
                 item.ResultDetails, observation.PreflightAdmitted, observation.PreflightReason, observation.DispatchChecksPassed,
                 observation.DispatchReason, observation.SourceVerified, observation.SimulatedDispatch, FinalVerification = (bool?)null,
-                InspectedMsi = item.WinGetBinding?.MsiMajorUpgrade, CopyChoices = choices });
+                InspectedMsi = item.WinGetBinding?.MsiMajorUpgrade, CopyChoices = choices, item.CanInspectInstaller, item.InspectBurnChain, AfterInspection = inspected });
         }
-        var report = new { StartedUtc = started, ManifestSnapshot = catalogRoot is null ? null : Path.GetFullPath(catalogRoot), FrozenOffersSha256 = offersPath is null ? null :
+        // A skipped measurement is not a negative result, even for an empty inventory.
+        int? Measured(int value) => scanOnly ? null : value;
+        var report = new { StartedUtc = started, ScanOnly = scanOnly, PartialScan = vm.HasFailedSources, vm.ScanSourcesDetails,
+            ManifestSnapshot = catalogRoot is null ? null : Path.GetFullPath(catalogRoot), FrozenOffersSha256 = offersPath is null ? null :
             Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(File.ReadAllBytes(offersPath))), Detected = items.Length, Selectable = items.Count(x => x.CanInstall),
-            Preselected = vm.SelectedCount, WinGetPreflightPassed = admitted, AdditionalPackagesAfterChoice = admittedAfterChoice,
-            TotalAfterChoice = admitted + admittedAfterChoice, SimulatedDispatches = simulated,
-            SimulatedPortableDispatches = simulatedPortable, Installations = 0, vm.StatusText, vm.CurrentItemText, Items = checks };
+            Preselected = vm.SelectedCount, WinGetPreflightPassed = Measured(admitted), AdditionalPackagesAfterChoice = Measured(admittedAfterChoice),
+            TotalAfterChoice = Measured(admitted + admittedAfterChoice), SimulatedDispatches = Measured(simulated),
+            AdditionalAfterInspection = Measured(afterInspection), TotalWithInspection = Measured(admitted + admittedAfterChoice + afterInspection),
+            SimulatedPortableDispatches = Measured(simulatedPortable), Installations = 0, vm.StatusText, vm.CurrentItemText, Items = checks };
         var directory = Path.GetFullPath("_output/coverage");
         Directory.CreateDirectory(directory);
         var output = Path.Combine(directory, $"inventory-{started:yyyyMMdd-HHmmssfff}.json");
         File.WriteAllText(output, JsonSerializer.Serialize(report, new JsonSerializerOptions { WriteIndented = true }));
-        Console.WriteLine($"Detected {report.Detected}; selectable {report.Selectable}; WinGet preflight admitted {admitted}; additional after choice {admittedAfterChoice}. {output}");
+        var summary = scanOnly ? "scan only, no preflight or dispatch checks" :
+            $"WinGet preflight admitted {admitted}; simulated direct dispatches {simulated}; additional after choice {admittedAfterChoice}; " +
+            $"additional after package checks {afterInspection}; total admitted {report.TotalWithInspection}";
+        Console.WriteLine($"Partial scan: {report.PartialScan}; detected {report.Detected}; selectable {report.Selectable}; preselected {report.Preselected}; {summary}. {output}");
     }
 
     internal sealed record Observation(bool? PreflightAdmitted = null, string? PreflightReason = null,
@@ -177,40 +232,29 @@ internal static class CoverageInventory
         if (failure is not null) return new(false, failure.StandardError);
 
         if (plan.PackageOperation != PackageOperations.Upgrade) return new(true);
-        if (plan.WinGetBinding?.CopySelection is not null)
-        {
-            if (!await guard.SelectedDispatchStillCurrentAsync(plan, default))
-                return new(true, DispatchChecksPassed: false, DispatchReason: "The selected installation changed before dispatch.");
-        }
-        else if (!await WinGetService.HasSingleInventoryRowAsync(plan, read, default))
-            return new(true, DispatchChecksPassed: false, DispatchReason: "Expected exactly one installed copy.");
-
-        bool intercepted = false, sourceChecked = false;
-        Task<ProcessResult> ReadCheck(IReadOnlyList<string> args, CancellationToken ct, TimeSpan timeout)
-        {
-            if (args[0] is "upgrade" or "install" && args is not [_, "--help"])
-                throw new InvalidOperationException("Unexpected operation in dispatch checks.");
-            return read(args, ct, timeout);
-        }
+        bool intercepted = false, sourceChecked = false, pinnedChecksStarted = false;
         Task<ProcessResult> Intercept(IReadOnlyList<string> args, CancellationToken ct, TimeSpan timeout)
         {
-            if (!args.SequenceEqual(argv)) return ReadCheck(args, ct, timeout);
-            if (intercepted) throw new InvalidOperationException("Duplicate simulated dispatch.");
-            intercepted = true;
-            return Task.FromResult(new ProcessResult(0, "Simulated dispatch", ""));
-        }
-        Task<ProcessResult> CheckedRead(IReadOnlyList<string> args, CancellationToken ct, TimeSpan timeout)
-        {
-            if (!args.SequenceEqual(argv)) return ReadCheck(args, ct, timeout);
-            sourceChecked = true;
-            return WinGetCommunitySource.DispatchAsync(Intercept, args, ct, timeout);
+            if (args.SequenceEqual(argv))
+            {
+                if (intercepted || !sourceChecked) throw new InvalidOperationException("Unexpected simulated dispatch.");
+                intercepted = true;
+                return Task.FromResult(new ProcessResult(0, "Simulated dispatch", ""));
+            }
+            if (args[0] is "upgrade" or "install" && args is not [_, "--help"])
+                throw new InvalidOperationException("Unexpected operation in dispatch checks.");
+            // A duplicate inventory stops the attempt before the pinned client check.
+            if (args is ["--version"]) pinnedChecksStarted = true;
+            if (args is ["source", "export", "--name", "winget", "--disable-interactivity", "--nowarn"])
+                sourceChecked = true;
+            return read(args, ct, timeout);
         }
 
-        var result = await WinGetService.ExecutePinnedAsync(plan, argv, default,
-            TimeSpan.FromSeconds(90), CheckedRead, guard);
+        var result = await WinGetService.ExecuteWithClientAsync(plan, argv, default,
+            TimeSpan.FromSeconds(90), Intercept, guard);
         var dispatched = result.Success && intercepted;
         return new(true, DispatchChecksPassed: dispatched, DispatchReason: dispatched ? null : result.StandardError,
-            SimulatedDispatch: dispatched, SourceVerified: sourceChecked ? intercepted : null);
+            SimulatedDispatch: pinnedChecksStarted ? dispatched : null, SourceVerified: sourceChecked ? intercepted : null);
     }
 
     private static Task<ProcessResult> ReadOnlyCommand(IReadOnlyList<string> args, CancellationToken token, TimeSpan timeout)
@@ -224,6 +268,15 @@ internal static class CoverageInventory
             ["show", "--id", var id, "--exact", "--source", "winget", "--versions", "--disable-interactivity", "--nowarn"]
                 => WinGetService.IsSafePackageId(id),
             ["list" or "upgrade" or "install", "--help"] => true,
+            ["show", "--id", var bundleId, "--exact", "--source", "winget", "--version", var bundleVersion,
+                "--scope", "machine" or "user", "--architecture", "x64", "--installer-type", "burn", "--disable-interactivity", "--nowarn"]
+                => WinGetService.IsSafePackageId(bundleId) && WinGetService.IsExactPackageVersion(bundleVersion),
+            ["show", "--id", var msiId, "--exact", "--source", "winget", "--version", var msiVersion,
+                "--architecture", "x64" or "x86", "--installer-type", "wix" or "msi", "--disable-interactivity", "--nowarn"]
+                => WinGetService.IsSafePackageId(msiId) && WinGetService.IsExactPackageVersion(msiVersion),
+            ["show", "--id", "ArduinoSA.IDE.stable", "--exact", "--source", "winget", "--version", var target,
+                "--architecture", "x64", "--installer-type", "nullsoft", "--disable-interactivity", "--nowarn"]
+                => WinGetService.IsExactPackageVersion(target),
             ["show", "--id", var id, "--exact", "--source", "winget", "--version", var version, "--scope", "machine" or "user",
                 "--architecture", "x64" or "x86" or "arm64", "--installer-type", "msix" or "wix" or "msi" or "exe" or "inno" or "nullsoft" or "portable",
                 "--disable-interactivity", "--nowarn"] => WinGetService.IsSafePackageId(id) && WinGetService.IsExactPackageVersion(version),

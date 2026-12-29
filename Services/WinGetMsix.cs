@@ -1,5 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
+using System.Xml;
+using System.Xml.Linq;
 using UpdateCenter.Models;
 using Windows.ApplicationModel;
 using Windows.Management.Deployment;
@@ -8,6 +10,13 @@ namespace UpdateCenter.Services;
 
 internal sealed record MsixPackageRegistration(string FullName, string FamilyName, string Version, string Architecture)
 {
+    internal const string OutlookFamily = "Microsoft.OutlookForWindows_8wekyb3d8bbwe";
+    private const string OutlookPublisher = "CN=Microsoft Corporation, O=Microsoft Corporation, L=Redmond, S=Washington, C=US";
+    private static readonly string[] OutlookRestricted = ["packageManagement", "runFullTrust", "unvirtualizedResources"];
+
+    internal static bool ReviewedOutlookCapabilities(IReadOnlyCollection<string> names) =>
+        names.Count == OutlookRestricted.Length && OutlookRestricted.All(names.Contains);
+
     internal static MsixPackageRegistration? ReadCurrentUser(string family)
     {
         try
@@ -22,13 +31,59 @@ internal sealed record MsixPackageRegistration(string FullName, string FamilyNam
                 return null;
             var id = package.Id;
             var v = id.Version;
-            return new(id.FullName, id.FamilyName, $"{v.Major}.{v.Minor}.{v.Build}.{v.Revision}",
+            var registered = new MsixPackageRegistration(id.FullName, id.FamilyName, $"{v.Major}.{v.Minor}.{v.Build}.{v.Revision}",
                 id.Architecture.ToString().ToLowerInvariant());
+            if (id.FamilyName != family) return null;
+            if (family != OutlookFamily) return registered;
+
+            // Repeat this check on every read, including the last dispatch gate and post-install verification.
+            if (id.Publisher != OutlookPublisher || id.Name != "Microsoft.OutlookForWindows" ||
+                package.SignatureKind is not (PackageSignatureKind.Store or PackageSignatureKind.Developer)) return null;
+            var apps = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "WindowsApps");
+            var directory = Path.Combine(apps, registered.FullName);
+            var path = Path.Combine(directory, "AppxManifest.xml");
+            if (!directory.Equals(package.InstalledLocation.Path, StringComparison.OrdinalIgnoreCase) ||
+                ((File.GetAttributes(apps) | File.GetAttributes(directory) | File.GetAttributes(path)) & FileAttributes.ReparsePoint) != 0)
+                return null;
+            using var input = File.OpenRead(path);
+            return registered.MatchesOutlookManifest(input) ? registered : null;
         }
-        catch (Exception ex) when (ex is COMException or UnauthorizedAccessException or InvalidOperationException or ArgumentException)
+        catch (Exception ex) when (ex is COMException or UnauthorizedAccessException or InvalidOperationException or ArgumentException or IOException)
         {
             return null;
         }
+    }
+
+    internal bool MatchesOutlookManifest(Stream input)
+    {
+        const string foundation = "http://schemas.microsoft.com/appx/manifest/foundation/windows10";
+        XNamespace appx = foundation, restricted = foundation + "/restrictedcapabilities";
+        try
+        {
+            using var reader = XmlReader.Create(input, new XmlReaderSettings
+            {
+                DtdProcessing = DtdProcessing.Prohibit, XmlResolver = null, MaxCharactersInDocument = 256 * 1024
+            });
+            var root = XDocument.Load(reader).Root;
+            if (FamilyName != OutlookFamily || FullName != $"Microsoft.OutlookForWindows_{Version}_{Architecture}__8wekyb3d8bbwe" ||
+                root is null || root.Name != appx + "Package" ||
+                root.Elements(appx + "Identity").ToArray() is not [var id] ||
+                (string?)id.Attribute("Name") != "Microsoft.OutlookForWindows" || (string?)id.Attribute("Publisher") != OutlookPublisher ||
+                (string?)id.Attribute("ProcessorArchitecture") != Architecture || (string?)id.Attribute("Version") != Version ||
+                root.Elements(appx + "Capabilities").ToArray() is not [var capabilities]) return false;
+            var seen = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var capability in capabilities.Elements())
+            {
+                if (capability.HasElements || capability.Attribute("Name")?.Value is not { } name || !seen.Add(name)) return false;
+                // The installed Outlook manifest can put internetClient in the rescap namespace.
+                if (name == "internetClient" && capability.Name == restricted + "Capability") continue;
+                var ns = name is "internetClient" or "systemAIModels" ? appx : restricted;
+                if (capability.Name != ns + "Capability") return false;
+            }
+            seen.Remove("systemAIModels");
+            return seen.Remove("internetClient") && ReviewedOutlookCapabilities(seen);
+        }
+        catch (XmlException) { return false; }
     }
 }
 
@@ -82,8 +137,17 @@ internal sealed partial class WinGetScopeGuard
         if (metadata.Installers.Any(x => x.Architecture is not ("x64" or "x86" or "arm64") ||
                 !string.Equals(x.PackageFamilyName, current.FamilyName, StringComparison.OrdinalIgnoreCase) ||
                 x.Scope is not ("" or "user") || x.Elevation.Length != 0 || x.HasDependencies ||
-                x.NestedType.Length != 0 || x.RestrictedCapabilities.Count != 0 || x.Behavior is not ("" or "install") ||
+                x.NestedType.Length != 0 || x.Behavior is not ("" or "install") ||
                 x.HasVersionMapping || x.Custom.Length != 0 || x.InstallLocation.Length != 0)) return false;
+        if (metadata.Id == "Microsoft.Outlook" || current.FamilyName == MsixPackageRegistration.OutlookFamily)
+        {
+            if (metadata.Id != "Microsoft.Outlook" || current.FamilyName != MsixPackageRegistration.OutlookFamily ||
+                metadata.Installers.Any(x => x.PackageFamilyName != MsixPackageRegistration.OutlookFamily ||
+                    !MsixPackageRegistration.ReviewedOutlookCapabilities(x.RestrictedCapabilities) ||
+                    x.Url != $"https://res.cdn.office.net/nativehost/5mttl/installer/v2/{metadata.Version}/Microsoft.OutlookForWindows_{x.Architecture}.msix"))
+                return false;
+        }
+        else if (metadata.Installers.Any(x => x.RestrictedCapabilities.Count != 0)) return false;
         var variants = metadata.Installers.Where(x => x.Architecture == current.Architecture).ToArray();
         return variants is [var recipe] && Uri.TryCreate(recipe.Url, UriKind.Absolute, out var url) &&
             url.Scheme == Uri.UriSchemeHttps && url.UserInfo == "" &&
@@ -93,20 +157,62 @@ internal sealed partial class WinGetScopeGuard
             (recipe.MinimumOSVersion.Length == 0 || TryWindowsVersion(recipe.MinimumOSVersion, out var min) && min <= os);
     }
 
-    private static bool MsixManifestAllowed(string manifest) =>
-        !Regex.IsMatch(manifest,
-            @"(?im)\b(?:localSystemServices|packagedServices|allowElevation|customInstallActions|unvirtualizedSelfElevation)\b|^ *(?:- +)?(?:InstallerSwitches|NestedInstallerFiles|InstallationMetadata) *:");
+    private static bool MsixManifestAllowed(string manifest, WinGetInstallerMetadata metadata)
+    {
+        if (Regex.IsMatch(manifest,
+            @"(?im)\b(?:localSystemServices|packagedServices|allowElevation|customInstallActions|unvirtualizedSelfElevation)\b|^ *(?:- +)?(?:InstallerSwitches|NestedInstallerFiles) *:"))
+            return false;
+        if (metadata.Id != "Microsoft.Outlook") return !Regex.IsMatch(manifest, @"(?im)^ *(?:- +)?InstallationMetadata *:");
+
+        // The metadata reader already checks the effective restricted list per installer.
+        // Accept only the reviewed common capability lists and the matching WindowsApps path.
+        var lines = manifest.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n')
+            .Where(x => !string.IsNullOrWhiteSpace(x) && !x.TrimStart().StartsWith('#')).ToArray();
+        var regular = false;
+        var restricted = false;
+        var location = false;
+        string? arch = null;
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var line = lines[i];
+            if (line.StartsWith("- Architecture: ", StringComparison.Ordinal))
+            {
+                arch = line["- Architecture: ".Length..];
+                location = false;
+            }
+            if (line == "Capabilities:" && !regular)
+            {
+                regular = true;
+                if (++i >= lines.Length || lines[i] != "- internetClient") return false;
+                if (i + 1 < lines.Length && lines[i + 1] == "- systemAIModels") i++;
+                if (i + 1 < lines.Length && lines[i + 1][0] is '-' or ' ') return false;
+            }
+            else if (line == "RestrictedCapabilities:" && !restricted) restricted = true;
+            else if (line == "  InstallationMetadata:" && !location && arch is "x64" or "x86" or "arm64")
+            {
+                location = true;
+                const string key = "    DefaultInstallLocation: ";
+                if (++i >= lines.Length || !lines[i].StartsWith(key, StringComparison.Ordinal) ||
+                    WinGetInstallerMetadata.ReadScalar(lines[i][key.Length..]) !=
+                        $@"%ProgramFiles%\WindowsApps\Microsoft.OutlookForWindows_{metadata.Version}_{arch}__8wekyb3d8bbwe" ||
+                    i + 1 < lines.Length && lines[i + 1].StartsWith("   ", StringComparison.Ordinal)) return false;
+            }
+            else if (Regex.IsMatch(line, @"(?i)^ *(?:- +)?(?:InstallationMetadata|DefaultInstallLocation|Capabilities|RestrictedCapabilities) *:"))
+                return false;
+        }
+        return regular && restricted;
+    }
 
     private async Task<WinGetScopeBinding?> PrepareMsixAsync(UpdateItem item, string manifest, CancellationToken token)
     {
         if (readMsixPackage is null || !item.CanInstall || item.PackageOperation != PackageOperations.Upgrade ||
-            !IsOfficialSource(item.Source) || !MsixManifestAllowed(manifest) || (isAdministrator ?? CurrentIsAdministrator)())
+            !IsOfficialSource(item.Source) || (isAdministrator ?? CurrentIsAdministrator)())
             return null;
         var sid = readSid();
         var client = item.WinGetClientVersion;
         var metadata = WinGetInstallerMetadata.Parse(manifest);
         if (!ValidSid(sid) || !IsSupportedClientVersion(client) || metadata is null ||
-            metadata.Id != item.Id || metadata.Version != item.AvailableVersion ||
+            metadata.Id != item.Id || metadata.Version != item.AvailableVersion || !MsixManifestAllowed(manifest, metadata) ||
             await ReadClientVersionAsync(IdentityArguments(item.Id, item.Source, "user"), token).ConfigureAwait(false) != client) return null;
         var identity = await ReadIdentity(item.Id, item.Source, "", token, allowMsix: true).ConfigureAwait(false);
         if (identity is null || identity.InstallerType != "msix" || identity.Name != item.Name || identity.Version != item.InstalledVersion ||
@@ -138,8 +244,8 @@ internal sealed partial class WinGetScopeGuard
             RegistrationFromLocalId(binding.LocalId) is not { } previous || previous.Version != item.InstalledVersion)
             return Unavailable();
         var manifest = await readManifest(item.Id, item.AvailableVersion, token).ConfigureAwait(false);
-        if (manifest is null || Digest(manifest) != binding.ManifestSha256 || !MsixManifestAllowed(manifest) ||
-            WinGetInstallerMetadata.Parse(manifest) is not { } metadata || metadata.Id != item.Id ||
+        if (manifest is null || Digest(manifest) != binding.ManifestSha256 ||
+            WinGetInstallerMetadata.Parse(manifest) is not { } metadata || metadata.Id != item.Id || !MsixManifestAllowed(manifest, metadata) ||
             metadata.Version != item.AvailableVersion || !MsixRequirementsMatch(metadata, binding, windowsVersion ?? Environment.OSVersion.Version))
             return Unavailable();
         var identity = await ReadIdentity(item.Id, item.Source, "", token, allowMsix: true).ConfigureAwait(false);

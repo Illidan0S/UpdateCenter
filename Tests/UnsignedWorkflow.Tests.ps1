@@ -25,11 +25,11 @@ $app = Project $v $v
 Check ((Get-UnsignedReleaseMode $app $tag $tag $repo) -ceq 'approved') 'ExactProjectTagAndRepositoryOptIn'
 [xml]$current = Get-Content -LiteralPath (Join-Path $root 'UpdateCenter.csproj') -Raw
 $props = $current.SelectSingleNode('/Project/PropertyGroup[Version]')
-Check ($props.Version -ceq '2.1.3' -and $props.AssemblyVersion -ceq '2.1.3.0' -and
-    $props.FileVersion -ceq '2.1.3.0' -and $props.InformationalVersion -ceq '2.1.3' -and
-    $props.UnsignedReleaseVersion -ceq '2.1.3') 'Coherent213ProjectAndSetupVersion'
-Reject { Get-UnsignedReleaseMode $current 'v2.1.3' 'v2.1.2' $repo } 'PreviousReleaseCannotApprove213'
-Check ((Get-UnsignedReleaseMode $current 'v2.1.3' 'v2.1.3' $repo) -ceq 'approved') 'Exact213ApprovalRequired'
+Check ($props.Version -ceq '2.1.4' -and $props.AssemblyVersion -ceq '2.1.4.0' -and
+    $props.FileVersion -ceq '2.1.4.0' -and $props.InformationalVersion -ceq '2.1.4' -and
+    $props.UnsignedReleaseVersion -ceq '2.1.4') 'Coherent214ProjectAndSetupVersion'
+Reject { Get-UnsignedReleaseMode $current 'v2.1.4' 'v2.1.3' $repo } 'PreviousReleaseCannotApprove214'
+Check ((Get-UnsignedReleaseMode $current 'v2.1.4' 'v2.1.4' $repo) -ceq 'approved') 'Exact214ApprovalRequired'
 $next = Project '2.1.0' '2.1.0'
 Reject { Get-UnsignedReleaseMode $next 'v2.1.0' 'v2.0.2' $repo } 'PreviousReleaseCannotApprove210'
 Check ((Get-UnsignedReleaseMode $next 'v2.1.0' 'v2.1.0' $repo) -ceq 'approved') 'Exact210ApprovalRequired'
@@ -105,6 +105,10 @@ try {
     $output = @(& $SmokeRunner --migration-notes-213 $notesPath)
     $output
     if ($LASTEXITCODE -ne 0 -or 'PASS MigrationNotes213' -cnotin $output) { throw 'Invalid 2.1.3 release notes.' }
+    $notesPath = Join-Path $root 'docs/RELEASE-2.1.4.md'
+    $output = @(& $SmokeRunner --migration-notes-214 $notesPath)
+    $output
+    if ($LASTEXITCODE -ne 0 -or 'PASS MigrationNotes214' -cnotin $output) { throw 'Invalid 2.1.4 release notes.' }
     & $SmokeRunner --unsigned-update-authorization $markerPath
     if ($LASTEXITCODE -ne 0) { throw 'Production authorization reader rejected the workflow fixture.' }
     Reject { New-UnsignedUpdateManifest $sandbox $v } 'ExistingManifestNeverOverwritten'
@@ -134,31 +138,36 @@ Check ([regex]::Matches($workflow, '(?m)^\s+Confirm-ReleaseAssets ').Count -eq 2
     [regex]::Matches($workflow, '(?m)^\s+\$mode = Get-VerifiedArtifactMode ').Count -eq 2) 'IndependentBuildAndPublicationValidation'
 
 $qa = Get-Content -LiteralPath (Join-Path $root '.github/workflows/rc-verify.yml') -Raw
-foreach ($suite in '--scan-213','--features-213','--ui-213') {
+foreach ($suite in '--scan-213','--features-213','--ui-213',
+        '--scope-recipe','--copy-selection','--msi-identity','--msix-upgrades','--r3-b1') {
     $command = "run: dotnet run --project .\Tests\UpdateCenter.SmokeTests --configuration Release --no-build --no-restore -- $suite"
     foreach ($job in $workflow,$qa) {
-        $position = $job.IndexOf($command, [StringComparison]::Ordinal)
+        $runs = [regex]::Matches($job, '(?m)^ +' + [regex]::Escape($command) + '\r?$')
+        Check ($runs.Count -eq 1) "SingleOfflineCommand$suite"
+        $position = $runs[0].Index
         Check ($position -gt $job.IndexOf('Initialize-TestTemp.ps1') -and
             $job.IndexOf('Initialize-TestTemp.ps1') -gt 0 -and
             $position -lt $job.IndexOf('Verify-ReleaseMigration.ps1')) "IsolatedPreMigrationSuite$suite"
     }
 }
-Check ($qa.Contains('branches: [qa/rc-202-self-update, qa/rc-210-self-update, qa/rc-211-self-update, qa/rc-212-self-update, qa/rc-213-self-update]') -and $qa.Contains('contents: read') -and
+Check ($qa.Contains('branches: [qa/rc-202-self-update, qa/rc-210-self-update, qa/rc-211-self-update, qa/rc-212-self-update, qa/rc-213-self-update, qa/rc-214-self-update]') -and $qa.Contains('contents: read') -and
     !$qa.Contains('contents: write') -and !$qa.Contains('gh release') -and !$qa.Contains('tags:') -and
     $qa.Contains('Verify-ReleaseMigration.ps1')) 'DedicatedQaBranchChecksMigrationWithoutPublishing'
 $gate = $workflow.IndexOf('Verify-ReleaseMigration.ps1')
 Check ($gate -gt $workflow.IndexOf('Confirm-ReleaseAssets $artifacts') -and
     $gate -lt $workflow.IndexOf('actions/upload-artifact')) 'MigrationChecksFinalBytesBeforeUpload'
-Check ($workflow.Contains("if: (steps.version.outputs.value == '2.0.2' || steps.version.outputs.value == '2.1.0' || steps.version.outputs.value == '2.1.1' || steps.version.outputs.value == '2.1.2' || steps.version.outputs.value == '2.1.3') && steps.version.outputs.unsigned_release == 'true'") -and
+Check ($workflow.Contains("if: (steps.version.outputs.value == '2.0.2' || steps.version.outputs.value == '2.1.0' || steps.version.outputs.value == '2.1.1' || steps.version.outputs.value == '2.1.2' || steps.version.outputs.value == '2.1.3' || steps.version.outputs.value == '2.1.4') && steps.version.outputs.unsigned_release == 'true'") -and
     $workflow.Contains('CANDIDATE_DIRECTORY: ${{ steps.package.outputs.directory }}') -and
-    $workflow.Contains('Verify-ReleaseMigration.ps1 -CandidateDirectory $env:CANDIDATE_DIRECTORY')) 'FinalMigrationRequiredIncluding213'
+    $workflow.Contains('Verify-ReleaseMigration.ps1 -CandidateDirectory $env:CANDIDATE_DIRECTORY')) 'FinalMigrationRequiredIncluding214'
 Check ([regex]::Matches($workflow, 'qa/rc-212-self-update').Count -eq 4) 'Qa212IsolatedFromPublishing'
 Check ([regex]::Matches($workflow, 'qa/rc-213-self-update').Count -eq 4) 'Qa213IsolatedFromPublishing'
-Check ($workflow.Contains('if ($env:RELEASE_TAG -cin ''v2.1.2'',''v2.1.3'') { ''--draft'' }')) 'Release213RemainsDraft'
-Check ($workflow.IndexOf('Confirm-MigrationDraft $env:ASSET_DIRECTORY') -gt $workflow.IndexOf('gh release create')) 'VerifyUploadedDraftDigests'
+Check ([regex]::Matches($workflow, 'qa/rc-214-self-update').Count -eq 4) 'Qa214IsolatedFromPublishing'
+Check ($workflow.Contains('if ($env:RELEASE_TAG -cin ''v2.1.2'',''v2.1.3'',''v2.1.4'') { ''--draft'' }')) 'Release214RemainsDraft'
+Check ($workflow.Contains('if ($env:RELEASE_TAG -cin ''v2.1.3'',''v2.1.4'')') -and
+    $workflow.IndexOf('Confirm-MigrationDraft $env:ASSET_DIRECTORY') -gt $workflow.IndexOf('gh release create')) 'VerifyUploadedDraftDigests'
 $compare = $workflow.IndexOf('Confirm-MigrationReceipt $env:ASSET_DIRECTORY $mode $env:MIGRATED_HASHES')
-Check ($workflow.Contains('$env:RELEASE_VERSION -cin @(''2.1.0'', ''2.1.1'', ''2.1.2'', ''2.1.3'')') -and
-    $workflow.Contains('-ExportVerifiedHashes')) 'RequireMigrationReceiptIncluding213'
+Check ($workflow.Contains('$env:RELEASE_VERSION -cin @(''2.1.0'', ''2.1.1'', ''2.1.2'', ''2.1.3'', ''2.1.4'')') -and
+    $workflow.Contains('-ExportVerifiedHashes')) 'RequireMigrationReceiptIncluding214'
 Check ($workflow.Contains('migration_hashes: ${{ steps.migration.outputs.hashes }}') -and
     $workflow.Contains('MIGRATED_HASHES: ${{ needs.build.outputs.migration_hashes }}') -and
     $compare -gt $workflow.IndexOf('Confirm-ReleaseAssets $env:ASSET_DIRECTORY') -and

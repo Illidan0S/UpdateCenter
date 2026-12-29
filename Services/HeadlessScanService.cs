@@ -129,7 +129,8 @@ public sealed class HeadlessScanService
         var localMsix = item.WinGetBinding?.InstallerType == "msix";
         var localChoice = item.HasCopyChoices || item.WinGetBinding?.CopySelection is not null;
         var localAlternative = item.WinGetBinding?.IsAlternative == true;
-        var localOnly = item.IsVendorDriver || missingEvidence || localRemoval || localMsix || localChoice || localAlternative || item.WinGetBinding?.Portable is not null;
+        var localUser = SessionUpdateBridge.RequiresLocalUser(item);
+        var localOnly = item.IsVendorDriver || missingEvidence || localRemoval || localMsix || localChoice || localAlternative || localUser || item.WinGetBinding?.Portable is not null;
         return new RemoteUpdateItem
         {
             Id = Limit(item.Id, 512),
@@ -152,6 +153,9 @@ public sealed class HeadlessScanService
                 : localAlternative ? LocalizationService.Text(
                 "Apri UpdateCenter sul PC interessato per aggiornare la copia verificata alla versione compatibile.",
                 "Open UpdateCenter on the affected PC to update the verified installation to its compatible version.")
+                : localUser ? LocalizationService.Text(
+                "Apri UpdateCenter con l’account della copia installata per confermare questo aggiornamento.",
+                "Open UpdateCenter under the installation's user account to confirm this update.")
                 : localRemoval ? LocalizationService.Text(
                 "L'aggiornamento rimuove la versione attuale. Apri Update Center sul PC interessato per verificare la copia installata e confermare la rimozione.",
                 "This update removes the current version. Open Update Center on the affected PC to verify the installation and confirm removal.")

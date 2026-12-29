@@ -124,9 +124,27 @@ internal static class RunnerConsentPresentation
             if (item.WinGetBinding is { } binding)
             {
                 text.AppendLine($"{(binding.CopyEvidence?.UnspecifiedScope == true ? T("Ambito osservato della copia", "Observed installation scope") : T("Ambito vincolato", "Required scope"))}: {binding.Scope}; {T("account", "account")}: {binding.AccountSid}");
-                if (binding.CopyEvidence?.UnspecifiedScope == true && binding.MsiMajorUpgrade is not null)
+                if (binding.BurnChain is { } chain)
+                {
+                    text.AppendLine(WinGetScopeGuard.BurnNotice);
+                    text.AppendLine($"{T("Pacchetto di destinazione", "Target bundle")}: {chain.TargetProduct}");
+                }
+                else if (binding.UserMsi is { } personal)
+                {
+                    text.AppendLine(WinGetScopeGuard.UserMsiNotice);
+                    text.AppendLine($"{T("Prodotto MSI di destinazione", "Target MSI product")}: {personal.TargetProductCode} ({personal.UpgradeCode})");
+                }
+                else if (binding.CompanionMsi is { } companion)
+                {
+                    text.AppendLine(WinGetScopeGuard.CompanionNotice(companion.Service));
+                    text.AppendLine($"{companion.RegisteredFullName} → {companion.TargetFullName}");
+                }
+                else if (binding.CopyEvidence?.UnspecifiedScope == true && binding.MsiMajorUpgrade is not null)
                     text.AppendLine(T("L’MSI conferma l’installazione per l’intero PC. WinGet userà il filtro corrispondente.",
                         "The MSI confirms a per-machine installation. WinGet will use the corresponding scope filter."));
+                else if (binding.CopyEvidence?.UnspecifiedScope == true && binding.UseNullsoftScopeSwitch)
+                    text.AppendLine(T("Il programma di installazione aggiornerà la copia dell’utente corrente con /currentuser.",
+                        "The installer will target the current user's installation with /currentuser."));
                 else if (binding.CopyEvidence?.UnspecifiedScope == true)
                     text.AppendLine(T("Il manifest non dichiara l'ambito: la stessa copia viene ricontrollata, senza forzare un ambito all'installer.",
                         "The manifest does not declare a scope: the same installation is rechecked without forcing an installer scope."));
@@ -135,7 +153,15 @@ internal static class RunnerConsentPresentation
                 text.AppendLine($"{T("Copia locale WinGet", "Local WinGet installation")}: {binding.LocalId}");
                 if (binding.Portable is { } portable)
                     text.AppendLine($"{T("Directory Portable verificata", "Verified portable directory")}: {portable.InstallLocation} ({portable.CommandAlias})");
-                if (binding.ExeInstallLocation is { } directory)
+                if (binding.VersionedNsis is { } nsis)
+                {
+                    text.AppendLine(T($"Editore verificato della copia installata — {nsis.Installed.Publisher}",
+                        $"Verified publisher of the installed copy — {nsis.Installed.Publisher}"));
+                    text.AppendLine(T($"Cartella richiesta — {VersionedNsisRegistration.Destination(nsis)}",
+                        $"Requested folder — {VersionedNsisRegistration.Destination(nsis)}"));
+                    text.AppendLine(VersionedNsisRegistration.RemovalNotice);
+                }
+                if ((binding.ExeInstallLocation ?? WinGetScopeGuard.MachineInnoDirectory(item.Id, binding)) is { } directory)
                     text.AppendLine($"{T("Directory di aggiornamento verificata", "Verified upgrade directory")}: {directory}");
                 if (binding.CopySelection is { } selection)
                     text.AppendLine(T(

@@ -7,7 +7,7 @@ using UpdateCenter.Models;
 namespace UpdateCenter.Services;
 
 // MSI query APIs only: no Win32_Product, package opening, configuration or repair.
-internal static class MsiRegistrationReader
+internal static partial class MsiRegistrationReader
 {
     internal static MsiRegistrationEvidence? Read(string localId, string displayVersion)
     {

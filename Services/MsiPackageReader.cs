@@ -4,16 +4,17 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using MsiBlock = UpdateCenter.Services.MsiInspectionObservation.Block;
 
 namespace UpdateCenter.Services;
 
 // Open the database only, never an installer session. No actions, transforms or repairs run here.
-internal static class MsiPackageReader
+internal static partial class MsiPackageReader
 {
     private const long MaximumBytes = 384L * 1024 * 1024;
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(65) };
     private static readonly SemaphoreSlim Gate = new(1);
-    private static readonly Dictionary<string, MsiPackageFacts?> Cache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly Dictionary<string, (MsiPackageFacts? Facts, MsiBlock Reason)> Cache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly Queue<string> Order = new();
 
     internal static async Task<MsiPackageFacts?> ReadAsync(string url, string sha256, CancellationToken token)
@@ -23,7 +24,11 @@ internal static class MsiPackageReader
         await Gate.WaitAsync(token).ConfigureAwait(false);
         try
         {
-            if (Cache.TryGetValue(sha256, out var cached)) return cached;
+            if (Cache.TryGetValue(sha256, out var cached))
+            {
+                MsiInspectionObservation.PackageBlocked(sha256, cached.Reason);
+                return cached.Facts;
+            }
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
             timeout.CancelAfter(TimeSpan.FromSeconds(65));
             using var response = await Http.GetAsync(uri, HttpCompletionOption.ResponseHeadersRead, timeout.Token).ConfigureAwait(false);
@@ -47,10 +52,10 @@ internal static class MsiPackageReader
                         await destination.WriteAsync(buffer.AsMemory(0, count), timeout.Token).ConfigureAwait(false);
                     }
                 }
-                var (verified, facts) = await InspectFileAsync(path, sha256, timeout.Token).ConfigureAwait(false);
+                var (verified, facts, reason) = await InspectFileAsync(path, sha256, timeout.Token).ConfigureAwait(false);
                 if (!verified) return null;
                 if (Cache.Count >= 32) Cache.Remove(Order.Dequeue());
-                Cache.Add(sha256, facts);
+                Cache.Add(sha256, (facts, reason));
                 Order.Enqueue(sha256);
                 return facts;
             }
@@ -65,12 +70,17 @@ internal static class MsiPackageReader
     internal static async Task<MsiPackageFacts?> ReadVerifiedFileAsync(string path, string sha256, CancellationToken token) =>
         (await InspectFileAsync(path, sha256, token).ConfigureAwait(false)).Facts;
 
-    private static async Task<(bool Verified, MsiPackageFacts? Facts)> InspectFileAsync(string path, string sha256, CancellationToken token)
+    private static async Task<(bool Verified, MsiPackageFacts? Facts, MsiBlock Reason)> InspectFileAsync(string path, string sha256, CancellationToken token)
     {
         await using var locked = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
         if (locked.Length is 0 or > MaximumBytes || !Convert.ToHexString(await SHA256.HashDataAsync(locked, token)
-                .ConfigureAwait(false)).Equals(sha256, StringComparison.OrdinalIgnoreCase)) return (false, null);
-        return (true, await Task.Run(() => ReadDatabase(path), token).ConfigureAwait(false));
+                .ConfigureAwait(false)).Equals(sha256, StringComparison.OrdinalIgnoreCase)) return (false, null, MsiBlock.None);
+        return await Task.Run(() =>
+        {
+            var facts = ReadDatabase(path, false, out var reason);
+            MsiInspectionObservation.PackageBlocked(sha256, reason);
+            return (true, facts, reason);
+        }, token).ConfigureAwait(false);
     }
 
     internal static string InstalledArchitecture(string? path, MsiRegistrationEvidence registration)
@@ -91,6 +101,11 @@ internal static class MsiPackageReader
             }
             finally { MsiCloseHandle(summary); }
             var properties = ReadProperties(db);
+            if (MsiPackageFacts.IsCode(properties.GetValueOrDefault("ProductCode")) &&
+                ushort.TryParse(properties.GetValueOrDefault("ProductLanguage"), out var language) && language > 0 &&
+                (!MsiPackageFacts.SameCode(properties["ProductCode"], registration.ProductCode) ||
+                 properties["ProductLanguage"] != registration.Language))
+                MsiInspectionObservation.RegistrationMismatch(registration.ProductCode);
             return MsiPackageFacts.SameCode(properties.GetValueOrDefault("ProductCode", ""), registration.ProductCode) &&
                 MsiPackageFacts.IsCode(properties.GetValueOrDefault("UpgradeCode")) &&
                 SoftwareVersionEvidence.Compare(properties.GetValueOrDefault("ProductVersion"), registration.ProductVersion) == SoftwareVersionRelation.Equal &&
@@ -112,8 +127,27 @@ internal static class MsiPackageReader
         return parts[0] switch { "Intel" => "x86", "x64" => "x64", "Arm64" => "arm64", _ => "" };
     }
 
-    private static MsiPackageFacts? ReadDatabase(string path)
+    internal static MsiPackageFacts? ReadDatabase(string path) => ReadDatabase(path, requireRemovalProperties: false);
+
+    // Only the separately inspected per-user layout supports an explicit disjunction.
+    // No missing properties, negations, parentheses, or other conditional terms.
+    internal static bool MatchesRemovalProperties(string? condition, IReadOnlyList<MsiUpgradeRule> rules)
     {
+        if (string.IsNullOrEmpty(condition) || condition.Length > 1024) return false;
+        var properties = rules.Where(r => (r.Attributes & 2) == 0).Select(r => r.ActionProperty).ToArray();
+        var terms = Regex.Split(condition, " (?i:or) ");
+        return properties.Length is > 0 and <= 8 && terms.Length == properties.Length &&
+            terms.All(t => Regex.IsMatch(t, @"\A[A-Z_][A-Z_0-9]*\z")) &&
+            terms.Distinct(StringComparer.Ordinal).Count() == terms.Length &&
+            terms.Order(StringComparer.Ordinal).SequenceEqual(properties.Order(StringComparer.Ordinal));
+    }
+
+    internal static MsiPackageFacts? ReadDatabase(string path, bool requireRemovalProperties) =>
+        ReadDatabase(path, requireRemovalProperties, out _);
+
+    private static MsiPackageFacts? ReadDatabase(string path, bool requireRemovalProperties, out MsiBlock reason)
+    {
+        reason = MsiBlock.None;
         if (MsiOpenDatabaseW(path, IntPtr.Zero, out var db) != 0) return null;
         try
         {
@@ -132,11 +166,16 @@ internal static class MsiPackageReader
                 .ToDictionary(r => r[0]!, r => (Condition: r[1], Sequence: int.Parse(r[2]!)), StringComparer.Ordinal);
             var noRemoval = rules.All(r => (r.Attributes & 2) != 0);
             execute.TryGetValue("RemoveExistingProducts", out var remove);
+            if (requireRemovalProperties && (noRemoval || !MatchesRemovalProperties(remove.Condition, rules))) return null;
             if (!noRemoval && (!execute.TryGetValue("FindRelatedProducts", out var find) ||
                 find.Sequence <= 0 || find.Sequence >= remove.Sequence || find.Condition is not (null or "NOT Installed") ||
-                remove.Condition is not (null or "NOT Installed"))) return null;
+                !requireRemovalProperties && remove.Condition is not (null or "NOT Installed"))) return null;
 
-            if (tables.Contains("MsiEmbeddedChainer") && Rows(db, "SELECT `MsiEmbeddedChainer` FROM `MsiEmbeddedChainer`", 1).Count != 0) return null;
+            if (tables.Contains("MsiEmbeddedChainer") && Rows(db, "SELECT `MsiEmbeddedChainer` FROM `MsiEmbeddedChainer`", 1).Count != 0)
+            {
+                reason = MsiBlock.Chainer;
+                return null;
+            }
             var protectedNames = rules.Select(r => r.ActionProperty).Concat(["ALLUSERS", "MSIINSTALLPERUSER", "REMOVE", "TRANSFORMS"]).ToHashSet();
             if (rules.Any(r => properties.ContainsKey(r.ActionProperty))) return null;
             if (tables.Contains("AppSearch") && execute.ContainsKey("AppSearch") &&
@@ -149,7 +188,13 @@ internal static class MsiPackageReader
                     var type = int.Parse(action[1]!);
                     // A same-product update with other copies must not delegate work to opaque code.
                     if (noRemoval && (type & 63) is not (19 or 35 or 51) ||
-                        ChangesRemovalProof(type, action[2], step.Sequence <= remove.Sequence, protectedNames)) return null;
+                        ChangesRemovalProof(type, action[2], step.Sequence <= remove.Sequence, protectedNames))
+                    {
+                        if (!noRemoval && step.Sequence > 0 && step.Sequence <= remove.Sequence &&
+                            (type & 1024) == 0 && (type & 63) is 1 or 5 or 6 or 17 or 21 or 22 or 37 or 38 or 53 or 54)
+                            reason = MsiBlock.ImmediateAction;
+                        return null;
+                    }
                 }
             }
             return new(Get("ProductCode"), package, Get("UpgradeCode"), Get("ProductVersion"), Get("ProductLanguage"),

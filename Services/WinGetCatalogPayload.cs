@@ -8,18 +8,21 @@ internal sealed partial class WinGetScopeGuard
     // The public manifest and the configured WinGet index can change independently.
     // Ask the same client for its actual installer under the approved selection filters.
     private async Task<bool> CatalogPayloadMatchesAsync(string id, string target, WinGetScopeBinding binding,
-        WinGetInstallerMetadata metadata, CancellationToken token, string? installedName = null)
+        WinGetInstallerMetadata metadata, CancellationToken token, string? installedName = null, bool linkedMsi = false)
     {
         if (metadata.Id != id || metadata.Version != target ||
             metadata.DispatchRecipes(binding.Scope, binding.InstallerType, binding.Architecture) is not [var recipe] ||
-            (recipe.Type != binding.InstallerType && !(binding.InstallerType == "portable" && recipe.Type == "zip" && recipe.NestedType == "portable")) ||
+            (recipe.Type != binding.InstallerType && !(binding.InstallerType == "portable" && recipe.Type == "zip" && recipe.NestedType == "portable")
+                && !IsGameInputArchive(metadata, binding)) ||
             recipe.Architecture != binding.Architecture ||
             !Uri.TryCreate(recipe.Url, UriKind.Absolute, out var uri) || uri.Scheme != Uri.UriSchemeHttps ||
             !Regex.IsMatch(recipe.Hash, @"\A[0-9a-fA-F]{64}\z")) return false;
 
-        var result = await execute(["show", "--id", id, "--exact", "--source", "winget", "--version", target,
-            "--scope", binding.Scope, "--architecture", binding.Architecture, "--installer-type", binding.InstallerType,
-            "--disable-interactivity", "--nowarn"], token, TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+        var arguments = new List<string> { "show", "--id", id, "--exact", "--source", "winget", "--version", target };
+        if (!IsArduinoBinding(binding) && !linkedMsi) arguments.AddRange(["--scope", binding.Scope]);
+        arguments.AddRange(["--architecture", binding.Architecture, "--installer-type", binding.InstallerType,
+            "--disable-interactivity", "--nowarn"]);
+        var result = await execute(arguments, token, TimeSpan.FromSeconds(30)).ConfigureAwait(false);
         token.ThrowIfCancellationRequested();
         var displayedType = recipe.Type == "zip" ? recipe.NestedType + " (zip)" : recipe.Type;
         return CatalogPayload(result, id, target, installedName) is { } payload &&

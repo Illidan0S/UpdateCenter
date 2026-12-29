@@ -121,7 +121,7 @@ public sealed partial class MainViewModel
         using var wait = ScanDiagnostics.Begin("wait.quick-hardware", token);
         var result = combined is not null
             ? (await combined.ConfigureAwait(false)).Hardware : await hardware!.ConfigureAwait(false);
-        wait?.Complete();
+        wait?.CompleteProviderWait(combined is not null ? "provider.quick-hardware" : "quick.hardware");
         return result;
     }
 

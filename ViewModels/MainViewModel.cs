@@ -16,6 +16,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
     private readonly UpdateCoordinator _coordinator = new();
     private readonly AppUpdateService _appUpdateService;
     private CancellationTokenSource? _scanCancellation;
+    private CancellationTokenSource? _inspectionCancellation;
     private bool _isBusy;
     private int _updateRunActive;
     private bool _isScanRunning;
@@ -75,8 +76,8 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
         foreach (var entry in JsonStorage.LoadHistory()) History.Add(entry);
         UpdatesView = CollectionViewSource.GetDefaultView(Updates);
         UpdatesView.Filter = FilterUpdate;
-        ManagedUpdatesView = new ListCollectionView(Updates) { Filter = value => value is UpdateItem { CanInstall: true } && FilterUpdate(value) };
-        BlockedUpdatesView = new ListCollectionView(Updates) { Filter = value => value is UpdateItem { CanInstall: false } && FilterUpdate(value) };
+        ManagedUpdatesView = new ListCollectionView(Updates) { Filter = value => value is UpdateItem row && (row.CanInstall || row.NeedsCopyChoice) && FilterUpdate(row) };
+        BlockedUpdatesView = new ListCollectionView(Updates) { Filter = value => value is UpdateItem { CanInstall: false, NeedsCopyChoice: false } && FilterUpdate(value) };
         foreach (var section in new[] { ManagedUpdatesView, BlockedUpdatesView })
         {
             section.SortDescriptions.Add(new SortDescription(nameof(UpdateItem.Name), ListSortDirection.Ascending));
@@ -84,6 +85,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
             if (section is ICollectionViewLiveShaping { CanChangeLiveFiltering: true } live)
             {
                 live.LiveFilteringProperties.Add(nameof(UpdateItem.CanInstall));
+                live.LiveFilteringProperties.Add(nameof(UpdateItem.NeedsCopyChoice));
                 live.IsLiveFiltering = true;
             }
             section.CollectionChanged += (_, _) =>
@@ -177,6 +179,150 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
 
     public bool CanScan => !IsBusy;
     public bool CanUpdate => !IsBusy && Updates.Any(x => x.CanInstall && x.IsSelected);
+    public bool IsInspectingInstaller => _inspectionCancellation is not null;
+    internal void CancelInstallerInspection() => _inspectionCancellation?.Cancel();
+
+    internal async Task RecheckWinGetAsync(UpdateItem item, WinGetService? provider = null)
+    {
+        if (IsBusy || !Updates.Contains(item) || !item.CanRecheckWinGet) return;
+        var client = item.WinGetClientVersion;
+        var silent = Settings.SilentSoftwareInstall;
+        var copies = item.CopyChoices;
+        var original = copies.ToArray();
+        var evidence = (item.WinGetBinding, item.WinGetVerification, item.UnboundIdentitySha256, item.UnboundManifestSha256);
+        using var cancel = new CancellationTokenSource();
+        _inspectionCancellation = cancel;
+        IsBusy = true;
+        IsProgressIndeterminate = true;
+        OnPropertyChanged(nameof(IsInspectingInstaller));
+        StatusText = T("Ricontrollo in corso", "Checking again");
+        CurrentItemText = T($"Controllo l’offerta e le copie di {item.Name}. Nessuna installazione.",
+            $"Checking the offer and installations of {item.Name}. Nothing will be installed.");
+        try
+        {
+            UpdateItem? fresh = null;
+            try
+            {
+                var service = provider ?? WinGetService.ForInteractiveScan();
+                fresh = await RunnerReadOnlyWait.RunAsync(
+                    ct => service.RecheckAsync(item, silent, ct), cancel.Token, TimeSpan.FromMinutes(5),
+                    T("ricontrollo WinGet", "WinGet recheck"));
+            }
+            catch (OperationCanceledException) when (cancel.IsCancellationRequested) { }
+            catch (Exception ex) { LogService.Write("Ricontrollo WinGet non completato.", ex); }
+
+            if (cancel.IsCancellationRequested)
+            {
+                StatusText = T("Verifica annullata", "Check cancelled");
+                CurrentItemText = T("Le selezioni sono rimaste invariate.", "Your selections are unchanged.");
+                return;
+            }
+            if (fresh is null || !item.CanRecheckWinGet || !Updates.Contains(item) || client != item.WinGetClientVersion ||
+                silent != Settings.SilentSoftwareInstall || copies != item.CopyChoices || !original.SequenceEqual(item.CopyChoices) ||
+                evidence != (item.WinGetBinding, item.WinGetVerification, item.UnboundIdentitySha256, item.UnboundManifestSha256) ||
+                !WinGetService.SameOffer(item, fresh) || fresh.WinGetClientVersion != client || fresh.IsSelected ||
+                fresh.IsDeferrable && _deferred.Contains(ScanOffer.From(fresh)) || !ApplyCopyResolution(item, fresh))
+            {
+                StatusText = T("Nuova scansione necessaria", "New scan required");
+                CurrentItemText = T("Offerta, copia o impostazioni cambiate oppure dati incompleti. Ripeti la scansione.",
+                    "The offer, installation or settings changed, or information is incomplete. Scan again.");
+                return;
+            }
+            if (fresh.CanInstall)
+            {
+                StatusText = T("Aggiornamento disponibile", "Update available");
+                CurrentItemText = T($"Seleziona {fresh.Name} per esaminare il riepilogo.",
+                    $"Select {fresh.Name} to review the update.");
+            }
+            else
+            {
+                StatusText = fresh.CanInspectInstaller || fresh.CopyChoices.Any(x => x.Eligible)
+                    ? T("Verifica completata", "Check complete")
+                    : T("Aggiornamento ancora manuale", "Manual update still required");
+                CurrentItemText = fresh.ResultDetails;
+            }
+        }
+        finally
+        {
+            _inspectionCancellation = null;
+            OnPropertyChanged(nameof(IsInspectingInstaller));
+            IsProgressIndeterminate = false;
+            IsBusy = false;
+        }
+    }
+
+    internal async Task InspectInstallerAsync(UpdateItem item, string expectedDigest,
+        Func<UpdateItem, CancellationToken, bool, Task<UpdateItem?>> inspect)
+    {
+        var burn = item.InspectBurnChain;
+        bool IsCurrent() => Updates.Contains(item) && item.CanInspectInstaller &&
+            item.InspectBurnChain == burn && item.CompanionManifestDigest == expectedDigest && Settings.SilentSoftwareInstall;
+        if (IsBusy || !IsCurrent()) return;
+
+        using var cancellation = new CancellationTokenSource();
+        _inspectionCancellation = cancellation;
+        IsBusy = true;
+        IsProgressIndeterminate = true;
+        OnPropertyChanged(nameof(IsInspectingInstaller));
+        StatusText = burn ? T("Verifica pacchetti in corso", "Checking packages") : T("Verifica MSI in corso", "Checking MSI");
+        CurrentItemText = burn
+            ? T($"Scarico e controllo i due pacchetti di {item.Name}. Nessuna installazione.",
+                $"Downloading and checking both packages for {item.Name}. Nothing will be installed.")
+            : T($"Scarico e controllo il pacchetto di {item.Name}. Nessuna installazione.",
+                $"Downloading and checking the package for {item.Name}. Nothing will be installed.");
+        try
+        {
+            UpdateItem? resolved = null;
+            try
+            {
+                resolved = await RunnerReadOnlyWait.RunAsync(
+                    token => inspect(item, token, true), cancellation.Token, TimeSpan.FromMinutes(10),
+                    burn ? T("verifica pacchetti", "package check") : T("verifica MSI", "MSI check"));
+            }
+            catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+            catch (Exception ex) { LogService.Write(burn ? "Verifica pacchetti non completata." : "Verifica MSI non completata.", ex); }
+
+            if (cancellation.IsCancellationRequested)
+            {
+                StatusText = T("Verifica annullata", "Check cancelled");
+                CurrentItemText = burn ? T("Puoi ripetere la verifica dei pacchetti.", "You can check the packages again.")
+                    : T("Puoi ripetere la verifica MSI.", "You can check the MSI again.");
+            }
+            else if (!IsCurrent())
+            {
+                StatusText = T("Verifica scaduta", "Check expired");
+                CurrentItemText = T("Dati o impostazioni cambiati. Ripeti la scansione.",
+                    "Data or settings changed. Scan again.");
+            }
+            else if (resolved is { CanInstall: true, IsSelected: false, HasCopyChoices: false, WinGetBinding: { } binding } &&
+                resolved.Id == item.Id && resolved.Kind == item.Kind && resolved.Source == item.Source &&
+                resolved.PackageOperation == item.PackageOperation && resolved.InstalledVersion == item.InstalledVersion &&
+                resolved.AvailableVersion == item.AvailableVersion && binding.ManifestSha256 == expectedDigest &&
+                burn == (binding.BurnChain is not null) &&
+                (!burn || resolved.RequiresRiskConfirmation && binding.Safety == nameof(WinGetUpgradeSafety.RemovesPreviousVersion)) &&
+                ApplyCopyResolution(item, resolved))
+            {
+                StatusText = burn ? T("Pacchetti verificati", "Packages verified") : T("Verifica MSI superata", "MSI check passed");
+                CurrentItemText = T($"Trovi {item.Name} tra gli aggiornamenti gestibili. Selezionalo per esaminare il riepilogo.",
+                    $"{item.Name} is now in Manageable updates. Select it to review the update.");
+            }
+            else
+            {
+                StatusText = burn ? T("Verifica pacchetti non riuscita", "Package check unsuccessful")
+                    : T("Verifica MSI non riuscita", "MSI check unsuccessful");
+                CurrentItemText = item.ResultDetails = T(
+                    "Verifica incompleta. Il programma potrebbe essere in uso o potrebbero mancare dati. Riprova più tardi o ripeti la scansione.",
+                    "Check incomplete. The app may be in use or information may be missing. Try again later or scan again.");
+            }
+        }
+        finally
+        {
+            _inspectionCancellation = null;
+            OnPropertyChanged(nameof(IsInspectingInstaller));
+            IsProgressIndeterminate = false;
+            IsBusy = false;
+        }
+    }
 
     internal async Task SelectCopyAsync(UpdateItem item, WinGetCopyChoice choice)
     {
@@ -206,6 +352,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
         {
             previous.CanInstall = false;
             previous.IsSelected = false;
+            previous.IsCopyAutoSelected = false;
             previous.SelectedCopy = null;
             previous.CopyChoices = [];
             previous.WinGetBinding = null;
@@ -293,6 +440,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
         get
         {
             var selectable = Updates.Count(item => item.CanInstall);
+            if (PendingCopyCount > 0) return CompactAvailability;
             var unavailable = AvailableCount - selectable;
             return T(
                 $"{AvailableCount} aggiornamenti rilevati · {selectable} aggiornabili dall’app · {unavailable} esclusi dall’aggiornamento automatico",
@@ -386,6 +534,9 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
         get
         {
             var eligible = HomeActionableCount;
+            if (PendingCopyCount is > 0 and var copies)
+                return T($"Rilevati {AvailableCount} · Scelta copia {copies} · Solo verifica {AvailableCount - eligible - copies}",
+                    $"Detected {AvailableCount} · Choose copy {copies} · Review only {AvailableCount - eligible - copies}");
             return T($"Rilevati {AvailableCount} · Solo verifica {AvailableCount - eligible}",
                 $"Detected {AvailableCount} · Review only {AvailableCount - eligible}");
         }
@@ -1577,7 +1728,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged
             }
             if (!_applyingInitialSelection && !_changingVisibleStandard) NotifyCounts();
         }
-        else if (e.PropertyName is nameof(UpdateItem.CanInstall) or nameof(UpdateItem.RequiresRiskConfirmation))
+        else if (e.PropertyName is nameof(UpdateItem.CanInstall) or nameof(UpdateItem.RequiresRiskConfirmation) or nameof(UpdateItem.CopyChoices))
         {
             RefreshUpdatesView();
             NotifyCounts();

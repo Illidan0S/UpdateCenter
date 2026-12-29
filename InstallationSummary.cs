@@ -34,12 +34,19 @@ internal sealed record InstallationSummaryRow(string Name, string InstalledVersi
     string SourceLabel, string Warning, bool IsImportant, string PermissionLabel)
 {
     public bool HasWarning => Warning.Length > 0;
+    public bool RemovalPlanned { get; private init; }
+    public bool ShowInlineWarning { get; private init; }
+    public bool DetailsOpen { get; set; }
+    public string DetailsLabel => LocalizationService.Text($"Dettagli di {Name}", $"Details for {Name}");
+    public string RemovalLabel => LocalizationService.Text("Rimozione prevista", "Removal planned");
 
     internal static InstallationSummaryRow From(RunnerPlanItem frozen, InstallationSummaryHint? hint)
     {
         if (hint is not null && !hint.Matches(frozen)) throw UnifiedConsentGate.RestartRequired();
         var item = frozen.ToPlanItem();
         var warnings = new List<string>();
+        var removal = item.RemovalManifestSha256.Length > 0 || item.WinGetBinding?.Safety == "RemovesPreviousVersion";
+        var sharedNotice = false;
         if (IntelWifiRelease.Notice(item) is { } notice) warnings.Add(notice);
         if (IntelConnectivity.PackageNotice(item.DriverPackageType) is { } packageNotice) warnings.Add(packageNotice);
         if (OfficialExeProfile.IsExe(item.DriverPackageType)) warnings.Add(OfficialExeProfile.Notice);
@@ -57,15 +64,27 @@ internal sealed record InstallationSummaryRow(string Name, string InstalledVersi
             warnings.Add(LocalizationService.Text(
                 "Realtek Ethernet · Catalogo Microsoft Update. L’aggiornamento può interrompere la connessione via cavo.",
                 "Realtek Ethernet · Microsoft Update Catalog. The update may interrupt your wired connection."));
-        if (item.RemovalManifestSha256.Length > 0 || item.WinGetBinding?.Safety == "RemovesPreviousVersion" || hint?.RemovesPreviousVersion == true)
+        if (item.WinGetBinding?.VersionedNsis is not null)
+            warnings.Add(VersionedNsisRegistration.RemovalNotice);
+        else if (item.WinGetBinding?.BurnChain is not null)
+            warnings.Add(WinGetScopeGuard.BurnNotice);
+        else if (item.WinGetBinding?.UserMsi is not null)
+            warnings.Add(WinGetScopeGuard.UserMsiNotice);
+        else if (item.WinGetBinding?.CompanionMsi is { } pair)
+            warnings.Add(WinGetScopeGuard.CompanionNotice(pair.Service));
+        else if (removal || hint?.RemovesPreviousVersion == true)
+        {
+            sharedNotice = removal;
             warnings.Add(LocalizationService.Text(
                 "La versione attuale verrà rimossa prima dell'installazione. Se l'aggiornamento fallisce, potrebbe servire reinstallare il programma.",
                 "The current version will be removed first. If the update fails, you may need to reinstall the app."));
+        }
         if (hint?.RequiresRestart == true)
             warnings.Add(LocalizationService.Text("Riavvio necessario.", "Restart required."));
         if (hint?.CompatibilityWarning is { Length: > 0 } compatibility)
             warnings.Add(LocalizationService.Translate(compatibility));
-        var scope = item.WinGetBinding?.Scope switch
+        var scope = item.WinGetBinding?.BurnChain is not null
+            ? LocalizationService.Text("Componenti per tutti gli utenti", "Components for all users") : item.WinGetBinding?.Scope switch
         {
             "user" => LocalizationService.Text("Utente corrente", "Current user"),
             "machine" => LocalizationService.Text("Tutti gli utenti", "All users"),
@@ -82,6 +101,10 @@ internal sealed record InstallationSummaryRow(string Name, string InstalledVersi
                     "elevationProhibited" => LocalizationService.Text("Nessuna elevazione richiesta", "No elevation required"),
                     "elevatesSelf" => LocalizationService.Text("L'installer può richiedere UAC", "The installer may request UAC"),
                     _ => LocalizationService.Text("Requisiti amministratore non determinati", "Administrator requirements undetermined")
-                });
+                })
+        {
+            RemovalPlanned = removal,
+            ShowInlineWarning = warnings.Count > (sharedNotice ? 1 : 0)
+        };
     }
 }

@@ -48,7 +48,15 @@ PUBLIC_212 = {
     "UpdateCenter-v2.1.2-Portable.exe.sha256": "47a6402070ed2f7c0b71bc2958d9ff38dcfa7a47eb8c7387aa1cdf60d4374c3f",
     "UpdateCenter-v2.1.2-update.json": "18fb55a78b67fa755f363609bbfe245831e7fa50ec9aa8f9ff62c7fd37f10be3",
 }
-PUBLISHED = {"2.0.0": PUBLIC, "2.0.2": PUBLIC_202, "2.1.0": PUBLIC_210, "2.1.1": PUBLIC_211, "2.1.2": PUBLIC_212}
+# GitHub release 500030926. Validate all five assets before loading any assemblies.
+PUBLIC_213 = {
+    "UpdateCenter-Setup-v2.1.3.exe": "71e8fa53e3ad3d8bac8974ab741def124356240fe94562580e2eb31a0feac5a0",
+    "UpdateCenter-Setup-v2.1.3.exe.sha256": "98c80d80a06f0306b3ce40e5e29b36732761bebb5ce4789d50537fcac86ea2c2",
+    "UpdateCenter-v2.1.3-Portable.exe": "f75e9940883ffe00b30d63c5038ec38cab533f6b450e3dc5cfa324d50d07531b",
+    "UpdateCenter-v2.1.3-Portable.exe.sha256": "c2e922a48b3bc470bde3b2822e7ca085f47d5e5c7eecad422de52d3df9ec7f2a",
+    "UpdateCenter-v2.1.3-update.json": "374feee4de48002c44ba6c17bbedd0cc466d75e5ea4def207383f798c2af6a7c",
+}
+PUBLISHED = {"2.0.0": PUBLIC, "2.0.2": PUBLIC_202, "2.1.0": PUBLIC_210, "2.1.1": PUBLIC_211, "2.1.2": PUBLIC_212, "2.1.3": PUBLIC_213}
 PREDECESSORS = {
     "2.0.0": (),
     "2.0.2": ("2.0.0",),
@@ -56,6 +64,7 @@ PREDECESSORS = {
     "2.1.1": ("2.0.0", "2.0.2", "2.1.0"),
     "2.1.2": ("2.0.2", "2.1.0", "2.1.1"),
     "2.1.3": ("2.0.0", "2.0.2", "2.1.0", "2.1.1", "2.1.2"),
+    "2.1.4": ("2.0.0", "2.0.2", "2.1.0", "2.1.1", "2.1.2", "2.1.3"),
 }
 BUNDLE_SIGNATURE = bytes.fromhex(
     "8b1202b96a612038727b930214d7a03213f5b9e6efae3318ee3b2dce24b36aae"
@@ -206,7 +215,7 @@ def main():
     parser.add_argument("public", type=Path)
     parser.add_argument("--version", required=True, choices=PUBLISHED)
     parser.add_argument("--output", type=Path)
-    parser.add_argument("--target", choices=("2.1.0", "2.1.1", "2.1.2", "2.1.3"))
+    parser.add_argument("--target", choices=("2.1.0", "2.1.1", "2.1.2", "2.1.3", "2.1.4"))
     parser.add_argument("--candidate", type=Path)
     parser.add_argument("--smoke", type=Path)
     args = parser.parse_args()

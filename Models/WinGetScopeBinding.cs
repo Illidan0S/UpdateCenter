@@ -27,7 +27,36 @@ public sealed record WinGetScopeBinding(string Scope, string LocalId, string Acc
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     WinGetPortableBinding? Portable = null,
     [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
-    string? ExeInstallLocation = null);
+    string? ExeInstallLocation = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    VersionedNsisBinding? VersionedNsis = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    CompanionMsiBinding? CompanionMsi = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    UserMsiBinding? UserMsi = null,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    BurnChainBinding? BurnChain = null);
+
+public sealed record BurnChainBinding(string Name, string InstalledVersion, string TargetVersion, string OldManifestSha256,
+    string TargetProduct, string TargetHash, string Layout, string State, string PathState, string LauncherState);
+
+// Scope is the authenticated Windows Installer context. LocalId records
+// the distinct ARP row WinGet actually uses for catalog matching.
+public sealed record UserMsiBinding(string Name, string InstalledVersion, string TargetVersion, string OldManifestSha256,
+    string UpgradeCode, string TargetProductCode, string TargetPackageCode, string TargetDisplayVersion,
+    string PayloadSha256, string SignerDigest, string LayoutDigest, string FilesDigest, string FamiliesDigest);
+
+// WinGet inventories the per-user package. The actual upgrade is an existing
+// machine MSI which owns this exact package and its replacement.
+public sealed record CompanionMsiBinding(string RegisteredFullName, string TargetFullName,
+    string CurrentDigest, string TargetDigest, string Service);
+
+// Two independently versioned identities: release number and ARP build number.
+public sealed record VersionedNsisBinding(string Product, string InstalledVersion, string TargetVersion,
+    string TargetDisplayVersion, string OldManifestSha256, SignedNsisCopy Installed);
+
+public sealed record SignedNsisCopy(string VendorDirectory, string AppFile, string Publisher,
+    string SignerSha256, string AppSha256, string UninstallerSha256);
 
 public sealed record WinGetPortableBinding(string InstallLocation, string CommandAlias, string InstalledRelativePath,
     string TargetRelativePath, string InstalledFileSha256, string InstalledManifestSha256, string TargetFileSha256, bool InstalledArchive);
@@ -44,6 +73,9 @@ public sealed record WinGetCopyChoice(string Name, string InstalledVersion, stri
     public bool Eligible => BlockReason.Length == 0;
     public string AvailableVersion { get; init; } = "";
     internal WinGetScopeBinding? ObservedBinding { get; init; }
+    internal bool SoleTargetVerified { get; init; }
+    // A verified relationship for local presentation only. Never infer it from matching names.
+    internal bool SharesExecutable { get; init; }
 }
 
 // Read-only continuity evidence. It never authorizes executing this path.

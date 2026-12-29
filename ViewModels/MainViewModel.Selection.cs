@@ -37,6 +37,7 @@ public sealed partial class MainViewModel
         ? T($"{SelectedCount} selezionati · {hidden} fuori filtro", $"{SelectedCount} selected · {hidden} hidden by filters")
         : SelectedCountLabel;
 
+    private int PendingCopyCount => Updates.Count(item => item.NeedsCopyChoice);
     public string CompactAvailability
     {
         get
@@ -44,6 +45,9 @@ public sealed partial class MainViewModel
             var count = AvailableCount;
             var eligible = Updates.Count(item => item.CanInstall);
             var excluded = count - eligible;
+            if (PendingCopyCount is > 0 and var copies)
+                return T($"Rilevati {count} · Installabili {eligible} · Scelta copia {copies} · Solo verifica {excluded - copies}",
+                    $"Detected {count} · Installable {eligible} · Choose copy {copies} · Review only {excluded - copies}");
             if (excluded == 0)
                 return count == 1 ? T("1 aggiornamento disponibile", "1 update available") :
                     T($"{count} aggiornamenti disponibili", $"{count} updates available");

@@ -3,7 +3,7 @@ name: Verify UpdateCenter release candidate
 on:
   workflow_call:
   push:
-    branches: [qa/rc-202-self-update, qa/rc-210-self-update, qa/rc-211-self-update, qa/rc-212-self-update, qa/rc-213-self-update]
+    branches: [qa/rc-202-self-update, qa/rc-210-self-update, qa/rc-211-self-update, qa/rc-212-self-update, qa/rc-213-self-update, qa/rc-214-self-update]
 
 permissions:
   contents: read
@@ -130,6 +130,26 @@ jobs:
       - name: Check selection, warnings and localized layouts
         shell: pwsh
         run: dotnet run --project .\Tests\UpdateCenter.SmokeTests --configuration Release --no-build --no-restore -- --ui-213
+
+      - name: Check WinGet scope and installer selection
+        shell: pwsh
+        run: dotnet run --project .\Tests\UpdateCenter.SmokeTests --configuration Release --no-build --no-restore -- --scope-recipe
+
+      - name: Check WinGet copy selection and consent
+        shell: pwsh
+        run: dotnet run --project .\Tests\UpdateCenter.SmokeTests --configuration Release --no-build --no-restore -- --copy-selection
+
+      - name: Check MSI identity and upgrade rules
+        shell: pwsh
+        run: dotnet run --project .\Tests\UpdateCenter.SmokeTests --configuration Release --no-build --no-restore -- --msi-identity
+
+      - name: Check MSIX upgrade identity
+        shell: pwsh
+        run: dotnet run --project .\Tests\UpdateCenter.SmokeTests --configuration Release --no-build --no-restore -- --msix-upgrades
+
+      - name: Check Python Burn upgrade transitions
+        shell: pwsh
+        run: dotnet run --project .\Tests\UpdateCenter.SmokeTests --configuration Release --no-build --no-restore -- --r3-b1
 
       - name: Run the published-client and candidate migration checks
         run: .\Tests\Verify-ReleaseMigration.ps1 -CandidateDirectory '_output\rc-artifacts'

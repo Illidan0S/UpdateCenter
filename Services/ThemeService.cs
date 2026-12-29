@@ -33,6 +33,8 @@ public static class ThemeService
             SetBrush("AccentSoftBorderBrush", "#3B4272");
             SetBrush("DangerSoftBrush", "#45232C");
             SetBrush("WarningSoftBrush", "#493722");
+            SetBrush("ReviewWarningTextBrush", "#FFBF69");
+            SetBrush("ReviewPowerTextBrush", "#FFB9C3");
         }
         else
         {
@@ -54,6 +56,8 @@ public static class ThemeService
             SetBrush("AccentSoftBorderBrush", "#D8DAFF");
             SetBrush("DangerSoftBrush", "#FDE7EA");
             SetBrush("WarningSoftBrush", "#FFF2DD");
+            SetBrush("ReviewWarningTextBrush", "#884109");
+            SetBrush("ReviewPowerTextBrush", "#931522");
         }
     }
 

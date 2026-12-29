@@ -77,6 +77,7 @@ public partial class MainWindow : Window
         SizeChanged += MainWindow_SizeChanged;
         Closed += (_, _) =>
         {
+            _viewModel.CancelInstallerInspection();
             CloseUpdateStatus();
             _hardwareTimer.Stop();
             CloseHistoryDetail();
@@ -238,6 +239,8 @@ public partial class MainWindow : Window
     }
 
     private void CancelScan_Click(object sender, RoutedEventArgs e) => _viewModel.CancelScan();
+
+    private void CancelInspection_Click(object sender, RoutedEventArgs e) => _viewModel.CancelInstallerInspection();
 
     private async void NetworkDiscover_Click(object sender, RoutedEventArgs e)
     {
@@ -722,6 +725,23 @@ public partial class MainWindow : Window
         Resources["DetailsLinkText"] = LocalizationService.Text("Dettagli", "Details");
         Resources["OperationsReleaseNotesText"] = LocalizationService.Text("Novità", "What’s new");
         Resources["OperationsChooseCopyText"] = LocalizationService.Text("Scegli copia", "Choose copy");
+        Resources["OperationsCopiesGroup"] = LocalizationService.Text("Più installazioni", "Multiple installations");
+        Resources["OperationsManageCopiesText"] = LocalizationService.Text("Gestisci copie", "Manage copies");
+        Resources["OperationsCopiesHelp"] = LocalizationService.Text("Verifica le copie e le opzioni di disinstallazione.", "Review copies and uninstall options.");
+        Resources["OperationsRemovalHint"] = LocalizationService.Text("Possibile rimozione", "May uninstall first");
+        Resources["OperationsRecheckWinGetText"] = LocalizationService.Text("Ricontrolla", "Check again");
+        Resources["OperationsRecheckWinGetHelp"] = LocalizationService.Text(
+            "Ricontrolla le copie installate e l’aggiornamento offerto da WinGet. Non installa nulla e conserva le altre selezioni.",
+            "Recheck installed copies and the update offered by WinGet. Nothing is installed and your other selections are kept.");
+        Resources["OperationsInspectInstallerText"] = LocalizationService.Text("Verifica MSI", "Check MSI");
+        Resources["OperationsInspectInstallerHelp"] = LocalizationService.Text(
+            "Verifica il pacchetto prima di decidere se installarlo. Download fino a 384 MiB.",
+            "Check the package before deciding whether to install it. Downloads up to 384 MiB.");
+        Resources["OperationsInspectPackagesText"] = LocalizationService.Text("Verifica pacchetti", "Check packages");
+        Resources["OperationsInspectPackagesHelp"] = LocalizationService.Text(
+            "Verifica i due pacchetti firmati senza eseguirli. Download facoltativo fino a 64 MiB in totale.",
+            "Check both signed packages without running them. Optional download of up to 64 MiB in total.");
+        Resources["OperationsCancelInspectionText"] = LocalizationService.Text("Annulla verifica", "Cancel check");
         Resources["OperationsReleaseNotesLabel"] = LocalizationService.Text("Novità della versione", "Release notes");
         // DataTemplate contents are deliberately excluded from the static localization cache.
         // Local dynamic resources update realized and recycled rows without walking the visual tree.

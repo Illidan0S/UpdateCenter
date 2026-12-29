@@ -9,17 +9,17 @@ using UpdateCenter;
 using UpdateCenter.Models;
 using UpdateCenter.Services;
 
-internal static class UnifiedConsentUiTests
+internal static partial class UnifiedConsentUiTests
 {
-    internal static void Run(bool labelsOnly = false)
+    internal static void Run(bool labelsOnly = false, bool reviewOnly = false)
     {
         Exception? error = null;
-        var thread = new Thread(() => { try { Verify(labelsOnly); } catch (Exception ex) { error = ex; } });
+        var thread = new Thread(() => { try { Verify(labelsOnly, reviewOnly); } catch (Exception ex) { error = ex; } });
         thread.SetApartmentState(ApartmentState.STA); thread.Start(); thread.Join();
         if (error is not null) throw new Exception("Unified consent WPF QA", error);
     }
 
-    private static void Verify(bool labelsOnly)
+    private static void Verify(bool labelsOnly, bool reviewOnly)
     {
         if (!labelsOnly) JsonStorage.SaveSettings(new AppSettings { ScanAtStartup = false, CheckAppUpdatesAutomatically = false });
         var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
@@ -29,6 +29,7 @@ internal static class UnifiedConsentUiTests
         System.Xml.Linq.XNamespace ns = "http://schemas.microsoft.com/winfx/2006/xaml/presentation";
         app.Resources = (ResourceDictionary)System.Windows.Markup.XamlReader.Parse(new System.Xml.Linq.XElement(ns + "ResourceDictionary",
             root.Attributes().Where(x => x.IsNamespaceDeclaration), root.Element(ns + "Application.Resources")!.Nodes()).ToString());
+        if (reviewOnly) { VerifyReviewWindow(source.FullName); app.Shutdown(); return; }
         CheckRemovalConsentLabels();
         if (labelsOnly) { app.Shutdown(); return; }
         var output = Path.Combine(source.FullName, "_output", "simple-summary-20261109", "qa");
@@ -63,6 +64,14 @@ internal static class UnifiedConsentUiTests
                     Check(row.HasWarning == (scenario == "risk"), "Generic risk shown for ordinary update or concrete risk lost");
                     if (scenario == "risk") Check(row.Warning.Contains(LocalizationService.Text("Riavvio necessario", "Restart required")) &&
                         row.Warning.Contains(LocalizationService.Text("rimossa", "removed")), "Removal/restart warning missing");
+                    if (scenario == "risk")
+                    {
+                        var warning = VisualQaSafety.Nodes(grid).OfType<TextBlock>().Single(t => t.Text == row.Warning);
+                        var text = Luminance((SolidColorBrush)warning.Foreground);
+                        var background = Luminance((SolidColorBrush)w.FindResource("SurfaceBrush"));
+                        Check(warning.IsVisible && (Math.Max(text, background) + .05) / (Math.Min(text, background) + .05) >= 4.5,
+                            "Insufficient removal warning contrast");
+                    }
                     var bounds = confirm.TransformToAncestor(w).TransformBounds(new Rect(confirm.RenderSize));
                     Check(bounds.Bottom <= w.ActualHeight && bounds.Right <= w.ActualWidth, "Confirm button clipped");
                     var visibleText = string.Join(" ", VisualQaSafety.Nodes(w).OfType<TextBlock>().Select(text => text.Text));
@@ -246,6 +255,8 @@ internal static class UnifiedConsentUiTests
         var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));
         using var stream = File.Create(path); encoder.Save(stream);
     }
+    private static double Luminance(SolidColorBrush brush) =>
+        .2126 * brush.Color.ScR + .7152 * brush.Color.ScG + .0722 * brush.Color.ScB;
     private static void Check(bool value, string message) => UnifiedConsentTests.Check(value, message);
     private static void ExpectBlocked(Action action)
     {

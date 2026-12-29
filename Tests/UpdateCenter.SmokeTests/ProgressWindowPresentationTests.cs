@@ -1,6 +1,5 @@
 using System.Reflection;
 using System.Runtime.InteropServices;
-using System.Text;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Automation.Peers;
@@ -118,11 +117,13 @@ internal static class ProgressWindowPresentationTests
             processed.Id = items[0].Id;
             processed.Kind = items[0].Kind.ToString();
             status.Results.Add(processed);
+            Require(pause.CheckBoundary() == PauseDecision.Paused, "Pause boundary not confirmed");
             vm.ApplyInstallationProgress(items, status);
             Require(!progress.IsVisible && vm.IsUpdatePaused && Find<ProgressBar>(progress, "InstallationProgressBar").Value == 50,
                 "Hidden dialog dropped the batch notification");
             Invoke(recall);
             Invoke(pauseButton);
+            Require(pause.CheckBoundary() == PauseDecision.Resumed, "Resume boundary not consumed");
             vm.ApplyInstallationProgress(items, new UpdateRunStatus { State = "Running", Total = 2, CurrentIndex = 1 });
             Require(!pause.IsPauseRequested && !vm.IsUpdatePaused && !vm.IsUpdatePauseRequested, "Resume did not reach the batch");
 
@@ -177,39 +178,18 @@ internal static class ProgressWindowPresentationTests
 
     private static void VerifyManualNotice(UpdateProgressWindow progress, UpdateItem item)
     {
-        var ownerHandle = new WindowInteropHelper(progress).Handle;
-        var thread = GetCurrentThreadId();
         var title = LocalizationService.Text("Chiudi manualmente l'app", "Close the app manually");
-        bool ownedAndVisible = false;
-        var dismiss = Task.Run(() =>
+        var ownedAndVisible = false;
+        progress.Dispatcher.BeginInvoke(DispatcherPriority.ApplicationIdle, new Action(() =>
         {
-            var deadline = Environment.TickCount64 + 5000;
-            while (Environment.TickCount64 < deadline)
-            {
-                bool found = false;
-                EnumThreadWindows(thread, (dialog, _) =>
-                {
-                    var name = new StringBuilder(64);
-                    GetClassName(dialog, name, name.Capacity);
-                    if (name.ToString() != "#32770" || !IsWindowVisible(dialog)) return true;
-                    GetWindowText(dialog, name, name.Capacity);
-                    if (name.ToString() != title) return true;
-                    // On Windows the single OK button can use IDCANCEL so Esc also dismisses it.
-                    var ok = GetDlgItem(dialog, 1);
-                    if (ok == 0) ok = GetDlgItem(dialog, 2);
-                    if (ok == 0 || !IsWindowVisible(ok)) return true;
-                    ownedAndVisible = GetWindow(dialog, 4) == ownerHandle && IsWindowVisible(ownerHandle);
-                    found = PostMessage(ok, 0xF5, 0, 0); // BM_CLICK
-                    return false;
-                }, 0);
-                if (found) return;
-                Thread.Sleep(15);
-            }
-            throw new TimeoutException("The manual-close notice was not observed");
-        });
+            var prompt = Application.Current.Windows.OfType<DecisionDialog>().Single();
+            ownedAndVisible = prompt.Owner == progress && progress.IsVisible && prompt.IsVisible &&
+                AutomationProperties.GetName(prompt) == title && AutomationProperties.GetHelpText(prompt) == "QA" &&
+                !Find<Button>(prompt, "AcceptButton").IsVisible;
+            Invoke(Find<Button>(prompt, "DismissButton"));
+        }));
         new WpfWinGetProcessRecoveryPrompt(progress).ShowManualCloseRequired(item, "QA");
-        dismiss.GetAwaiter().GetResult();
-        Require(ownedAndVisible, "Manual-close notice did not have a visible progress owner");
+        Require(ownedAndVisible, "Manual-close notice did not have a visible progress owner or the expected text");
     }
 
     private static Point Center(FrameworkElement control) =>
@@ -285,13 +265,5 @@ internal static class ProgressWindowPresentationTests
     [DllImport("user32.dll")] private static extern bool SetCursorPos(int x, int y);
     [DllImport("user32.dll")] private static extern nint WindowFromPoint(NativePoint p);
     [DllImport("user32.dll")] private static extern nint SendMessage(nint hwnd, uint message, nint wParam, nint lParam);
-    private delegate bool EnumWindow(nint handle, nint context);
-    [DllImport("user32.dll")] private static extern bool EnumThreadWindows(uint thread, EnumWindow callback, nint context);
-    [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(nint hwnd, StringBuilder name, int capacity);
-    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(nint hwnd, StringBuilder name, int capacity);
-    [DllImport("user32.dll")] private static extern nint GetDlgItem(nint hwnd, int id);
-    [DllImport("user32.dll")] private static extern nint GetWindow(nint hwnd, uint command);
-    [DllImport("user32.dll")] private static extern bool PostMessage(nint hwnd, uint message, nint wParam, nint lParam);
     [DllImport("user32.dll")] private static extern void mouse_event(uint flags, uint x, uint y, uint data, nuint info);
 }

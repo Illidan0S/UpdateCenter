@@ -9,6 +9,7 @@ public partial class AgentFingerprintWindow : Window
     private AgentFingerprintWindow(string endpoint)
     {
         InitializeComponent();
+        DialogPlacement.Attach(this);
         MainWindow.UpdateSettingsCardTheme(this, "HardwareNetwork");
         EndpointText.Text = endpoint;
         LocalizationService.ApplyTo(this);

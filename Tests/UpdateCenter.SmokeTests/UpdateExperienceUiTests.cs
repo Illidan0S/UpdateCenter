@@ -60,6 +60,7 @@ internal static class UpdateExperienceUiTests
             Pump();
             Check(Visuals<TextBox>(panel).Single().Text.Contains("Second content"), "Late request overwrote current item");
             panel.Visibility = Visibility.Collapsed;
+            var captures = Directory.CreateDirectory(Path.Combine(rootPath.FullName, "_output", "ux-20261109"));
             foreach (var language in new[] { "it", "en" })
             foreach (var theme in new[] { "Chiaro", "Scuro" })
             {
@@ -76,7 +77,7 @@ internal static class UpdateExperienceUiTests
                 Check(!items[499].IsSelected, "Opening notes changed selection");
                 var bitmap = new RenderTargetBitmap((int)window.ActualWidth, (int)window.ActualHeight, 96, 96, PixelFormats.Pbgra32); bitmap.Render(window);
                 var encoder = new PngBitmapEncoder(); encoder.Frames.Add(BitmapFrame.Create(bitmap));
-                using (var file = File.Create(Path.Combine(rootPath.FullName, "_output", "ux-20261109", $"notes-{language}-{theme}.png"))) encoder.Save(file);
+                using (var file = File.Create(Path.Combine(captures.FullName, $"notes-{language}-{theme}.png"))) encoder.Save(file);
                 panel.Dismiss(); panel.OpenAsync(items[0], anchor).GetAwaiter().GetResult(); window.UpdateLayout();
                 Pump();
                 Check(panel.Visibility == Visibility.Visible, "Old close animation hid reopened notes");
@@ -88,7 +89,14 @@ internal static class UpdateExperienceUiTests
             host.Show(); host.UpdateLayout(); Pump();
             var indicator = (System.Windows.Shapes.Rectangle)bar.Template.FindName("IndeterminateIndicator", bar);
             Check(indicator.HasAnimatedProperties, "Enabled indeterminate activity pulse missing");
-            bar.Tag = false; Pump();
+            // Removing a storyboard takes effect on a WPF timing tick. Keep the
+            // render loop active for the same interval and require a real frame.
+            int rendered = 0;
+            void CountFrame(object? sender, EventArgs e) => rendered++;
+            CompositionTarget.Rendering += CountFrame;
+            try { bar.Tag = false; Pump(); }
+            finally { CompositionTarget.Rendering -= CountFrame; }
+            Check(rendered > 0, "No WPF frame rendered after disabling motion");
             Check(!indicator.HasAnimatedProperties, "Reduced-motion pulse still running");
             host.Close();
         }

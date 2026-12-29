@@ -1,0 +1,18 @@
+InstallerType: inno
+ManifestType: merged
+ManifestVersion: 1.28.0
+PackageIdentifier: CrystalDewWorld.CrystalDiskMark
+PackageVersion: 9.0.4
+ReleaseDate: 2026-12-24
+Scope: machine
+UpgradeBehavior: install
+Installers:
+- Architecture: x86
+  InstallerSha256: D20B900F98C1EBC3F252A3587EB8635AAF73DB789069BBBDF10F0988E6878F93
+  InstallerUrl: https://sourceforge.net/projects/crystaldiskmark/files/9.0.4/CrystalDiskMark9_0_4.exe/download
+- Architecture: x64
+  InstallerSha256: D20B900F98C1EBC3F252A3587EB8635AAF73DB789069BBBDF10F0988E6878F93
+  InstallerUrl: https://sourceforge.net/projects/crystaldiskmark/files/9.0.4/CrystalDiskMark9_0_4.exe/download
+- Architecture: arm64
+  InstallerSha256: D20B900F98C1EBC3F252A3587EB8635AAF73DB789069BBBDF10F0988E6878F93
+  InstallerUrl: https://sourceforge.net/projects/crystaldiskmark/files/9.0.4/CrystalDiskMark9_0_4.exe/download

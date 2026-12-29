@@ -49,6 +49,8 @@ internal static class LegacyPortable202Tests
         AppPaths.EnsureCreated();
         var install = Directory.CreateDirectory(Path.Combine(AppPaths.DataDirectory, "Portable with spaces")).FullName;
         var target = Path.Combine(install, Path.GetFileName(source));
+        var destination = PortableUpdateName.Destination(target, Version);
+        var renamed = destination != target;
         var staged = Path.Combine(AppPaths.UpdatesDirectory, Portable);
         var originalHash = Digest(source);
         var incomingHash = Digest(candidate);
@@ -62,7 +64,7 @@ internal static class LegacyPortable202Tests
                 AppUpdateService.ApplyPortableUpdate(path, pid, version, updater, releases,
                     (installed, backup, downloaded, selected) =>
                     {
-                        if (installed != target || backup != target + ".update-backup" || downloaded != staged ||
+                        if (installed != destination || backup != destination + ".update-backup" || renamed && File.Exists(target) || downloaded != staged ||
                             selected != Version || Digest(installed) != incomingHash || Digest(backup) != originalHash)
                             throw new InvalidOperationException("Wrong replacement files or startup arguments.");
                         confirmed++;
@@ -82,17 +84,20 @@ internal static class LegacyPortable202Tests
             Console.WriteLine("PASS LegacyRejectsWrongStagingTargetParentAndVersion");
             fixture.Failure = "missing marker";
             if (Apply(target, staged, exitedPid, Version) == 0 || confirmed != 0 || relaunched != 1 ||
-                Digest(target) != originalHash || File.Exists(target + ".update-backup"))
+                Digest(target) != originalHash || File.Exists(target + ".update-backup") || renamed && File.Exists(destination) ||
+                File.Exists(destination + ".update-backup"))
                 throw new InvalidOperationException("Withdrawal after the legacy client closed stranded the verified original.");
             Console.WriteLine("PASS WithdrawnAuthorizationRetainsAndRelaunchesExactLegacySource");
             fixture.Failure = null;
             if (Apply(target, staged, exitedPid, Version) == 0 || confirmed != 1 || relaunched != 2 ||
-                Digest(target) != originalHash || File.Exists(target + ".update-backup"))
+                Digest(target) != originalHash || File.Exists(target + ".update-backup") || renamed && File.Exists(destination) ||
+                File.Exists(destination + ".update-backup"))
                 throw new InvalidOperationException("Failed startup did not restore and relaunch the exact original.");
             Console.WriteLine("PASS LegacyRestoresAndRelaunchesAfterUnconfirmedStartup");
             shouldFail = false;
             if (Apply(target, staged, exitedPid, Version) != 0 || confirmed != 2 || relaunched != 2 ||
-                Digest(target) != incomingHash || File.Exists(target + ".update-backup"))
+                renamed && File.Exists(target) || Digest(destination) != incomingHash || File.Exists(target + ".update-backup") ||
+                File.Exists(destination + ".update-backup"))
                 throw new InvalidOperationException("Confirmed startup did not commit the exact candidate.");
             Console.WriteLine("PASS LegacyCommitsOnlyAfterStartupConfirmation");
         }

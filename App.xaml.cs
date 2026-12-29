@@ -5,6 +5,8 @@ namespace UpdateCenter;
 
 public partial class App : System.Windows.Application
 {
+    internal static bool NextUpdateStarted { get; set; }
+
     protected override void OnStartup(StartupEventArgs e)
     {
         if (e.Args.Length > 0 && e.Args[0] == PortableSourceUpdate.Mode)
@@ -135,6 +137,19 @@ public partial class App : System.Windows.Application
                 {
                     await PortableUpdateStartup.SignalWindowRenderedAsync(e.Args[4], supervisorId);
                     AppPaths.UpdateStartupPending = false;
+                    // The previous release may have updated a versioned Portable
+                    // in place. Only this authenticated startup can arm the fix.
+                    try
+                    {
+                        if (Environment.ProcessPath is { } current &&
+                            await Task.Run(() => PortableUpdateName.AfterCommit(current,
+                                AppUpdateService.GetInstalledVersion().ToString(), e.Args[2])) is { } finish)
+                            Exit += (_, exit) =>
+                            {
+                                if (exit.ApplicationExitCode == 0 && !NextUpdateStarted) finish();
+                            };
+                    }
+                    catch (Exception ex) { LogService.Write("Nome del Portable invariato.", ex); }
                     mainWindow.IsEnabled = true;
                     updateStartup!.SetResult();
                 }

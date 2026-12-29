@@ -98,11 +98,21 @@ public static class SessionUpdateBridge
         return updates;
     }
 
+    internal static bool RequiresLocalUser(UpdateItem item) =>
+        item.WinGetBinding?.VersionedNsis is not null ||
+        item.WinGetBinding?.BurnChain is not null ||
+        item.WinGetBinding?.CompanionMsi is not null || item.WinGetBinding?.UserMsi is not null ||
+        WinGetScopeGuard.MachineInnoDirectory(item.Id, item.WinGetBinding) is not null ||
+        item.Id == "Microsoft.GameInput" && item.WinGetBinding?.MsiMajorUpgrade is not null ||
+        item.WinGetBinding is { UseNullsoftScopeSwitch: true, IsAlternative: false } ||
+        item.WinGetBinding?.PythonBurnTransition is { ProviderKey: "CPython-3.12" };
+
     private static bool Valid(UpdateItem item)
     {
         if (item.PackageOperation != PackageOperations.Upgrade ||
             item.WinGetBinding is null && item.WinGetVerification is null && item.UnboundIdentitySha256 is null ||
             item.UnboundManifestSha256 is { } hash && (hash.Length != 64 || !hash.All(Uri.IsHexDigit)) ||
+            RequiresLocalUser(item) ||
             item.WinGetBinding is { CopySelection: not null } or { Portable: not null } or { IsAlternative: true }
                 or { InstallerType: "msix" } or { Safety: "RemovesPreviousVersion" }) return false;
         try

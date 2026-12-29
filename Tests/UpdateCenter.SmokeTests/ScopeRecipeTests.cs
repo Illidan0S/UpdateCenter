@@ -10,7 +10,216 @@ internal static class ScopeRecipeTests
         RunCasesAsync([ExactCopyAndContext, RegisteredExeWithMsiAlternative, WrongCopyOrScope, AmbiguousRecipe,
             TechnologyCannotChange, FrozenConsent, DriftBeforeDispatch, DowngradeAndOpaqueVersion,
             BlockedWithoutDispatch, CancelledBeforeDispatch, PostInstallContinuity, PortableDependenciesStayWithPortable,
-            UnboundRemovalRequiresUnchangedConsent, AlternativeRequiresMatchingRegisteredCopy]);
+            UnboundRemovalRequiresUnchangedConsent, AlternativeRequiresMatchingRegisteredCopy, ArduinoUserUpgrade,
+            MachineInnoTests.GitMachine, MachineInnoTests.CrystalDiskMark9, VersionedNsisTests.SignedMachineReplacement,
+            CompanionMsiTests.LinkedPackages, UserMsiTests.PersonalInstallations, BurnChainTests.LinkedBurnChains,
+            RecheckBlockedOffer]);
+
+    private static Task RecheckBlockedOffer() => RecheckBlockedOffer(false);
+
+    internal static async Task RecheckBlockedOffer(bool exerciseViewModel)
+    {
+        var fixture = new Fixture();
+        UpdateItem Blocked()
+        {
+            var item = fixture.Item();
+            item.CanInstall = false;
+            item.WinGetClientVersion = WinGetScopeGuard.ReviewedClient;
+            return item;
+        }
+        static string Row(string name, string id, string current, string target, string source) =>
+            $"{name,-28}{id,-29}{current,-16}{target,-17}{source}\n";
+        var header = Row("Name", "Id", "Version", "Available", "Source") + new string('-', 102) + "\n";
+        var offer = Row("Fixture", "Fixture.Tool", "1.0", "2.0", "winget");
+        var more = Row("Other", "Other.Tool", "1.0", "3.0", "winget");
+        var table = header + offer + more;
+        var pinned = false;
+        var partial = false;
+        var changed = false;
+        var badSource = false;
+        var reads = 0;
+        var inventory = header + offer + more;
+        const string official = """
+            {"Name":"winget","Type":"Microsoft.PreIndexed.Package","Identifier":"Microsoft.Winget.Source_8wekyb3d8bbwe","Data":"Microsoft.Winget.Source_8wekyb3d8bbwe","Arg":"https://cdn.winget.microsoft.com/cache","TrustLevel":["StoreOrigin","Trusted"]}
+            """;
+        Task<ProcessResult> Read(IReadOnlyList<string> args, CancellationToken token, TimeSpan timeout)
+        {
+            token.ThrowIfCancellationRequested();
+            reads++;
+            return Task.FromResult(args switch
+            {
+                ["--version"] => new ProcessResult(0, changed ? "v1.30.310" : WinGetScopeGuard.ReviewedClient, ""),
+                ["source", "export", ..] => new ProcessResult(0, badSource ? "{}" : official, ""),
+                ["upgrade", "--disable-interactivity", "--nowarn"] => new ProcessResult(partial ? 1 : 0, table, ""),
+                ["list", "--disable-interactivity", "--nowarn"] => new ProcessResult(0, inventory, ""),
+                ["pin", "list", ..] => new ProcessResult(0, pinned ? "unreadable" : "There are no pins configured.", ""),
+                _ => throw new Exception("Unexpected recheck command " + string.Join(" ", args))
+            });
+        }
+        var safety = new WinGetManifestSafetyService((id, _, _) =>
+        {
+            Check(id == "Fixture.Tool", "Another product was inspected");
+            return Task.FromResult(new WinGetManifestSafetyService.ManifestInspection(
+                WinGetManifestSafetyService.ParseUpgradeSafety(fixture.Manifest), 0,
+                WinGetManifestSafetyService.ParseInstallerScope(fixture.Manifest), fixture.Manifest));
+        }, _ => fixture.Guard(), (_, _) => "machine", "x64", () => false);
+        var service = new WinGetService(Read, safety);
+        var old = Blocked();
+        Task<UpdateItem?> Run() => service.RecheckAsync(old, true, default);
+        Check(old.CanRecheckWinGet && !JsonSerializer.Serialize(old).Contains("CanRecheckWinGet"), "Recheck eligibility or persistence");
+        var current = await Run();
+        Check(current is { CanInstall: true, IsSelected: false, WinGetBinding: not null, CanRecheckWinGet: false }
+            && old.CanRecheckWinGet && !old.IsSelected && old.WinGetBinding is null, "Recheck did not produce an independent unselected plan");
+        table = header + offer + Row("Fixture", "Fixture.Tool", "1.0", "3.0", "winget");
+        Check(await Run() is null, "Conflicting target admitted");
+        table = header + more;
+        Check(await Run() is null, "Missing offer treated as success");
+        table = header + offer;
+        partial = true; Check(await Run() is null, "Partial scan admitted"); partial = false;
+        changed = true; Check(await Run() is null, "Changed WinGet admitted"); changed = false;
+        badSource = true; Check(await Run() is null, "Source drift admitted"); badSource = false;
+        pinned = true; Check(await Run() is null, "Unverifiable pin admitted"); pinned = false;
+        inventory = header + more; Check(await Run() is null, "Missing installation admitted");
+        inventory = header + offer;
+        old.CopyChoices = [new("Fixture", "1.0", "user", "x64", @"ARP\User\X64\Different", "Blocked")];
+        Check(await Run() is null, "Unrelated installation admitted");
+        old.CopyChoices = [];
+        old.WinGetBinding = current!.WinGetBinding! with { LocalId = @"ARP\Machine\X64\Different" };
+        Check(await Run() is null, "A new local identity silently replaced an existing binding");
+        old.WinGetBinding = null;
+        var count = reads;
+        using var cts = new CancellationTokenSource();
+        cts.Cancel();
+        try { await service.RecheckAsync(old, true, cts.Token); throw new Exception("Cancellation ignored"); }
+        catch (OperationCanceledException) { }
+        old.CanInstall = true;
+        Check(await Run() is null && reads == count && fixture.Commands.Count == 0, "Ineligible check or installer reached");
+        if (!exerciseViewModel) return;
+        var vm = new UpdateCenter.ViewModels.MainViewModel(null!);
+        var other = new UpdateItem { Id = "Other.Tool", Name = "Other", Kind = UpdateKind.Software,
+            InstalledVersion = "1.0", AvailableVersion = "3.0", Source = "winget", IsSelected = true };
+        var row = Blocked();
+        vm.Updates.Add(other);
+        vm.Updates.Add(row);
+        var pause = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        async Task<ProcessResult> Slow(IReadOnlyList<string> args, CancellationToken token, TimeSpan timeout)
+        {
+            pause.TrySetResult(true);
+            await Task.Delay(TimeSpan.FromSeconds(15), token);
+            throw new Exception("Cancellation failed");
+        }
+        var wait = vm.RecheckWinGetAsync(row, new WinGetService(Slow, safety));
+        await pause.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Check(vm.IsBusy && vm.IsInspectingInstaller && !vm.CanUpdate, "Busy check did not lock updates");
+        vm.CancelInstallerInspection();
+        await wait;
+        Check(!vm.IsBusy && !vm.IsInspectingInstaller && row == vm.Updates[1] && other.IsSelected, "Cancelled row changed");
+        var resume = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        async Task<ProcessResult> Hold(IReadOnlyList<string> args, CancellationToken token, TimeSpan timeout)
+        {
+            await resume.Task.WaitAsync(token);
+            return await Read(args, token, timeout);
+        }
+        var observation = vm.RecheckWinGetAsync(row, new WinGetService(Hold, safety));
+        row.WinGetClientVersion = "v1.30.310";
+        resume.SetResult(true);
+        await observation;
+        Check(row == vm.Updates[1] && !row.CanInstall, "Expired result was applied");
+        row.WinGetClientVersion = WinGetScopeGuard.ReviewedClient;
+        await vm.RecheckWinGetAsync(row, service);
+        Check(!vm.IsBusy && vm.Updates.Count == 2 && vm.Updates[0] == other && other.IsSelected &&
+            vm.Updates[1] is { CanInstall: true, IsSelected: false } && vm.SelectedCount == 1, "Recheck lost another selection");
+    }
+
+    private static async Task ArduinoUserUpgrade()
+    {
+        const string id = "ArduinoSA.IDE.stable";
+        const string key = "459fc68c-eb53-59f8-8957-9913bc627af3";
+        const string local = @"ARP\User\X64\" + key;
+        const string url = "https://github.com/arduino/arduino-ide/releases/download/2.3.11/arduino-ide_2.3.11_Windows_64bit.exe";
+        string hash = new('A', 64);
+        string manifest = $"""
+            PackageIdentifier: {id}
+            PackageVersion: 2.3.11
+            UpgradeBehavior: install
+            Installers:
+            - Architecture: x64
+              InstallerType: zip
+              NestedInstallerType: portable
+            - AppsAndFeaturesEntries:
+              - DisplayName: Arduino IDE 2.3.10
+                ProductCode: {key}
+              Architecture: x64
+              InstallerType: nullsoft
+              ProductCode: {key}
+              InstallerUrl: {url}
+              InstallerSha256: {hash}
+            - Architecture: x64
+              InstallerType: wix
+              Scope: machine
+            """;
+        var target = manifest;
+        string? arch = "x64";
+        var version = "2.3.8";
+        var company = "Arduino SA";
+        var item = new UpdateItem { Id = id, Name = "Arduino IDE 2.3.8", InstalledVersion = version,
+            AvailableVersion = "2.3.11", Source = "winget", Kind = UpdateKind.Software, WinGetClientVersion = WinGetScopeGuard.ReviewedClient };
+        Task<ProcessResult> Read(IReadOnlyList<string> args, CancellationToken ct, TimeSpan timeout)
+        {
+            ct.ThrowIfCancellationRequested();
+            return Task.FromResult(new ProcessResult(0, args[0] switch
+            {
+                "--version" => item.WinGetClientVersion,
+                "list" => $"Arduino IDE {version} [{id}]\nVersion: {version}\nLocal Identifier: {local}\nInstalled Scope: user\nInstaller Type: exe\n",
+                "show" when !args.Contains("--scope") => $"Found Arduino IDE [{id}]\nVersion: 2.3.11\nInstaller:\n  Installer Type: nullsoft\n  Installer Url: {url}\n  Installer SHA256: {hash}\n",
+                _ => throw new InvalidOperationException("Unexpected operation")
+            }, ""));
+        }
+        var guard = new WinGetScopeGuard(Read, (_, _, _) => Task.FromResult<string?>(target), () => Sid,
+            (_, _) => "user", "x64", isAdministrator: () => false, readDisplayVersion: _ => version,
+            readCopyEvidence: _ => new(version, ExecutablePath: @"C:\Apps\Arduino IDE\Arduino IDE.exe",
+                ProductName: "Arduino IDE", CompanyName: company, ProductVersion: version, ExecutableSha256: new string('B', 64)),
+            readCopyArchitecture: (_, _, _) => arch, arduinoRegistrationMatches: _ => true);
+        Task<WinGetScopeBinding?> Bind() => guard.PrepareAsync(item, target, default);
+        item.WinGetBinding = await Bind();
+        Check(item.WinGetBinding is { Scope: "user", InstallerType: "nullsoft", Architecture: "x64",
+            UseNullsoftScopeSwitch: true, CopyEvidence.UnspecifiedScope: true }, "Arduino user NSIS copy could not be pinned.");
+        var plan = ElevatedUpdateRunner.ToPlanItem(item);
+        Check(!HeadlessScanService.Map(item).CanInstall, "User NSIS must require local consent.");
+        var args = WinGetService.BuildOperationArguments(plan, true);
+        Check(!args.Contains("--scope") && args.Contains("/S /currentuser") && args.Contains("--override") &&
+            args.Contains("nullsoft") && args.Contains("x64"), "Missing fixed user NSIS options.");
+        Check(await guard.ValidateAsync(plan, default, args) is null && await guard.SingleDispatchStillCurrentAsync(plan, default),
+            "The same Arduino copy should pass all pre-dispatch checks.");
+        arch = "x86";
+        Check(await Bind() is null && await guard.ValidateAsync(plan) is not null &&
+            !await guard.SingleDispatchStillCurrentAsync(plan, default), "PE architecture changed.");
+        arch = null;
+        Check(await Bind() is null, "Architecture inferred from registry view.");
+        arch = "x64";
+        hash = new string('C', 64);
+        Check(await Bind() is null && await guard.ValidateAsync(plan) is not null, "Different catalog bytes were accepted.");
+        hash = new string('A', 64);
+        foreach (var invalid in new[] { manifest.Replace(key, "Other"), manifest.Replace("UpgradeBehavior: install", "UpgradeBehavior: deny"),
+            manifest.Replace("NestedInstallerType: portable", "NestedInstallerType: nullsoft"),
+            manifest.Replace("InstallerType: wix", "InstallerType: nullsoft"),
+            manifest.Replace("InstallerType: nullsoft", "InstallerType: nullsoft\n  InstallerSwitches:\n    Custom: /allusers") })
+        {
+            target = invalid;
+            Check(invalid != manifest && await Bind() is null, "Unsafe mixed installer recipe accepted.");
+        }
+        target = manifest[..manifest.LastIndexOf("- Architecture:", StringComparison.Ordinal)];
+        Check((await Bind())?.UseNullsoftScopeSwitch == true, "Missing MSI alternative bypassed the user constraint.");
+        arch = "x86";
+        Check(await Bind() is null, "Unspecified scope bypassed the executable check.");
+        arch = "x64";
+        target = manifest;
+        Check(!(await guard.VerifyAsync(plan)).Verified, "Original version reported as success.");
+        version = item.AvailableVersion;
+        Check((await guard.VerifyAsync(plan)).Verified, "Exact user copy was not confirmed.");
+        company = "Wrong publisher";
+        Check(!(await guard.VerifyAsync(plan)).Verified, "Replacement executable reported as success.");
+    }
 
     internal static Task RunM3Async() =>
         RunCasesAsync([DetailsPreserveApprovedCopy, DetailsRejectConflictingBinding,

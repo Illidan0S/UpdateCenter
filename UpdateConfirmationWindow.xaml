@@ -9,16 +9,22 @@
                 <RowDefinition Height="*" />
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
-            <Grid Margin="18,8,12,8" MouseLeftButtonDown="TitleBar_MouseLeftButtonDown" MinHeight="34">
+            <Grid x:Name="TitleBar" Background="{DynamicResource SurfaceAltBrush}" MouseLeftButtonDown="TitleBar_MouseLeftButtonDown" Loaded="TitleBar_Loaded" MinHeight="42">
                 <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="Auto" />
                     <ColumnDefinition Width="*" />
                     <ColumnDefinition Width="Auto" />
+                    <ColumnDefinition Width="Auto" />
                 </Grid.ColumnDefinitions>
-                <TextBlock Text="Riepilogo prima dell'installazione" FontSize="{DynamicResource FontSize16}" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap" Margin="0,0,14,0" />
-                <Button Content="×" Style="{DynamicResource DialogButton}" Width="36" Height="34" Padding="0" HorizontalAlignment="Right" VerticalAlignment="Center" Click="Cancel_Click" Grid.Column="1" AutomationProperties.Name="{DynamicResource DialogCloseText}" ToolTip="{DynamicResource DialogCloseText}" />
+                <Image Source="Assets/UpdateCenter.ico" Width="22" Height="22" Margin="16,0,10,0" />
+                <TextBlock x:Name="ReviewTitle" Grid.Column="1" Text="Riepilogo prima dell'installazione" FontSize="{DynamicResource FontSize14}" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap" />
+                <Button x:Name="MaximizeButton" Grid.Column="2" FontFamily="Segoe MDL2 Assets" Width="36" Height="32" Padding="0" Margin="0,0,4,0"
+                        Style="{DynamicResource DialogButton}" Click="Maximize_Click" AutomationProperties.Name="{Binding ToolTip, RelativeSource={RelativeSource Self}}" />
+                <Button Content="×" Style="{DynamicResource DialogButton}" Width="36" Height="32" Padding="0" Margin="0,0,10,0" Click="Cancel_Click" Grid.Column="3" AutomationProperties.Name="{DynamicResource DialogCloseText}" ToolTip="{DynamicResource DialogCloseText}" />
             </Grid>
-            <Grid x:Name="ReviewBody" Grid.Row="1" Margin="16,0,16,8" SizeChanged="ReviewSizeChanged">
+            <Grid x:Name="ReviewBody" Grid.Row="1" Margin="16,8" SizeChanged="ReviewSizeChanged">
                 <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="Auto" />
                     <RowDefinition Height="*" />
@@ -39,8 +45,33 @@
                         </TextBlock.Style>
                     </TextBlock>
                 </DockPanel>
-                <!-- Checks share the available height with the list only when they fit in full. -->
-                <ScrollViewer x:Name="ChecksViewport" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
+                <StackPanel x:Name="Alerts" Grid.Row="1" SizeChanged="ReviewSizeChanged">
+                    <Border x:Name="BatteryNotice" Visibility="Collapsed" Background="{DynamicResource DangerSoftBrush}" CornerRadius="8"
+                            Margin="0,0,0,8" Padding="14,8" AutomationProperties.LiveSetting="Assertive" AutomationProperties.Name="{Binding Text, ElementName=BatteryTitle}">
+                        <DockPanel TextElement.Foreground="{DynamicResource ReviewPowerTextBrush}">
+                            <Grid Width="38" Height="20" Margin="0,0,14,0" VerticalAlignment="Center">
+                                <Border BorderBrush="{DynamicResource ReviewPowerTextBrush}" BorderThickness="1.5" CornerRadius="3" Margin="0,0,4,0" />
+                                <Border Background="{DynamicResource ReviewPowerTextBrush}" Width="3" Height="8" CornerRadius="1" HorizontalAlignment="Right" />
+                                <Border x:Name="BatteryFill" HorizontalAlignment="Left" Background="{DynamicResource ReviewPowerTextBrush}" Margin="3" />
+                            </Grid>
+                            <StackPanel>
+                                <TextBlock x:Name="BatteryTitle" Foreground="{DynamicResource ReviewPowerTextBrush}" FontWeight="SemiBold" TextWrapping="Wrap" />
+                                <TextBlock x:Name="BatteryAdvice" Foreground="{DynamicResource ReviewPowerTextBrush}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                            </StackPanel>
+                        </DockPanel>
+                    </Border>
+                    <Border x:Name="RemovalNotice" Visibility="Collapsed" Background="{DynamicResource WarningSoftBrush}" CornerRadius="8" Margin="0,0,0,8" Padding="14,8">
+                        <DockPanel>
+                            <TextBlock Text="&#xE7BA;" FontFamily="Segoe MDL2 Assets" FontSize="20" Foreground="{DynamicResource ReviewWarningTextBrush}" Width="38" TextAlignment="Center" Margin="0,0,14,0" VerticalAlignment="Center" />
+                            <StackPanel>
+                                <TextBlock x:Name="RemovalTitle" Foreground="{DynamicResource ReviewWarningTextBrush}" TextWrapping="Wrap" />
+                                <TextBlock x:Name="RemovalAdvice" Foreground="{DynamicResource ReviewWarningTextBrush}" TextWrapping="Wrap" Margin="0,2,0,0" />
+                            </StackPanel>
+                        </DockPanel>
+                    </Border>
+                </StackPanel>
+                <!-- Keep the safety notices above both views. Only one viewport scrolls. -->
+                <ScrollViewer x:Name="ChecksViewport" Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled"
                               Padding="0" AutomationProperties.LabeledBy="{Binding ElementName=SummaryText}"
                               FocusVisualStyle="{StaticResource AppearanceKeyboardFocus}">
                     <StackPanel x:Name="ReviewSummary" VerticalAlignment="Top" SizeChanged="ReviewSizeChanged">
@@ -138,32 +169,65 @@
                         </Border>
                     </StackPanel>
                 </ScrollViewer>
-                <Border x:Name="ItemsGridBorder" Grid.Row="2" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="10" ClipToBounds="True">
+                <Border x:Name="ItemsGridBorder" Grid.Row="3" BorderBrush="{DynamicResource BorderBrush}" BorderThickness="1" CornerRadius="10" ClipToBounds="True">
                     <DataGrid x:Name="ItemsGrid" IsReadOnly="True" Style="{DynamicResource OperationsGrid}" MinRowHeight="42" CanUserResizeRows="False" VirtualizingPanel.ScrollUnit="Pixel" CanUserSortColumns="False" AutomationProperties.Name="{DynamicResource DialogItemsText}" EnableRowVirtualization="True" EnableColumnVirtualization="True" VirtualizingPanel.VirtualizationMode="Recycling" ScrollViewer.CanContentScroll="True">
                         <DataGrid.Resources>
+                            <BooleanToVisibilityConverter x:Key="ReviewVisible" />
                             <DataTemplate x:Key="InstallationProgramCell">
-                                <StackPanel>
-                                    <TextBlock Text="{Binding Name}" FontWeight="SemiBold" FontSize="{DynamicResource FontSize12}" TextWrapping="Wrap" />
+                                <DockPanel VerticalAlignment="Center">
+                                    <ToggleButton x:Name="RowToggle" IsChecked="{Binding DetailsOpen, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
+                                                  VerticalAlignment="Top" FocusVisualStyle="{StaticResource AppearanceKeyboardFocus}"
+                                                  ToolTip="{Binding DetailsLabel}" AutomationProperties.Name="{Binding DetailsLabel}"
+                                                  AutomationProperties.HelpText="{Binding PermissionLabel}" Margin="0,0,6,0" Cursor="Hand">
+                                        <ToggleButton.Template>
+                                            <ControlTemplate TargetType="ToggleButton">
+                                                <Border x:Name="Target" Width="24" Height="24" CornerRadius="4" Background="Transparent">
+                                                    <Path x:Name="Arrow" Data="M0,0 L5,5 0,10" Stroke="{DynamicResource TextBrush}" StrokeThickness="1.5"
+                                                          VerticalAlignment="Center" HorizontalAlignment="Center" RenderTransformOrigin="0.5,0.5" />
+                                                </Border>
+                                                <ControlTemplate.Triggers>
+                                                    <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Target" Property="Background" Value="{DynamicResource AccentSoftBrush}" /></Trigger>
+                                                    <Trigger Property="IsChecked" Value="True"><Setter TargetName="Arrow" Property="RenderTransform"><Setter.Value><RotateTransform Angle="90" /></Setter.Value></Setter></Trigger>
+                                                </ControlTemplate.Triggers>
+                                            </ControlTemplate>
+                                        </ToggleButton.Template>
+                                    </ToggleButton>
+                                    <StackPanel VerticalAlignment="Center">
                                     <WrapPanel>
+                                        <TextBlock Text="{Binding Name}" VerticalAlignment="Center" Margin="0,2,8,2" FontWeight="SemiBold" FontSize="{DynamicResource FontSize13}" TextWrapping="Wrap" />
+                                        <Border Background="{DynamicResource WarningSoftBrush}" Padding="6,2" CornerRadius="4" Margin="0,1"
+                                                Visibility="{Binding RemovalPlanned, Converter={StaticResource ReviewVisible}}">
+                                            <TextBlock Text="{Binding RemovalLabel}" Foreground="{DynamicResource ReviewWarningTextBrush}" FontWeight="SemiBold" FontSize="{DynamicResource FontSize11}" TextWrapping="Wrap" />
+                                        </Border>
+                                    </WrapPanel>
+                                    <WrapPanel x:Name="RowDetails" Visibility="{Binding IsChecked, ElementName=RowToggle, Converter={StaticResource ReviewVisible}}" Margin="0,3,0,2">
                                         <TextBlock Text="{Binding SourceLabel}" Foreground="{DynamicResource MutedTextBrush}"
                                                    FontSize="{DynamicResource FontSize11}" Margin="0,0,14,0" TextWrapping="Wrap" />
                                         <TextBlock Text="{Binding PermissionLabel}" Foreground="{DynamicResource MutedTextBrush}"
                                                    FontSize="{DynamicResource FontSize11}" TextWrapping="Wrap" />
                                     </WrapPanel>
-                                    <TextBlock Text="{Binding Warning}" Foreground="{DynamicResource WarningBrush}"
+                                    <TextBlock Text="{Binding Warning}" Foreground="{DynamicResource ReviewWarningTextBrush}"
                                                FontSize="{DynamicResource FontSize11}" Margin="0,3,0,0" TextWrapping="Wrap">
                                         <TextBlock.Style>
                                             <Style TargetType="TextBlock">
                                                 <Setter Property="Visibility" Value="Collapsed" />
                                                 <Style.Triggers>
-                                                    <DataTrigger Binding="{Binding HasWarning}" Value="True">
+                                                    <DataTrigger Binding="{Binding ShowInlineWarning}" Value="True">
                                                         <Setter Property="Visibility" Value="Visible" />
                                                     </DataTrigger>
+                                                    <MultiDataTrigger>
+                                                        <MultiDataTrigger.Conditions>
+                                                            <Condition Binding="{Binding HasWarning}" Value="True" />
+                                                            <Condition Binding="{Binding IsChecked, ElementName=RowToggle}" Value="True" />
+                                                        </MultiDataTrigger.Conditions>
+                                                        <Setter Property="Visibility" Value="Visible" />
+                                                    </MultiDataTrigger>
                                                 </Style.Triggers>
                                             </Style>
                                         </TextBlock.Style>
                                     </TextBlock>
-                                </StackPanel>
+                                    </StackPanel>
+                                </DockPanel>
                             </DataTemplate>
                             <Style x:Key="VersionText" TargetType="TextBlock" BasedOn="{StaticResource OperationsText}">
                                 <Setter Property="TextWrapping" Value="Wrap" />

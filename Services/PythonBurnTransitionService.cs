@@ -7,50 +7,64 @@ using UpdateCenter.Models;
 
 namespace UpdateCenter.Services;
 
-// A publisher-specific Burn transition, deliberately separate from B2's generic
-// same-LocalId rule. Reviewed CPython sources and manifest bytes are recorded in
-// _output/r3-b1-20261110/research. New release pairs require a recipe review.
+// Each approved CPython pair pins both installer manifests, the x64 product
+// codes and the Burn upgrade family. New release pairs require a recipe review.
 internal static class PythonBurnTransitionService
 {
-    internal const string PackageId = "Python.Python.3.13";
-    internal const string Provider = "CPython-3.13";
-    internal const string UpgradeCode = "{F96F59BD-3E48-5E4E-B1A4-6CAFADEFEAE8}";
     internal const string CustomArguments = "Include_launcher=0";
     private const string Publisher = "Python Software Foundation";
-    private const string OldManifest = "7FE6AAB138453720882711688FFB220F9FD81A42C56BFE7D4A10939E6DE052C2";
-    private const string TargetManifest = "58EBFF63FDD8E89A0F2CFE722C72E724F6C038FFC1AB2497620E4A5735650FAB";
-    // The signed-source projections have identical installer maps for all six variants.
-    // Each approved plan retains the digest of the exact representation it observed.
-    private const string NativeOldManifest = "DD7E5F0CC8E35321CEDF5AEFE4573C49EF171C3708D1DB41EA57DEB26A557957";
-    private const string NativeTargetManifest = "022B393C1C580541C8069A86ED7F19AF2C6ACFFF97CC13CE68F965F062730D2C";
+    private sealed record Transition(string Line, string Installed, string Target, string UpgradeCode,
+        string OldProduct, string TargetProduct, string[] OldDigests, string[] TargetDigests)
+    {
+        internal string Id => "Python.Python." + Line;
+        internal string Provider => "CPython-" + Line;
+    }
 
-    internal static bool IsCandidate(string id) => id == PackageId;
+    // See Fixtures/R3B1. For 3.12 only the projections verified against the
+    // WinGet V2 index are reviewed. Keep both existing representations for 3.13.
+    private static readonly Transition[] Reviewed =
+    [
+        new("3.12", "3.12.7", "3.12.10", "{114AEC44-152B-5746-952F-F20CE3CAB54A}",
+            "{e9b7c837-5066-4f10-851a-69179f987b18}", "{b6ce88eb-2ce3-4d91-8efc-425ae1f48caf}",
+            ["076731B9BBF5A6B5DB7D250F63977A64A2913FB7BF71991814F0F009E225BC70"],
+            ["8923FEBB35F33B9557E3E4870E212F19A289AF27A09C6C7D524EAA3BF06FBB47"]),
+        new("3.13", "3.13.15", "3.13.17", "{F96F59BD-3E48-5E4E-B1A4-6CAFADEFEAE8}",
+            "{bdda61aa-57d0-45c8-ae92-fa67d560e32f}", "{9b3415f5-afcc-46ea-9954-a8000df10f86}",
+            ["7FE6AAB138453720882711688FFB220F9FD81A42C56BFE7D4A10939E6DE052C2",
+             "DD7E5F0CC8E35321CEDF5AEFE4573C49EF171C3708D1DB41EA57DEB26A557957"],
+            ["58EBFF63FDD8E89A0F2CFE722C72E724F6C038FFC1AB2497620E4A5735650FAB",
+             "022B393C1C580541C8069A86ED7F19AF2C6ACFFF97CC13CE68F965F062730D2C"])
+    ];
+
+    private static Transition? Find(string id) => Reviewed.FirstOrDefault(x => x.Id == id);
+    internal static bool IsCandidate(string id) => Find(id) is not null;
 
     internal static (WinGetInstallerVariant Old, WinGetInstallerVariant Target)? Recipes(
         string id, string installed, string target, string oldManifest, string targetManifest)
     {
-        if (id != PackageId || installed != "3.13.15" || target != "3.13.17" ||
-            WinGetScopeGuard.Digest(oldManifest) is not (OldManifest or NativeOldManifest) ||
-            WinGetScopeGuard.Digest(targetManifest) is not (TargetManifest or NativeTargetManifest))
+        if (Find(id) is not { } pair || installed != pair.Installed || target != pair.Target ||
+            !pair.OldDigests.Contains(WinGetScopeGuard.Digest(oldManifest)) ||
+            !pair.TargetDigests.Contains(WinGetScopeGuard.Digest(targetManifest)))
             return null;
-        var old = Recipe(oldManifest, id, installed);
-        var next = Recipe(targetManifest, id, target);
+        var old = Recipe(oldManifest, pair, installed, pair.OldProduct);
+        var next = Recipe(targetManifest, pair, target, pair.TargetProduct);
         if (old is null || next is null || old.ProductCode == next.ProductCode ||
             old.MappingUpgradeCode != next.MappingUpgradeCode) return null;
         return (old, next);
     }
 
-    private static WinGetInstallerVariant? Recipe(string manifest, string id, string version)
+    private static WinGetInstallerVariant? Recipe(string manifest, Transition pair, string version, string product)
     {
         var parsed = WinGetInstallerMetadata.Parse(manifest);
-        if (parsed is null || parsed.Id != id || parsed.Version != version || parsed.Installers.Any(x => x.HasDependencies)) return null;
+        if (parsed is null || parsed.Id != pair.Id || parsed.Version != version || parsed.Installers.Any(x => x.HasDependencies)) return null;
         var recipes = parsed.Installers.Where(x => x.Scope == "user" && x.Architecture == "x64").ToArray();
         if (recipes.Length != 1) return null;
         var r = recipes[0];
         return r.Type == "burn" && r.Behavior == "install" && r.Elevation == "" && r.NestedType == "" &&
             r.Custom == "InstallAllUsers=0 PrependPath=1" && r.InstallLocation == "DefaultJustForMeTargetDir=<INSTALLPATH>" &&
-            r.MappingUpgradeCode == UpgradeCode && r.HasVersionMapping && r.MappingProductCode == "" &&
-            Guid.TryParseExact(r.ProductCode, "B", out _) && r.DisplayVersion.Length > 0 &&
+            r.MappingUpgradeCode == pair.UpgradeCode && r.HasVersionMapping && r.ProductCode == product &&
+            (pair.Line == "3.12" ? r.MappingProductCode == product && r.MappingDisplayName == $"Python {version} (64-bit)"
+                : r.MappingProductCode == "") && r.DisplayVersion.Length > 0 &&
             r.Url == $"https://www.python.org/ftp/python/{version}/python-{version}-amd64.exe" && Hash(r.Hash)
                 ? r : null;
     }
@@ -60,14 +74,14 @@ internal static class PythonBurnTransitionService
         Version windows, bool administrator, string clientVersion)
     {
         var recipes = Recipes(item.Id, item.InstalledVersion, item.AvailableVersion, oldManifest, targetManifest);
-        if (recipes is not { } pair || !WinGetScopeGuard.IsSupportedClientVersion(clientVersion) ||
+        if (recipes is not { } pair || Find(item.Id) is not { } transition || !WinGetScopeGuard.IsSupportedClientVersion(clientVersion) ||
             architecture != "x64" || windows < new Version(10, 0, 17763) || administrator ||
             identity is null || identity.Name != item.Name || identity.Version != item.InstalledVersion ||
-            !Matches(inventory, identity, pair.Old, item.InstalledVersion, sid)) return null;
+            !Matches(inventory, identity, pair.Old, item.InstalledVersion, sid, transition)) return null;
         var state = inventory!;
         return new("user", identity.LocalId, sid, clientVersion,
             WinGetScopeGuard.Digest(targetManifest), "burn", "x64", "Safe", "",
-            new(WinGetScopeGuard.Digest(oldManifest), LocalId(pair.Target.ProductCode), UpgradeCode, Provider,
+            new(WinGetScopeGuard.Digest(oldManifest), LocalId(pair.Target.ProductCode), transition.UpgradeCode, transition.Provider,
                 state.InstallPath, state.FeatureNames, state.ExecutableSha256, state.WindowedExecutableSha256,
                 state.UserPathSha256, CustomArguments, state.LauncherStateSha256));
     }
@@ -78,11 +92,11 @@ internal static class PythonBurnTransitionService
         var b = item.WinGetBinding;
         var t = b?.PythonBurnTransition;
         var recipes = Recipes(item.Id, item.InstalledVersion, item.AvailableVersion, oldManifest, targetManifest);
-        if (b is null || t is null || recipes is not { } pair || !ValidBinding(b) ||
+        if (b is null || t is null || recipes is not { } pair || Find(item.Id) is not { } transition || !ValidBinding(b) ||
             t.OldManifestSha256 != WinGetScopeGuard.Digest(oldManifest) ||
             b.ManifestSha256 != WinGetScopeGuard.Digest(targetManifest) || b.LocalId != LocalId(pair.Old.ProductCode) ||
             t.TargetLocalId != LocalId(pair.Target.ProductCode) ||
-            !Matches(inventory, identity, pair.Target, item.AvailableVersion, sid)) return false;
+            !Matches(inventory, identity, pair.Target, item.AvailableVersion, sid, transition)) return false;
         // A single target bundle plus unchanged core path/features proves replacement,
         // rather than a second installation or the version of a different Python line.
         // The old bundle must be absent from the complete relevant ARP inventory.
@@ -92,7 +106,7 @@ internal static class PythonBurnTransitionService
     }
 
     private static bool Matches(PythonBurnInventory? state, WinGetScopeGuard.InstalledIdentity? identity,
-        WinGetInstallerVariant recipe, string version, string sid)
+        WinGetInstallerVariant recipe, string version, string sid, Transition transition)
     {
         if (state is null || identity is null || state.AccountSid != sid || state.OtherCorePresent ||
             state.Bundles.Count != 1 || identity.Scope != "user" || identity.Architecture != "x64" ||
@@ -106,7 +120,8 @@ internal static class PythonBurnTransitionService
         var bundle = state.Bundles[0];
         return bundle.LocalId == identity.LocalId && bundle.Name == identity.Name &&
             bundle.DisplayVersion == recipe.DisplayVersion && bundle.BundleVersion == recipe.DisplayVersion &&
-            bundle.UpgradeCode == UpgradeCode && bundle.ProviderKey == Provider && bundle.Publisher == Publisher;
+            bundle.UpgradeCode == transition.UpgradeCode && bundle.ProviderKey == transition.Provider && bundle.Publisher == Publisher &&
+            (recipe.MappingDisplayName.Length == 0 || bundle.Name == recipe.MappingDisplayName);
     }
 
     internal static bool ValidBinding(WinGetScopeBinding binding)
@@ -114,10 +129,11 @@ internal static class PythonBurnTransitionService
         var t = binding.PythonBurnTransition;
         return t is not null && WinGetScopeGuard.IsSupportedClientVersion(binding.ClientVersion) &&
             binding.Scope == "user" && binding.Architecture == "x64" && binding.InstallerType == "burn" &&
-            binding.Safety == "Safe" && binding.ElevationRequirement == "" && binding.ManifestSha256 is (TargetManifest or NativeTargetManifest) &&
-            t.OldManifestSha256 is (OldManifest or NativeOldManifest) && t.UpgradeCode == UpgradeCode && t.ProviderKey == Provider &&
-            Regex.IsMatch(t.TargetLocalId ?? "", @"^ARP\\User\\X64\\\{[a-fA-F0-9-]{36}\}$") &&
-            t.TargetLocalId != binding.LocalId && SafePath(t.InstallPath) && Features(t.FeatureNames) &&
+            binding.Safety == "Safe" && binding.ElevationRequirement == "" &&
+            Reviewed.Any(pair => pair.TargetDigests.Contains(binding.ManifestSha256) && pair.OldDigests.Contains(t.OldManifestSha256) &&
+                t.UpgradeCode == pair.UpgradeCode && t.ProviderKey == pair.Provider &&
+                binding.LocalId == LocalId(pair.OldProduct) && t.TargetLocalId == LocalId(pair.TargetProduct)) &&
+            SafePath(t.InstallPath) && Features(t.FeatureNames) &&
             Hash(t.ExecutableSha256) && Hash(t.WindowedExecutableSha256) && Hash(t.UserPathSha256) &&
             t.CustomArguments == CustomArguments && Hash(t.LauncherStateSha256);
     }
@@ -145,8 +161,11 @@ internal static class PythonBurnTransitionService
 
     // Read-only registry/PE/version/hash inspection. No MSI API which could repair,
     // no executable launch, no installer payload/cache read and no persistent I/O.
-    internal static PythonBurnInventory? ReadInventory()
+    internal static PythonBurnInventory? ReadInventory() => ReadInventory("Python.Python.3.13");
+
+    internal static PythonBurnInventory? ReadInventory(string id)
     {
+        if (Find(id) is not { } transition) return null;
         try
         {
             using var account = WindowsIdentity.GetCurrent();
@@ -154,11 +173,11 @@ internal static class PythonBurnTransitionService
             if (sid is null) return null;
             var bundles = new List<PythonBurnRegistration>();
             var launchers = new List<string>();
-            ReadBundles(RegistryHive.CurrentUser, RegistryView.Default, "User", bundles, launchers);
-            ReadBundles(RegistryHive.LocalMachine, RegistryView.Registry64, "Machine", bundles, launchers);
-            ReadBundles(RegistryHive.LocalMachine, RegistryView.Registry32, "Machine", bundles, launchers);
+            ReadBundles(RegistryHive.CurrentUser, RegistryView.Default, "User", bundles, launchers, transition);
+            ReadBundles(RegistryHive.LocalMachine, RegistryView.Registry64, "Machine", bundles, launchers, transition);
+            ReadBundles(RegistryHive.LocalMachine, RegistryView.Registry32, "Machine", bundles, launchers, transition);
             using var user = RegistryKey.OpenBaseKey(RegistryHive.CurrentUser, RegistryView.Default);
-            using var core = user.OpenSubKey(@"Software\Python\PythonCore\3.13", writable: false);
+            using var core = user.OpenSubKey(@"Software\Python\PythonCore\" + transition.Line, writable: false);
             using var location = core?.OpenSubKey("InstallPath", writable: false);
             using var features = core?.OpenSubKey("InstalledFeatures", writable: false);
             var path = (location?.GetValue("") as string)?.TrimEnd('\\');
@@ -179,9 +198,9 @@ internal static class PythonBurnTransitionService
             var paths = userPath.Split(';', StringSplitOptions.RemoveEmptyEntries).Select(x => x.TrimEnd('\\')).ToArray();
             var configured = paths.Count(x => x.Equals(path, StringComparison.OrdinalIgnoreCase)) == 1 &&
                 paths.Count(x => x.Equals(path + @"\Scripts", StringComparison.OrdinalIgnoreCase)) == 1;
-            var otherCore = OtherCore(RegistryHive.CurrentUser, RegistryView.Default, allowUserCore: true) ||
-                OtherCore(RegistryHive.LocalMachine, RegistryView.Registry64, allowUserCore: false) ||
-                OtherCore(RegistryHive.LocalMachine, RegistryView.Registry32, allowUserCore: false);
+            var otherCore = OtherCore(RegistryHive.CurrentUser, RegistryView.Default, transition.Line, allowUserCore: true) ||
+                OtherCore(RegistryHive.LocalMachine, RegistryView.Registry64, transition.Line, allowUserCore: false) ||
+                OtherCore(RegistryHive.LocalMachine, RegistryView.Registry32, transition.Line, allowUserCore: false);
             var crt = FileVersionInfo.GetVersionInfo(Path.Combine(Environment.SystemDirectory, "ucrtbase.dll"));
             var crtVersion = new Version(crt.FileMajorPart, crt.FileMinorPart, crt.FileBuildPart, crt.FilePrivatePart).ToString();
             return new(sid, bundles, path!, string.Join('|', names), versions[0]!, exe.Value.Version, exe.Value.Hash,
@@ -194,11 +213,12 @@ internal static class PythonBurnTransitionService
     }
 
     private static void ReadBundles(RegistryHive hive, RegistryView view, string scope, List<PythonBurnRegistration> result,
-        List<string> launchers)
+        List<string> launchers, Transition transition)
     {
         using var root = RegistryKey.OpenBaseKey(hive, view);
         using var arp = root.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall", writable: false);
         if (arp is null) return;
+        var displayPattern = @"^Python " + Regex.Escape(transition.Line) + @"(?:\.| |$)";
         foreach (var name in arp.GetSubKeyNames())
         {
             using var key = arp.OpenSubKey(name, writable: false);
@@ -208,9 +228,9 @@ internal static class PythonBurnTransitionService
             var codes = key.GetValue("BundleUpgradeCode") as string[];
             if (display == "Python Launcher")
                 launchers.Add($"{hive}|{view}|{name}|{display}|{key.GetValue("DisplayVersion")}|{key.GetValue("Publisher")}|{key.GetValue("WindowsInstaller")}");
-            var visiblePython = Regex.IsMatch(display, @"^Python 3\.13(?:\.| |$)") &&
+            var visiblePython = Regex.IsMatch(display, displayPattern) &&
                 !(key.GetValue("SystemComponent") is int hidden && hidden != 0 && key.GetValue("WindowsInstaller") is int msi && msi == 1);
-            if (provider != Provider && codes?.Contains(UpgradeCode, StringComparer.OrdinalIgnoreCase) != true && !visiblePython) continue;
+            if (provider != transition.Provider && codes?.Contains(transition.UpgradeCode, StringComparer.OrdinalIgnoreCase) != true && !visiblePython) continue;
             var arch = view == RegistryView.Registry32 ? "X86" : "X64";
             // HKCU's uninstall key is shared between views. Read it once; do not
             // manufacture two installed copies from that registry alias.
@@ -220,12 +240,12 @@ internal static class PythonBurnTransitionService
         }
     }
 
-    private static bool OtherCore(RegistryHive hive, RegistryView view, bool allowUserCore)
+    private static bool OtherCore(RegistryHive hive, RegistryView view, string line, bool allowUserCore)
     {
         using var root = RegistryKey.OpenBaseKey(hive, view);
         using var core = root.OpenSubKey(@"Software\Python\PythonCore", writable: false);
-        return core?.GetSubKeyNames().Any(x => (x == "3.13" || x.StartsWith("3.13-", StringComparison.Ordinal)) &&
-            (!allowUserCore || x != "3.13")) == true;
+        return core?.GetSubKeyNames().Any(x => (x == line || x.StartsWith(line + "-", StringComparison.Ordinal)) &&
+            (!allowUserCore || x != line)) == true;
     }
 
     private static (string Version, string Hash)? ReadExecutable(string path, string filename)

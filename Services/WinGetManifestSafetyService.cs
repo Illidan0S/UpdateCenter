@@ -62,6 +62,8 @@ internal sealed partial class WinGetManifestSafetyService
                 try
                 {
                     item.RemovalManifestSha256 = "";
+                    item.CompanionManifestDigest = "";
+                    item.InspectBurnChain = false;
                     item.WinGetBinding = null;
                     item.WinGetVerification = null;
                     item.UnboundManifestSha256 = null;
@@ -112,6 +114,8 @@ internal sealed partial class WinGetManifestSafetyService
                     }
 
                     string? unboundTechnologyReason = null;
+                    string? unverifiedMsiReason = null;
+                    bool observedMsi = false;
                     string? observedIdentity = null;
                     if (item.CanInstall && inspection.Manifest is { } manifest)
                     {
@@ -119,8 +123,31 @@ internal sealed partial class WinGetManifestSafetyService
                         try
                         {
                             WinGetScopeGuard.InstalledIdentity? observed = null;
+                            if (await guard.OfferBurnChainAsync(item, metadata, cancellationToken).ConfigureAwait(false))
+                            {
+                                item.CanInstall = item.IsSelected = false;
+                                item.InspectBurnChain = true;
+                                item.CompanionManifestDigest = WinGetScopeGuard.Digest(manifest);
+                                item.Status = LocalizationService.Text("Da verificare", "Check required");
+                                item.ResultDetails = LocalizationService.Text(
+                                    "Verifica se il pacchetto del tuo account gestisce gli stessi componenti per tutti gli utenti. Richiede il download di due pacchetti.",
+                                    "Check whether your account’s bundle manages the same components for all users. Two package downloads are required.");
+                                return;
+                            }
+                            if (await guard.OfferCompanionAsync(item, metadata, cancellationToken).ConfigureAwait(false))
+                            {
+                                item.CanInstall = item.IsSelected = false;
+                                item.CompanionManifestDigest = WinGetScopeGuard.Digest(manifest);
+                                item.Status = LocalizationService.Text("Da verificare", "Check required");
+                                item.ResultDetails = LocalizationService.Text(
+                                    "Verifica se l’MSI per il computer contiene l’aggiornamento dell’app MSIX installata. Richiede il download del pacchetto.",
+                                    "Check whether the machine MSI contains the update for the installed MSIX app. This requires a package download.");
+                                return;
+                            }
                             var conflict = false;
                             string? localeMismatch = null;
+                            using var msi = metadata?.Installers is [{ Type: "msi" or "wix" }]
+                                ? new MsiInspectionObservation() : null;
                             var binding = await guard.PrepareAsync(item, manifest, cancellationToken,
                                 identity => observed = identity, () => conflict = true, reason => localeMismatch = reason);
                             // Contradictory details are not merely missing scope data.
@@ -144,10 +171,32 @@ internal sealed partial class WinGetManifestSafetyService
                                 incompatibleTarget?.Invoke(item);
                                 return;
                             }
+                            if (binding is null && item.Id == "Git.Git" && observed?.LocalId == @"ARP\Machine\X64\Git_is1")
+                            {
+                                item.CanInstall = item.IsSelected = false;
+                                item.Status = LocalizationService.Text("Aggiornamento manuale", "Manual update");
+                                item.ResultDetails = LocalizationService.Text(
+                                    "Non è stato possibile confermare la copia di Git per il computer, la versione dell’installer o i privilegi per la richiesta UAC.",
+                                    "The machine installation of Git, the installer version or the privileges required for the UAC prompt could not be confirmed.");
+                                return;
+                            }
+                            if (binding is null && WinGetScopeGuard.IsArduinoUser(item.Id, observed))
+                            {
+                                item.CanInstall = false;
+                                item.IsSelected = false;
+                                item.Status = LocalizationService.Text("Aggiornamento manuale", "Manual update");
+                                item.ResultDetails = LocalizationService.Text(
+                                    "Impossibile confermare il programma di installazione x64 di Arduino IDE per la copia dell’utente corrente.",
+                                    "The Arduino IDE x64 installer could not be confirmed for the current user's installation.");
+                                return;
+                            }
                             if (binding is null && observed is not null && metadata is not null)
                             {
                                 observedIdentity = guard.UnboundIdentityDigest(observed);
                                 unboundTechnologyReason = guard.UnboundTechnologyRejection(observed, metadata);
+                                observedMsi = observed.InstallerType is "msi" or "wix";
+                                if (metadata.Id == item.Id && metadata.Version == item.AvailableVersion)
+                                    unverifiedMsiReason = msi?.Explain(observed, metadata.Installers[0]);
                             }
                             if (binding is null)
                             {
@@ -191,9 +240,12 @@ internal sealed partial class WinGetManifestSafetyService
                         item.ResultDetails = retryMessage;
                         return;
                     }
-                    ApplyInstallationRequirements(item, WinGetScopeGuard.AssessRequirements(
+                    var requirements = WinGetScopeGuard.AssessRequirements(
                         metadata, item.Id, item.AvailableVersion, _architecture, installedScope,
-                        isAdministrator: _isAdministrator()));
+                        isAdministrator: _isAdministrator());
+                    ApplyInstallationRequirements(item, unverifiedMsiReason is not null &&
+                        requirements is { State: WinGetRequirementState.ManualRequired, CanContinue: false }
+                        ? requirements with { Message = unverifiedMsiReason } : requirements);
                     if (item.CanInstall && item.PackageOperation == PackageOperations.Upgrade &&
                         inspection.Safety == WinGetUpgradeSafety.RemovesPreviousVersion)
                     {
@@ -205,9 +257,19 @@ internal sealed partial class WinGetManifestSafetyService
                         {
                             item.CanInstall = false;
                             item.Status = LocalizationService.Text("Aggiornamento manuale", "Manual update");
-                            item.ResultDetails = LocalizationService.Text(
+                            item.ResultDetails = metadata?.Id == item.Id && metadata.Version == item.AvailableVersion &&
+                                metadata.Installers is [{ Type: "zip", NestedType: "exe", Behavior: "uninstallPrevious" }]
+                                ? observedMsi ? LocalizationService.Text(
+                                    "Il pacchetto richiede la rimozione dell’MSI prima di avviare un EXE dall’archivio ZIP. Non è possibile verificare che sostituirà la stessa copia.",
+                                    "The package requires removing the MSI before running an EXE from the ZIP archive. The EXE cannot be verified to replace this same installation.")
+                                    : LocalizationService.Text(
+                                        "Il pacchetto richiede di rimuovere la copia installata prima di avviare un EXE dall’archivio ZIP. Non è possibile verificare la sostituzione.",
+                                        "The installed copy must be removed before running an EXE from the ZIP archive. The replacement could not be verified.")
+                                : metadata?.Installers.All(x => x.Type == "burn") == true ? LocalizationService.Text(
                                 "L'aggiornamento richiede la rimozione della versione installata. La famiglia Burn comune alla copia locale e al pacchetto di destinazione non è stata verificata.",
-                                "The update requires removing the installed version. A common Burn family for the local installation and target package could not be verified.");
+                                "The update requires removing the installed version. A common Burn family for the local installation and target package could not be verified.")
+                                : LocalizationService.Text("Il pacchetto richiede la rimozione preventiva. Non è possibile verificare che l’installer sostituirà la stessa copia.",
+                                    "The package requires prior removal. The installer cannot be verified to replace this same installation.");
                         }
                     }
                     if (item.CanInstall && unboundTechnologyReason is not null)
@@ -256,10 +318,11 @@ internal sealed partial class WinGetManifestSafetyService
             !await RejectConflictAsync(item, metadata, token).ConfigureAwait(false);
     }
 
-    private void ApplyBoundRequirements(UpdateItem item, WinGetInstallerMetadata? metadata, WinGetScopeBinding binding)
+    internal void ApplyBoundRequirements(UpdateItem item, WinGetInstallerMetadata? metadata, WinGetScopeBinding binding)
     {
         item.WinGetBinding = binding;
-        if (binding.MsiMajorUpgrade is not null) item.RemovalManifestSha256 = binding.ManifestSha256;
+        if (binding.MsiMajorUpgrade is not null || binding.VersionedNsis is not null || binding.UserMsi is not null || binding.BurnChain is not null)
+            item.RemovalManifestSha256 = binding.ManifestSha256;
         ApplySafetyClassification(item, Enum.Parse<WinGetUpgradeSafety>(binding.Safety));
         ApplyInstallationRequirements(item, WinGetScopeGuard.AssessRequirements(metadata, item.Id,
             item.AvailableVersion, _architecture, binding.Scope, binding, isAdministrator: _isAdministrator()));
@@ -276,7 +339,11 @@ internal sealed partial class WinGetManifestSafetyService
                 item.RequiresRiskConfirmation = true;
                 item.IsSelected = false;
                 item.Status = LocalizationService.Text("Conferma richiesta", "Confirmation required");
-                item.ResultDetails = LocalizationService.Translate(LocalizationService.InstallerRemovalRiskMessage);
+                item.ResultDetails = item.WinGetBinding?.BurnChain is not null ? WinGetScopeGuard.BurnNotice :
+                    item.WinGetBinding?.UserMsi is not null ? WinGetScopeGuard.UserMsiNotice :
+                    item.WinGetBinding?.CompanionMsi is { } pair ? WinGetScopeGuard.CompanionNotice(pair.Service) :
+                    item.WinGetBinding?.VersionedNsis is not null
+                    ? VersionedNsisRegistration.RemovalNotice : LocalizationService.Translate(LocalizationService.InstallerRemovalRiskMessage);
                 return;
             case WinGetUpgradeSafety.UpgradeUnsupported:
                 item.IsSelected = false;
@@ -416,7 +483,7 @@ internal sealed partial class WinGetManifestSafetyService
     {
         if (metadata?.Id != id || metadata.Version != version) return null;
         var variants = binding is not null
-            ? metadata.DispatchRecipes(binding.Scope, binding.InstallerType, binding.Architecture)
+            ? metadata.DispatchRecipes(binding.UserMsi is null ? binding.Scope : "machine", binding.InstallerType, binding.Architecture)
             : metadata.Installers.Where(x => WinGetInstallerMetadata.Compatible(x.Architecture, _architecture));
         var payloads = variants.Select(x => (x.Url, x.Hash)).Distinct().Take(2).ToArray();
         return payloads is [var payload] && payload.Hash.Length == 64 && payload.Hash.All(char.IsAsciiHexDigit) ? payload : null;

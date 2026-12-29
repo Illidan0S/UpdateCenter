@@ -1,7 +1,7 @@
 [CmdletBinding(DefaultParameterSetName='Candidate')]
 param(
     [Parameter(Mandatory)][string]$PublicDirectory,
-    [ValidateSet('2.0.0','2.0.2','2.1.0','2.1.1','2.1.2')][string]$PublicVersion,
+    [ValidateSet('2.0.0','2.0.2','2.1.0','2.1.1','2.1.2','2.1.3')][string]$PublicVersion,
     [Parameter(Mandatory, ParameterSetName='Candidate')][string]$CandidateDirectory,
     [Parameter(Mandatory, ParameterSetName='Profile')][switch]$ProfileOnly,
     [Parameter(Mandatory, ParameterSetName='Fixture')][string]$OfflineFixtureDirectory
@@ -19,10 +19,11 @@ $assemblies = Join-Path $scratch 'shipped'
 $compiled = Join-Path $scratch 'compiled'
 $version = ([xml](Get-Content -LiteralPath (Join-Path $PSScriptRoot '../UpdateCenter.csproj') -Raw)).Project.PropertyGroup.Version |
     Where-Object { $_ }
-if (@($version).Count -ne 1 -or $version -cnotin '2.0.2','2.1.0','2.1.1','2.1.2','2.1.3') { throw 'Unsupported public migration target.' }
-if ($version -cin '2.1.1','2.1.2','2.1.3') {
+if (@($version).Count -ne 1 -or $version -cnotin '2.0.2','2.1.0','2.1.1','2.1.2','2.1.3','2.1.4') { throw 'Unsupported public migration target.' }
+if ($version -cin '2.1.1','2.1.2','2.1.3','2.1.4') {
     if (-not $PublicVersion) { throw "Specify the actual predecessor for $version." }
     $predecessors = switch ($version) {
+        '2.1.4' { '2.0.0','2.0.2','2.1.0','2.1.1','2.1.2','2.1.3' }
         '2.1.3' { '2.0.0','2.0.2','2.1.0','2.1.1','2.1.2' }
         '2.1.2' { '2.0.2','2.1.0','2.1.1' }
         '2.1.1' { '2.0.0','2.0.2','2.1.0' }
@@ -35,9 +36,9 @@ else {
     $PublicVersion = $expected
 }
 $source = 'Public' + $PublicVersion.Replace('.', '')
-if ($OfflineFixtureDirectory -and ($version -cne '2.1.3' -or
-    (Get-Item -LiteralPath (Join-Path $candidate 'UpdateCenter-Setup-v2.1.3.exe')).VersionInfo.FileDescription.Trim() -cne 'Offline fixture only')) {
-    throw 'Only the non-installable 2.1.3 fixture is allowed for this test.'
+if ($OfflineFixtureDirectory -and ($version -cnotin '2.1.3','2.1.4' -or
+    (Get-Item -LiteralPath (Join-Path $candidate "UpdateCenter-Setup-v$version.exe")).VersionInfo.FileDescription.Trim() -cne 'Offline fixture only')) {
+    throw "Only the non-installable $version fixture is allowed for this test."
 }
 $mode = if ($PublicVersion -ceq '2.0.0') { 'historical' } else { 'approved' }
 Confirm-ReleaseAssets $published $PublicVersion $mode

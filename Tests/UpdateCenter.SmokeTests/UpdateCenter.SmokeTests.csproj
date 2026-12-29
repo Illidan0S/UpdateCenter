@@ -30,6 +30,7 @@
   <ItemGroup>
     <EmbeddedResource Include="Fixtures\WinGetB2\*.yaml" />
     <EmbeddedResource Include="Fixtures\AutomaticVerification\*.yaml" />
+    <EmbeddedResource Include="Fixtures\MachineInno\*.yaml" />
     <ProjectReference Include="..\..\UpdateCenter.csproj" />
     <ProjectReference Include="..\..\Agent\UpdateCenter.Agent.csproj" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />

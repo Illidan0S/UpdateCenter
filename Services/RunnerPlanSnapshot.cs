@@ -43,6 +43,7 @@ internal sealed class RunnerPlanSnapshot
             if (item.DriverInstallMode == DriverInstallModes.OfficialInfPackage &&
                 !adapters.Add(item.DriverDeviceId)) throw Invalid();
             if (interactive && WinGetService.RequiresFixedInstallerOptions(item.WinGetBinding)) throw Invalid();
+            if (!SilentSoftwareInstall && item.WinGetBinding is { UserMsi: not null } or { BurnChain: not null }) throw Invalid();
             if (!identities.Add(item.Kind + "\u001f" + item.Id)) throw Invalid();
         }
     }
@@ -62,6 +63,20 @@ internal sealed class RunnerPlanSnapshot
             if (item.TryGetValue("WinGetBinding", out var binding) && binding.ValueKind != JsonValueKind.Null)
             {
                 var constraints = Fields(binding, "Scope", "LocalId", "AccountSid", "ClientVersion", "ManifestSha256", "InstallerType", "Architecture", "Safety");
+                if (constraints.TryGetValue("BurnChain", out var chain) && chain.ValueKind != JsonValueKind.Null)
+                    Fields(chain, "Name", "InstalledVersion", "TargetVersion", "OldManifestSha256", "TargetProduct",
+                        "TargetHash", "Layout", "State", "PathState", "LauncherState");
+                if (constraints.TryGetValue("UserMsi", out var personal) && personal.ValueKind != JsonValueKind.Null)
+                    Fields(personal, "Name", "InstalledVersion", "TargetVersion", "OldManifestSha256",
+                        "UpgradeCode", "TargetProductCode", "TargetPackageCode", "TargetDisplayVersion", "PayloadSha256",
+                        "SignerDigest", "LayoutDigest", "FilesDigest", "FamiliesDigest");
+                if (constraints.TryGetValue("CompanionMsi", out var linked) && linked.ValueKind != JsonValueKind.Null)
+                    Fields(linked, "RegisteredFullName", "TargetFullName", "CurrentDigest", "TargetDigest", "Service");
+                if (constraints.TryGetValue("VersionedNsis", out var nsis) && nsis.ValueKind != JsonValueKind.Null)
+                {
+                    var replacement = Fields(nsis, "Product", "InstalledVersion", "TargetVersion", "TargetDisplayVersion", "OldManifestSha256", "Installed");
+                    Fields(replacement["Installed"], "VendorDirectory", "AppFile", "Publisher", "SignerSha256", "AppSha256", "UninstallerSha256");
+                }
                 if (constraints.TryGetValue("Portable", out var portable) && portable.ValueKind != JsonValueKind.Null)
                     Fields(portable, "InstallLocation", "CommandAlias", "InstalledRelativePath", "TargetRelativePath",
                         "InstalledFileSha256", "InstalledManifestSha256", "TargetFileSha256", "InstalledArchive");

@@ -14,8 +14,11 @@ internal static class AppUpdateDetectionTests
 
     internal static async Task RunAsync()
     {
+        PortableNameTransactionTests.Run();
+        PortableUpdateNameTests.Run();
         await DirectOffersAsync(new(2, 1, 2), [new(2, 0, 2), new(2, 1, 0), new(2, 1, 1)]);
         await DirectOffersAsync(new(2, 1, 3), [new(2, 0, 0), new(2, 0, 2), new(2, 1, 0), new(2, 1, 1), new(2, 1, 2)]);
+        await DirectOffersAsync(new(2, 1, 4), [new(2, 0, 0), new(2, 0, 2), new(2, 1, 0), new(2, 1, 1), new(2, 1, 2), new(2, 1, 3)]);
         await AppReleaseChoosesOnlyCompleteMatchingAssets();
         await PendingOfferSurvivesCooldownAndManualCheck();
     }
@@ -43,7 +46,7 @@ internal static class AppUpdateDetectionTests
                 $"Unexpected direct offer for {from}, Setup={installed}.");
             Console.WriteLine($"PASS DirectOffer{target.ToString().Replace(".", "")} {from} {offer!.AssetName}");
         }
-        foreach (var newer in new SemanticVersion[] { target, new(2, 1, 4) })
+        foreach (var newer in new SemanticVersion[] { target, new(2, 1, 5) })
             Check(await service.CheckForUpdateAsync(newer, false, default) is null, "Reinstall or downgrade offered.");
     }
 

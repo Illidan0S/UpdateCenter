@@ -72,7 +72,11 @@ internal sealed record WinGetInstallerMetadata(string Id, string Version, IReadO
                 WinGetPortableRecipe.Parse(Value("InstallerType"), Value("NestedInstallerType"), Value("InstallerUrl"),
                     lines[..header], lines[end..], block, indent + 2),
                 Value("InstallerType") == "exe" && SupportsExeLocation(lines[..header], block, indent + 2),
-                Value("InstallerLocale")));
+                Value("InstallerLocale"),
+                Value("InstallerType") == "nullsoft" && !HasExecutionSwitches(lines[..header], 0, nsisLogOnly: true) &&
+                    !HasExecutionSwitches(block, indent + 2, nsisLogOnly: true),
+                Value("MappingInstallerType"),
+                Value("InstallerType") == "burn" && OnlyBurnSwitches(lines[..header], block, indent + 2)));
         }
         return new(root.GetValueOrDefault("PackageIdentifier", ""), root.GetValueOrDefault("PackageVersion", ""), variants);
     }
@@ -94,9 +98,19 @@ internal sealed record WinGetInstallerMetadata(string Id, string Version, IReadO
             keys.Contains("Silent") && keys.Contains("InstallLocation");
     }
 
+    // The fixed Burn command must not silently discard additional switches
+    // inherited from the common manifest or a particular installer.
+    private static bool OnlyBurnSwitches(string[] common, string[] installer, int indent)
+    {
+        var keys = new HashSet<string>(StringComparer.Ordinal);
+        return !HasExecutionSwitches(common, 0, burnKeys: keys) &&
+            !HasExecutionSwitches(installer, indent, burnKeys: keys) && keys.SetEquals(["Custom", "InstallLocation"]);
+    }
+
     // WinGet merges installer switches by key. A local log/location switch cannot
     // cancel an inherited upgrade argument that changes the MSI's behavior.
-    private static bool HasExecutionSwitches(string[] lines, int indent, bool scopeOnly = false, HashSet<string>? exeKeys = null)
+    private static bool HasExecutionSwitches(string[] lines, int indent, bool scopeOnly = false, HashSet<string>? exeKeys = null,
+        bool nsisLogOnly = false, HashSet<string>? burnKeys = null)
     {
         var inSwitches = false;
         var seen = false;
@@ -118,6 +132,17 @@ internal sealed record WinGetInstallerMetadata(string Id, string Version, IReadO
                 continue;
             }
             if (!inSwitches) continue;
+            if (burnKeys is not null)
+            {
+                var name = value.Split(':', 2)[0];
+                if (depth != indent + 2 || name is not ("Custom" or "InstallLocation") || !burnKeys.Add(name)) return true;
+                continue;
+            }
+            if (nsisLogOnly)
+            {
+                if (depth != indent + 2 || !keys.Add("Log") || value != "Log: /LOG=\"<LOGPATH>\"") return true;
+                continue;
+            }
             if (exeKeys is not null)
             {
                 var pair = value.Split(':', 2);
@@ -190,6 +215,7 @@ internal sealed record WinGetInstallerMetadata(string Id, string Version, IReadO
                     if (scalar is null || !mapping.TryAdd(matchEntry.Groups[1].Value, scalar)) return null;
                 }
                 result.Add("HasVersionMapping", "true");
+                result.Add("MappingInstallerType", mapping.GetValueOrDefault("InstallerType", ""));
                 result.Add("DisplayVersion", mapping.GetValueOrDefault("DisplayVersion", ""));
                 result.Add("MappingProductCode", mapping.GetValueOrDefault("ProductCode", ""));
                 result.Add("MappingDisplayName", mapping.GetValueOrDefault("DisplayName", ""));
@@ -268,7 +294,8 @@ internal sealed record WinGetInstallerVariant(string Architecture, string Scope,
     string MappingUpgradeCode = "", string InstallLocation = "", IReadOnlyList<WinGetPackageDependency>? Dependencies = null,
     string PackageFamilyName = "", bool HasExecutionSwitches = false, bool OnlyNullsoftScopeSwitch = false,
     string MappingDisplayName = "", WinGetPortableRecipe? Portable = null, bool SupportsExeLocation = false,
-    string InstallerLocale = "")
+    string InstallerLocale = "", bool NoSwitchesExceptNsisLog = false, string MappingInstallerType = "",
+    bool OnlyBurnSwitches = false)
 {
     // Null represents a declaration outside the supported subset, never absence.
     internal bool HasDependencies => Dependencies is not { Count: 0 };

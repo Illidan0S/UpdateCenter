@@ -1,4 +1,4 @@
-# Update Center 2.1.3
+# Update Center 2.1.4
 
 [![Update Center 2.1.3 con due aggiornamenti standard e uno da scegliere singolarmente](docs/images/2.1.3/aggiornamenti.png)](docs/images/2.1.3/aggiornamenti.png)
 
@@ -6,7 +6,19 @@ Update Center riunisce in un’unica app per Windows gli aggiornamenti di progra
 
 [Scarica la versione più recente e i checksum](https://github.com/Illidan0S/UpdateCenter/releases/latest)
 
-## Cosa è cambiato dalla 2.1.1 alla 2.1.3
+## Cosa è cambiato dalla 2.1.1 alla 2.1.4
+
+### Dalla 2.1.3 alla 2.1.4
+
+- **Nome del Portable.** Il numero di versione nel nome dell’eseguibile viene aggiornato. Al primo passaggio da una versione precedente, chiudi completamente l’app una volta dopo il riavvio. I nomi senza versione restano invariati.
+- **Compatibilità WinGet.** Sono gestibili altre installazioni di Arduino IDE, Outlook per Windows, Git per Windows, Python 3.12 e Microsoft GameInput. La disponibilità dipende dalle versioni e dalle verifiche eseguite sulla copia locale.
+- **Programmi con cartella versionata.** Per alcune installazioni NSIS x64 per tutti gli utenti, Update Center confronta i manifesti delle due versioni, la registrazione e le firme dell’app e del programma di rimozione. Se serve disinstallare la versione precedente, la voce parte deselezionata. Completa l’eventuale finestra di rimozione prima di autorizzare il nuovo installer. In caso di errore o annullamento può servire una reinstallazione manuale.
+- **MSI per il tuo account.** In alcuni casi WinGet elenca il programma per il computer mentre Windows Installer lo gestisce solo per l’utente corrente. Con installazione silenziosa attiva, Update Center confronta le registrazioni, i file locali e i due pacchetti firmati. Il controllo può scaricare un MSI di massimo 8 MiB durante la scansione. Se tutte le prove coincidono, la voce è disponibile con conferma separata. Chiudi le app collegate. La sostituzione può aggiornare il PATH utente e le associazioni dei file. In caso di errore dopo la rimozione può servire una reinstallazione.
+- **App MSIX collegate a un MSI di sistema.** Per alcune app x64 firmate da Microsoft, attiva gli aggiornamenti silenziosi e scegli **Verifica MSI → Scarica e verifica**. Il controllo scarica fino a 384 MiB e confronta l’MSI già installato, il pacchetto registrato per l’utente, il servizio e la versione proposta. WinGet può scaricare di nuovo il file durante l’aggiornamento. Se la verifica riesce, seleziona la voce e conferma separatamente. Prima salva il lavoro e chiudi le app collegate. Il servizio può interrompersi e Windows può chiedere autorizzazione o un riavvio.
+- **Scegli copia.** Se sono presenti due registrazioni di Cursor o due versioni di CrystalDiskMark, apri **Scegli copia** nella riga del programma. L’app permette di selezionare la copia attiva di Cursor e la versione 9 di CrystalDiskMark solo quando può identificarle con certezza.
+- **Conferme e verifiche.** Git può chiedere il consenso UAC. Per GameInput occorre confermare la rimozione della versione precedente. Se cambia la registrazione dopo la scelta, ripeti la scansione prima di riprovare.
+
+[Note della 2.1.4 in italiano e inglese](docs/RELEASE-2.1.4.md)
 
 ### Dalla 2.1.2 alla 2.1.3
 
@@ -71,9 +83,9 @@ Entrambe le versioni mostrano le stesse tre offerte, fra cui Futuremark SystemIn
 
 ## Come aggiornare
 
-Dalla **2.1.2**, **2.1.1**, **2.1.0 corretta**, **2.0.2** e **2.0.0 corretta**, usa **Impostazioni → Aggiornamenti di Update Center → Controlla ora** per passare direttamente alla 2.1.3. L’app mantiene il formato Setup o Portable, le impostazioni, la cronologia e gli abbinamenti di rete.
+Dalla **2.1.3**, **2.1.2**, **2.1.1**, **2.1.0 corretta**, **2.0.2** e **2.0.0 corretta**, usa **Impostazioni → Aggiornamenti di Update Center → Controlla ora** per cercare l’ultima versione pubblicata. L’app mantiene il formato Setup o Portable, le impostazioni, la cronologia e gli abbinamenti di rete.
 
-Per le altre versioni segui le [istruzioni di aggiornamento manuale](docs/RELEASE-2.1.3.md#come-aggiornare).
+Per le altre versioni segui le [istruzioni di aggiornamento manuale](docs/RELEASE-2.1.4.md#come-aggiornare).
 
 ## Prima installazione
 

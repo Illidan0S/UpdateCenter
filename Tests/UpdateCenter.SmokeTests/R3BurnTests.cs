@@ -46,7 +46,7 @@ internal static class R3BurnTests
             },
             createGuard: execute => new WinGetScopeGuard(execute, (_, version, _) => Task.FromResult<string?>(version == Installed ? oldManifest : version == Target ? manifest : null),
                 () => sid, (_, _) => "", "x64", isAdministrator: () => false, windowsVersion: new Version(10, 0, 26320),
-                readDisplayVersion: _ => "3.13.15150.0", readPythonInventory: () => FrozenInventory(root, sid)),
+                readDisplayVersion: _ => "3.13.15150.0", readPythonInventory: id => id == Id ? FrozenInventory(root, sid) : null),
             readScope: (_, _) => "", architecture: "x64", isAdministrator: () => false);
         var items = await new WinGetService(Execute, metadata).ScanAsync(false, CancellationToken.None);
         var item = items.Single();
@@ -82,6 +82,88 @@ internal static class R3BurnTests
         var failures = new List<string>();
         foreach (var (name, test) in new (string, Func<Task>)[]
         {
+            ("Python 3.12.7 to 3.12.10 keeps the exact user installation", async () => {
+                var f = new BurnFixture(python312: true);
+                var item = await f.Scan();
+                var binding = item.WinGetBinding!;
+                Check(binding.PythonBurnTransition is { ProviderKey: "CPython-3.12",
+                    UpgradeCode: "{114AEC44-152B-5746-952F-F20CE3CAB54A}",
+                    TargetLocalId: @"ARP\User\X64\{b6ce88eb-2ce3-4d91-8efc-425ae1f48caf}" } &&
+                    binding.ManifestSha256 == WinGetScopeGuard.Digest(f.TargetManifest) &&
+                    binding.PythonBurnTransition.OldManifestSha256 == WinGetScopeGuard.Digest(f.OldManifest),
+                    "The 3.12 plan did not retain the reviewed transition.");
+                Check(await f.DispatchMatches(item), "The current 3.12 installation failed the final identity check.");
+                Check(!HeadlessScanService.Map(item).CanInstall, "Python 3.12 user upgrade must stay local.");
+                var before = f.Inventory;
+                f.Inventory = before with { OtherCorePresent = true };
+                Check(!await f.DispatchMatches(item), "A second Python copy appeared after consent.");
+                f.Inventory = before with { LauncherStateSha256 = new string('F', 64) };
+                Check(!await f.DispatchMatches(item), "The Python launcher changed after consent.");
+                f.Inventory = before;
+                f.DetailsTransform = s => ReplaceRequired(s, "Installed Architecture: x64", "Installed Architecture: x86");
+                Check(!await f.DispatchMatches(item), "A different architecture passed the final identity check.");
+                f.DetailsTransform = null;
+                var result = f.Run(item, true, true);
+                Check(result.Verified && result.Success && f.InstallCalls == 1 &&
+                    f.Command.Contains("Python.Python.3.12") && f.Command.Contains("3.12.10") &&
+                    f.Command.Contains("Include_launcher=0") && f.Command.Contains("user") &&
+                    f.Command.Contains("x64") && f.Command.Contains("burn"), "3.12 transition or launch constraints failed.");
+            }),
+            ("Python 3.12 rejects another release line or unreviewed endpoints", async () => {
+                var a = new BurnFixture(python312: true);
+                var b = new BurnFixture(nativeManifests: true);
+                var approved = (await a.Scan()).WinGetBinding!;
+                var other = (await b.Scan()).WinGetBinding!;
+                Check(!PythonBurnTransitionService.ValidBinding(approved with { PythonBurnTransition = other.PythonBurnTransition }) &&
+                    !PythonBurnTransitionService.ValidBinding(approved with { LocalId = other.LocalId }) &&
+                    PythonBurnTransitionService.Recipes("Python.Python.3.12", "3.12.7", "3.12.11", a.OldManifest, a.TargetManifest) is null &&
+                    !PythonBurnTransitionService.IsCandidate("Python.Python.3.10"), "Unreviewed Python pair admitted.");
+                a.OldManifest = b.OldManifest;
+                Check(!(await a.Scan(false)).CanInstall, "Cross-line source manifest admitted.");
+            }),
+            ("Python 3.12 rejects missing PATH, wrong family or provider, and other copies", async () => {
+                var f = new BurnFixture(python312: true);
+                var inventory = f.Inventory;
+                var old = inventory.Bundles.Single();
+                foreach (var invalid in new[] {
+                    inventory with { PathConfigured = false }, inventory with { OtherCorePresent = true },
+                    inventory with { Bundles = [old with { ProviderKey = "CPython-3.13" }] },
+                    inventory with { Bundles = [old with { UpgradeCode = "{F96F59BD-3E48-5E4E-B1A4-6CAFADEFEAE8}" }] }
+                })
+                {
+                    f.Inventory = invalid;
+                    Check(!(await f.Scan(false)).CanInstall, "Invalid 3.12 inventory admitted.");
+                }
+            }),
+            ("Python 3.12 rechecks both manifests and consent before launch", async () => {
+                foreach (var change in new[] { "decline", "old", "new" })
+                {
+                    var f = new BurnFixture(python312: true);
+                    var item = await f.Scan();
+                    f.AfterConsent = () => {
+                        if (change == "old") f.OldManifest += "\n";
+                        if (change == "new") f.TargetManifest += "\n";
+                    };
+                    f.Run(item, change != "decline", true);
+                    Check(f.InstallCalls == 0, "Installer started without unchanged Python 3.12 approval.");
+                }
+            }),
+            ("Python 3.12 does not verify exit alone, changed PATH, features, launcher or side-by-side", async () => {
+                foreach (var change in new[] { "noop", "path", "features", "launcher", "parallel" })
+                {
+                    var f = new BurnFixture(python312: true) {
+                        SideBySide = change == "parallel",
+                        AfterTransition = state => change switch {
+                            "path" => state with { UserPathSha256 = new string('E', 64) },
+                            "features" => state with { FeatureNames = "exe|lib|path" },
+                            "launcher" => state with { LauncherStateSha256 = new string('E', 64) },
+                            _ => state
+                        }
+                    };
+                    var result = f.Run(await f.Scan(), true, change != "noop");
+                    Check(f.InstallCalls == 1 && !result.Verified, "Incorrectly verified Python 3.12 " + change);
+                }
+            }),
             ("reviewed native manifests preserve the approved Python transition", async () => {
                 var f = new BurnFixture(nativeManifests: true);
                 var item = await f.Scan();
@@ -273,41 +355,48 @@ internal static class R3BurnTests
         internal string Client = "v1.29.290";
         private bool _target;
 
-        internal BurnFixture(bool nativeManifests = false)
+        private readonly string _id, _name, _installed, _available, _localId;
+        internal BurnFixture(bool nativeManifests = false, bool python312 = false)
         {
             var manifests = Path.Combine(_root, "Tests", "UpdateCenter.SmokeTests", "Fixtures", "R3B1");
             Sid = "S-1-5-21-1000";
-            _details = $"{Name} [{Id}]\nVersion: {Installed}\nLocal Identifier: {LocalId}\nInstalled Scope: user\nInstalled Architecture: x64\n";
-            OldManifest = ReadFixture(Installed);
-            TargetManifest = ReadFixture(Target);
+            (_id, _name, _installed, _available, _localId) = python312
+                ? ("Python.Python.3.12", "Python 3.12.7 (64-bit)", "3.12.7", "3.12.10", @"ARP\User\X64\{e9b7c837-5066-4f10-851a-69179f987b18}")
+                : (Id, Name, Installed, Target, LocalId);
+            _details = $"{_name} [{_id}]\nVersion: {_installed}\nLocal Identifier: {_localId}\nInstalled Scope: user\nInstalled Architecture: x64\n";
+            if (python312) _details += "Installer Type: exe\nSource: winget\n";
+            OldManifest = ReadFixture(_installed);
+            TargetManifest = ReadFixture(_available);
             string ReadFixture(string version)
             {
-                var suffix = nativeManifests ? ".native-inspection.yaml" : ".installer.yaml";
-                var text = File.ReadAllText(Path.Combine(manifests, Id + "-" + version + suffix));
+                var suffix = python312 || nativeManifests ? ".native-inspection.yaml" : ".installer.yaml";
+                var text = File.ReadAllText(Path.Combine(manifests, _id + "-" + version + suffix));
                 // Both reviewed wire representations use LF; a Windows checkout may use CRLF.
                 return text.ReplaceLineEndings("\n");
             }
-            var registration = new PythonBurnRegistration(LocalId, Name, "3.13.15150.0", "3.13.15150.0",
-                "{F96F59BD-3E48-5E4E-B1A4-6CAFADEFEAE8}", "CPython-3.13", "Python Software Foundation");
-            Inventory = _initial = new PythonBurnInventory(Sid, [registration], @"C:\Test\Python313",
-                "Shortcuts|dev|doc|doc_shortcut|exe|lib|path|pip|tcltk|test", "3.13.15150.0",
-                Installed, new string('A', 64), Installed, new string('B', 64), new string('C', 64), true, false,
+            var raw = python312 ? "3.12.7150.0" : "3.13.15150.0";
+            var registration = new PythonBurnRegistration(_localId, _name, raw, raw,
+                python312 ? "{114AEC44-152B-5746-952F-F20CE3CAB54A}" : "{F96F59BD-3E48-5E4E-B1A4-6CAFADEFEAE8}",
+                python312 ? "CPython-3.12" : "CPython-3.13", "Python Software Foundation");
+            Inventory = _initial = new PythonBurnInventory(Sid, [registration], python312 ? @"C:\Test\Python312" : @"C:\Test\Python313",
+                "Shortcuts|dev|doc|doc_shortcut|exe|lib|path|pip|tcltk|test", raw,
+                _installed, new string('A', 64), _installed, new string('B', 64), new string('C', 64), true, false,
                 "10.0.26100.9739", new string('D', 64));
         }
 
         private string Details()
         {
             if (!_target) { var text = DetailsTransform?.Invoke(_details) ?? _details; return text + (DuplicateDetails ? "\n" + text : ""); }
-            var targetId = PythonBurnTransitionService.Recipes(Id, Installed, Target, OldManifest, TargetManifest)!.Value.Target.ProductCode;
-            return _details.Replace(Installed, Target, StringComparison.Ordinal)
-                .Replace("{bdda61aa-57d0-45c8-ae92-fa67d560e32f}", targetId, StringComparison.OrdinalIgnoreCase);
+            var targetId = PythonBurnTransitionService.Recipes(_id, _installed, _available, OldManifest, TargetManifest)!.Value.Target.ProductCode;
+            return _details.Replace(_installed, _available, StringComparison.Ordinal)
+                .Replace(_localId, @"ARP\User\X64\" + targetId, StringComparison.Ordinal);
         }
 
         private Task<ProcessResult> Execute(IReadOnlyList<string> args, CancellationToken _, TimeSpan __)
         {
             if (args.SequenceEqual(new[] { "--version" })) return Task.FromResult(new ProcessResult(0, Client, ""));
             var header = $"{"Name",-32}{"Id",-30}{"Version",-16}{"Available",-16}Source";
-            var row = $"{Name,-32}{Id,-30}{Installed,-16}{Target,-16}winget";
+            var row = $"{_name,-32}{_id,-30}{_installed,-16}{_available,-16}winget";
             var table = string.Join('\n', header, new string('-', 100), row);
             if (args.Count > 0 && args[0] == "upgrade" && !args.Contains("--id")) return Task.FromResult(new ProcessResult(0, table, ""));
             if (args.Count > 0 && args[0] == "list" && args.Contains("--details")) return Task.FromResult(new ProcessResult(0, Details(), ""));
@@ -324,21 +413,24 @@ internal static class R3BurnTests
         private bool _transition;
         private void Transition()
         {
-            var recipe = PythonBurnTransitionService.Recipes(Id, Installed, Target, OldManifest, TargetManifest)!.Value.Target;
+            var recipe = PythonBurnTransitionService.Recipes(_id, _installed, _available, OldManifest, TargetManifest)!.Value.Target;
             var targetId = @"ARP\User\X64\" + recipe.ProductCode;
-            var reg = new PythonBurnRegistration(targetId, Name.Replace(Installed, Target), recipe.DisplayVersion,
-                recipe.DisplayVersion, "{F96F59BD-3E48-5E4E-B1A4-6CAFADEFEAE8}", "CPython-3.13", "Python Software Foundation");
+            var reg = _initial.Bundles.Single() with { LocalId = targetId, Name = _name.Replace(_installed, _available),
+                DisplayVersion = recipe.DisplayVersion, BundleVersion = recipe.DisplayVersion };
             Inventory = Inventory with { Bundles = SideBySide ? [.. _initial.Bundles, reg] : [reg],
                 InstallPath = ChangePathAfter ? Inventory.InstallPath + "-other" : Inventory.InstallPath,
-                FeatureVersion = recipe.DisplayVersion, ExecutableVersion = Target, WindowedExecutableVersion = Target };
+                FeatureVersion = recipe.DisplayVersion, ExecutableVersion = _available, WindowedExecutableVersion = _available };
             if (AfterTransition is not null) Inventory = AfterTransition(Inventory);
             _target = true;
         }
 
         private WinGetScopeGuard Guard() => new(Execute,
-            (_, version, _) => Task.FromResult<string?>(version == Installed ? OldManifest : version == Target ? TargetManifest : null),
+            (_, version, _) => Task.FromResult<string?>(version == _installed ? OldManifest : version == _available ? TargetManifest : null),
             () => Sid, (_, _) => "", "x64", isAdministrator: () => false, windowsVersion: new Version(10, 0, 26320),
-            readDisplayVersion: _ => Inventory.FeatureVersion, readPythonInventory: () => Inventory);
+            readDisplayVersion: _ => Inventory.FeatureVersion, readPythonInventory: id => id == _id ? Inventory : null);
+
+        internal Task<bool> DispatchMatches(UpdateItem item) =>
+            Guard().SingleDispatchStillCurrentAsync(ElevatedUpdateRunner.ToPlanItem(item), CancellationToken.None);
 
         internal async Task<UpdateItem> Scan(bool requireAdmitted = true)
         {

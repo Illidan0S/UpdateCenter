@@ -70,6 +70,12 @@ var isolatedDataRoot = Path.GetFullPath(Path.Combine(
     Path.GetTempPath(), "UpdateCenter.SmokeTests", Guid.NewGuid().ToString("N")));
 AppPaths.InitializeRoot(isolatedDataRoot);
 
+if (args is ["--scan-and-risk-ui"])
+{
+    await ScanAndRiskUiTests.RunAsync();
+    return;
+}
+
 if (args is ["--scan-213"] or ["--ui-213"] or ["--features-213"])
 {
     if (args[0] == "--scan-213") await Scan213Tests.RunAsync();
@@ -447,36 +453,42 @@ if (args.Length != 0 && args[0].StartsWith("--migration-", StringComparison.Ordi
     try
     {
         AppPathsHardeningTests.Run(isolatedDataRoot);
-        if (args is ["--migration-notes-213", var currentNotes])
+        if (args[0] is "--migration-notes-213" or "--migration-notes-214" or "--migration-contract-213" or "--migration-contract-214"
+            or "--migration-offline-contract-213" or "--migration-offline-contract-214" or "--migration-offline-213" or "--migration-offline-214"
+            or "--migration-profile-213" or "--migration-profile-214")
         {
-            MigrationReceiverTests.CheckReleaseNotes(File.ReadAllText(currentNotes), current: true);
-            Console.WriteLine("PASS MigrationNotes213");
-        }
-        else if (args is ["--migration-contract-213"])
-        {
-            MigrationReceiverTests.CheckContract("2.1.3");
-            Console.WriteLine("PASS MigrationContract213");
-        }
-        else if (args is ["--migration-offline-contract-213"])
-        {
-            MigrationReceiverTests.CheckOfflineContract();
-            Console.WriteLine("PASS MigrationOfflineContract213");
-        }
-        else if (args is ["--migration-offline-213", var publicDir, var fixtureDir, var sourceVersion])
-        {
-            var profile = MigrationReceiverTests.Predecessor(sourceVersion, "2.1.3");
-            MigrationDataTests.Run(profile, () => MigrationReceiverTests.RunOffline(publicDir, fixtureDir, profile));
-            Console.WriteLine($"PASS MigrationOfflineReceiver213 {sourceVersion}");
-        }
-        else if (args is ["--migration-profile-213", var predecessor])
-        {
-            var profile = MigrationReceiverTests.Predecessor(predecessor, "2.1.3");
-            MigrationDataTests.Run(profile, () => { });
-            Console.WriteLine($"PASS MigrationProfile213 {predecessor}");
+            var code = args[0][^3..];
+            var destination = code == "214" ? "2.1.4" : "2.1.3";
+            switch (args)
+            {
+                case [var cmd, var currentNotes] when cmd == $"--migration-notes-{code}":
+                    MigrationReceiverTests.CheckReleaseNotes(File.ReadAllText(currentNotes), destination);
+                    Console.WriteLine($"PASS MigrationNotes{code}");
+                    break;
+                case [var cmd] when cmd == $"--migration-contract-{code}":
+                    MigrationReceiverTests.CheckContract(destination);
+                    Console.WriteLine($"PASS MigrationContract{code}");
+                    break;
+                case [var cmd] when cmd == $"--migration-offline-contract-{code}":
+                    MigrationReceiverTests.CheckOfflineContract(destination);
+                    Console.WriteLine($"PASS MigrationOfflineContract{code}");
+                    break;
+                case [var cmd, var publicDir, var fixtureDir, var sourceVersion] when cmd == $"--migration-offline-{code}":
+                    var profile = MigrationReceiverTests.Predecessor(sourceVersion, destination);
+                    MigrationDataTests.Run(profile, () => MigrationReceiverTests.RunOffline(publicDir, fixtureDir, profile, destination));
+                    Console.WriteLine($"PASS MigrationOfflineReceiver{code} {sourceVersion}");
+                    break;
+                case [var cmd, var predecessor] when cmd == $"--migration-profile-{code}":
+                    MigrationDataTests.Run(MigrationReceiverTests.Predecessor(predecessor, destination), () => { });
+                    Console.WriteLine($"PASS MigrationProfile{code} {predecessor}");
+                    break;
+                default:
+                    throw new ArgumentException("Unexpected arguments for migration test.");
+            }
         }
         else if (args is ["--migration-notes-212", var notes])
         {
-            MigrationReceiverTests.CheckReleaseNotes(File.ReadAllText(notes));
+            MigrationReceiverTests.CheckReleaseNotes(File.ReadAllText(notes), "2.1.2");
             Console.WriteLine("PASS MigrationNotes212");
         }
         else if (args is ["--migration-contract-212"])
@@ -495,6 +507,7 @@ if (args.Length != 0 && args[0].StartsWith("--migration-", StringComparison.Ordi
             var (from, to, previous, target) = args switch
             {
                 ["--migration-210", var src, var dst] => (src, dst, "2.0.2", "2.1.0"),
+                ["--migration-214", var src, var dst, var v] => (src, dst, v, "2.1.4"),
                 ["--migration-213", var src, var dst, var v] => (src, dst, v, "2.1.3"),
                 ["--migration-212", var src, var dst, var v] => (src, dst, v, "2.1.2"),
                 ["--migration-211", var src, var dst, var v] => (src, dst, v, "2.1.1"),
@@ -590,6 +603,12 @@ if (args is ["--alternative-versions"])
 if (args is ["--applicability-suppressions"])
 {
     WinGetSuppressionTests.Run();
+    return;
+}
+
+if (args is ["--copy-removal"])
+{
+    await CopyRemovalTests.RunAsync();
     return;
 }
 
@@ -801,9 +820,9 @@ if (args.Length == 1 && args[0] == "--unified-consent-idle")
     return;
 }
 
-if (args.Length == 1 && args[0] is "--unified-consent-ui" or "--removal-consent-labels")
+if (args.Length == 1 && args[0] is "--unified-consent-ui" or "--removal-consent-labels" or "--review-window-ui")
 {
-    UnifiedConsentUiTests.Run(labelsOnly: args[0] == "--removal-consent-labels");
+    UnifiedConsentUiTests.Run(labelsOnly: args[0] == "--removal-consent-labels", reviewOnly: args[0] == "--review-window-ui");
     return;
 }
 

@@ -1,8 +1,10 @@
 using System.Runtime.ExceptionServices;
+using System.Runtime.InteropServices;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
@@ -29,6 +31,8 @@ internal static class ConfirmationLayoutTests
                 try
                 {
                     Console.WriteLine("Detached confirmation directory: " + Path.GetFileName(AppPaths.DataDirectory));
+                    VerifyHiddenPlacement();
+                    VerifyMonitorMath();
                     foreach (var language in new[] { "it", "en" })
                     foreach (var theme in new[] { "Chiaro", "Scuro" })
                     foreach (var size in new[] { "Media", "Grande" })
@@ -47,6 +51,67 @@ internal static class ConfirmationLayoutTests
         thread.Start();
         Check(thread.Join(TimeSpan.FromSeconds(90)), "Confirmation layout tests timed out");
         if (error is not null) ExceptionDispatchInfo.Capture(error).Throw();
+    }
+
+    private static void VerifyMonitorMath()
+    {
+        foreach (var work in new[] { new Rect(0, 0, 1920, 1020), new Rect(-1860, -180, 1860, 1080),
+            new Rect(0, -1440, 2560, 1392), new Rect(1920, 80, 1366, 728), new Rect(-680, 0, 680, 448) })
+        {
+            foreach (var scale in new[] { 1d, 1.25, 1.5, 2 })
+            {
+                var min = new Size(480 * scale, 320 * scale);
+                var requested = new Size(920 * scale, 680 * scale);
+                var frame = DialogPlacement.FitPixels(work, work, requested, min, opening: true, review: true);
+                Check(work.Contains(frame) && frame.Width <= Math.Max(work.Width * .85, min.Width) &&
+                    frame.Height <= Math.Max(work.Height * .80, min.Height) &&
+                    Math.Abs(frame.Left + frame.Right - work.Left - work.Right) <= 1 &&
+                    Math.Abs(frame.Top + frame.Bottom - work.Top - work.Bottom) <= 1,
+                    $"Incorrect initial monitor fit {work} at {scale}");
+                var offscreen = new Rect(work.Right - 50, work.Top - 250, work.Width, work.Height);
+                var adjusted = DialogPlacement.FitPixels(work, offscreen, requested, min, opening: true, review: true);
+                Check(work.Contains(adjusted), "Owner outside its monitor left the title bar inaccessible");
+                var moved = DialogPlacement.FitPixels(work, adjusted, adjusted.Size, min, opening: false, review: true);
+                Check(moved == adjusted, "A manual move was recentered");
+                var resized = DialogPlacement.FitPixels(work, offscreen, work.Size, min, opening: false, review: true);
+                Check(resized == work, "Opening cap prevented manual expansion or lost work-area edges");
+            }
+        }
+        Console.WriteLine("PASS 20 simulated work-area/DPI cases including negative origins and partial owners");
+    }
+
+    [StructLayout(LayoutKind.Sequential)] private struct Frame { public int Left, Top, Right, Bottom; }
+    [DllImport("user32.dll")] private static extern bool GetWindowRect(IntPtr hwnd, out Frame bounds);
+
+    private static void VerifyHiddenPlacement()
+    {
+        // Create the actual HWNDs without showing them or handing a decision to a runner.
+        var owner = new Window
+        {
+            WindowStartupLocation = WindowStartupLocation.Manual, Left = -160, Top = -280,
+            Width = 980, Height = 760, ShowActivated = false, ShowInTaskbar = false
+        };
+        new WindowInteropHelper(owner).EnsureHandle();
+        var window = CreateSummary(19, Preflight());
+        try
+        {
+            window.Owner = owner;
+            var handle = new WindowInteropHelper(window).EnsureHandle();
+            window.Dispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
+            var screen = System.Windows.Forms.Screen.FromHandle(handle).WorkingArea;
+            Check(GetWindowRect(handle, out var frame), "Cannot measure hidden window");
+            var dpi = VisualTreeHelper.GetDpi(window);
+            var width = frame.Right - frame.Left;
+            var height = frame.Bottom - frame.Top;
+            Console.WriteLine($"Hidden 19-item HWND: {frame.Left},{frame.Top} {width}x{height}, work area {screen}, scale {dpi.DpiScaleX}");
+            Check(!window.IsVisible && !owner.IsVisible && window.DialogResult is null &&
+                width > 0 && height > 0 && frame.Left >= screen.Left - 1 && frame.Top >= screen.Top - 1 &&
+                frame.Right <= screen.Right + 1 && frame.Bottom <= screen.Bottom + 1 &&
+                width <= Math.Max(window.MinWidth * dpi.DpiScaleX, screen.Width * .85) + 1 &&
+                height <= Math.Max(window.MinHeight * dpi.DpiScaleY, screen.Height * .80) + 1,
+                "The review dialog opened outside the work area or exceeded its opening cap");
+        }
+        finally { window.Close(); owner.Close(); }
     }
 
     private static UpdateConfirmationWindow CreateSummary(int count, PreflightResult checks, bool longWarning = false)
@@ -89,9 +154,16 @@ internal static class ConfirmationLayoutTests
             rows >= 4 && inner.ScrollableWidth == 0, "Nested scrolling or insufficient table space at 720x600");
         Check(grid.Items.Count == 21 && grid.IsReadOnly && confirm.IsEnabled && !confirm.IsDefault &&
             window.DialogResult is null && Inside(root, cancel) && Inside(root, confirm), "Changed confirmation semantics");
-        Check(Visuals<TextBlock>(grid).Any(t => t.Text.Contains(LocalizationService.Text("Utente corrente", "Current user"))) &&
-            Visuals<TextBlock>(grid).Any(t => t.Text.Contains(LocalizationService.Text("Requisiti amministratore", "Administrator requirements"))),
+        var firstRow = (DataGridRow)grid.ItemContainerGenerator.ContainerFromIndex(0);
+        var more = Visuals<ToggleButton>(firstRow).Single(t => t.Name == "RowToggle");
+        Check(more.IsChecked == false && Inside(root, more), "First row should start compact, with visible details control");
+        more.IsChecked = true;
+        Layout(root, 720, 600);
+        Check(Visuals<TextBlock>(firstRow).Any(t => Inside(root, t) && t.Text.Contains(LocalizationService.Text("Utente corrente", "Current user"))) &&
+            Visuals<TextBlock>(firstRow).Any(t => Inside(root, t) && t.Text.Contains(LocalizationService.Text("Requisiti amministratore", "Administrator requirements"))),
             "Scope or permission information missing");
+        more.IsChecked = false;
+        Layout(root, 720, 600);
         Check(window.Width > 720 && window.Height > 600, "Desktop window still opens at the old compact size");
         Layout(root, 1000, 780);
         int desktopRows = FullRows(root, grid);
@@ -117,16 +189,17 @@ internal static class ConfirmationLayoutTests
         }
         Check(!window.IsVisible && PresentationSource.FromVisual(window) is null && window.DialogResult is null,
             "The fixture opened or approved a window");
-        // The default request comes before the native owner/work-area clamp.
+        // The opening request is compact even before the native monitor clamp.
         var tall = CreateSummary(21, preflight);
         var panel = (Border)tall.Content;
         Layout(panel, (int)tall.Width, (int)tall.Height);
         int visible = FullRows(panel, Find<DataGrid>(tall, "ItemsGrid"));
         Console.WriteLine($"{sample} requested={tall.Width}x{tall.Height}, rows={visible}, scrollbars={ScrollCount(panel)}");
         if (sample == "it-Chiaro-Media") Save(panel, sample + "-opening");
-        Check(tall.Height <= 1300 && Inside(panel, Find<Button>(tall, "ConfirmButton")) &&
-            (sample.EndsWith("-Media") ? visible == 21 && ScrollCount(panel) == 0 : visible > desktopRows),
-            "The initial window wastes available height for a large selection");
+        var shortList = CreateSummary(1, preflight);
+        Check(shortList.Height < tall.Height && tall.Height <= 680 && tall.Width <= 920 &&
+            Inside(panel, Find<Button>(tall, "ConfirmButton")) && visible >= 4 && ScrollCount(panel) == 1,
+            "The review must size to content for short lists and scroll within a compact window for long lists");
         VerifyWarnings(sample);
         VerifyRemoteRisks();
         Console.WriteLine($"PASS {sample} 21 items, {desktopRows} full rows on desktop, fixed header, checks, resize and blocked confirmation");
@@ -137,7 +210,7 @@ internal static class ConfirmationLayoutTests
         var checks = Preflight(true);
         checks.Warnings.AddRange(Enumerable.Repeat("Fixture warning. " + new string('w', 60), 14));
         var window = CreateSummary(500, checks);
-        Check(window.Height <= 1300, "Large list exceeds the default height cap");
+        Check(window.Height <= 680, "Large list exceeds the default height cap");
         var root = (Border)window.Content;
         var grid = Find<DataGrid>(window, "ItemsGrid");
         var confirm = Find<Button>(window, "ConfirmButton");

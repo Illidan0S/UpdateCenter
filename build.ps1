@@ -61,7 +61,7 @@ UPDATE CENTER $packageVersion
 
 COMPATIBILITA
 - Destinazione tecnica Windows x64 dalla build 17763. Il pacchetto include .NET 10 Desktop.
-- Verifiche locali della 2.1.3 su Windows 11 x64 (build 26300).
+- Per la versione $packageVersion consulta le note di rilascio per i sistemi verificati.
 - Le release stabili di Windows 11 e le edizioni Windows 10 LTSC elencate da Microsoft per .NET 10 restano da validare per la versione $packageVersion.
 - Per gli aggiornamenti software automatici serve App Installer. Sono ammessi WinGet v1.29.290, v1.30.300 e v1.30.310, oltre alle patch stabili successive a 1.29.290 del ramo 1.29 e a 1.30.310 del ramo 1.30 che superano i controlli dei comandi sul PC.
 - Il collaudo delle migrazioni usa profili isolati. Avvio interattivo, UAC, installazione e recupero dei driver richiedono prove fisiche.

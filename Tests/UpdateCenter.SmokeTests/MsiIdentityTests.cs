@@ -19,13 +19,242 @@ internal static class MsiIdentityTests
             RegisteredMsiCannotBindExe, RegisteredMsiCannotDispatchExe,
             MsiDatabaseTests.ReadDatabaseOnly, NativeRemovalRows, NativeSequenceEffects, NativeAdvertisedVersion, DynamicMajorUpgrade, DynamicScopeFromMsi, ReviewedArduinoMajorUpgrade, Reviewed7ZipMsiPinsMachineContext, ChangedProductCodeStillNeedsTransition, LowerAndUnverifiableVersions, EvidenceDriftAfterConsent,
             ConsentContainsRegistration, LegacyCannotStripMsiProof, CancelledBeforeDispatch, PendingVerification,
-            ReviewedNativeMsiRepresentations, UnreviewedProductCodeConflict, ReviewedProductCodeFromPayload };
+            ReviewedNativeMsiRepresentations, UnreviewedProductCodeConflict, ReviewedProductCodeFromPayload,
+            GameInputTransition, BoundedGameInputArchive, ManualInstallerReasons };
         var failures = 0;
         foreach (var test in tests)
             try { await test(); Console.WriteLine("PASS MSI " + test.Method.Name); }
             catch (Exception ex) { failures++; Console.WriteLine("FAIL MSI " + test.Method.Name + ": " + ex.Message); }
         Console.WriteLine($"MSI: {tests.Length - failures} PASS, {failures} FAIL; simulated dispatch only");
         Environment.ExitCode = failures == 0 ? 0 : 1;
+    }
+
+    private static async Task ManualInstallerReasons()
+    {
+        var fixture = new Fixture();
+        var hash = new string('A', 64);
+        var msi = fixture.Manifest.Replace(Code, Other);
+        var zip = msi.Replace("InstallerType: wix", "InstallerType: zip\nNestedInstallerType: exe")
+            .Replace("UpgradeBehavior: install", "UpgradeBehavior: uninstallPrevious")
+            .Replace("target.msi", "tool.zip");
+        async Task<string> Blocked(string manifest, string issue)
+        {
+            var item = fixture.Item();
+            item.WinGetClientVersion = "v1.29.290";
+            var reads = 0;
+            Task<ProcessResult> Read(IReadOnlyList<string> args, CancellationToken token, TimeSpan timeout)
+            {
+                token.ThrowIfCancellationRequested();
+                return Task.FromResult(new ProcessResult(0, args[0] switch
+                {
+                    "--version" => item.WinGetClientVersion,
+                    "list" => $"Fixture [Fixture.Msi]\nVersion: 1.0.0.0\nLocal Identifier: {Local}\nInstalled Scope: machine\nInstalled Architecture: x86\nInstaller Category: msi\n",
+                    "show" => $"Found Fixture [Fixture.Msi]\nVersion: 2.0\nInstaller:\n  Installer Type: wix\n  Installer Url: https://example.org/target.msi\n  Installer SHA256: {hash}\n",
+                    _ => throw new InvalidOperationException("Unexpected operation in diagnostic scan")
+                }, ""));
+            }
+            var guard = new WinGetScopeGuard(Read, (_, _, _) => Task.FromResult<string?>(manifest), () => Sid,
+                (_, _) => "machine", "x64", isAdministrator: () => false, readDisplayVersion: _ => "1.0.0.0",
+                readCopyEvidence: _ => new WinGetCopyEvidence("1.0.0.0", MsiRegistration: Proof()),
+                readPackageArchitecture: (registration, _) =>
+                {
+                    if (issue != "registration") return registration with { PackageArchitecture = "x86" };
+                    MsiInspectionObservation.RegistrationMismatch(registration.ProductCode);
+                    return registration;
+                },
+                readMsiPackage: async (_, digest, token) =>
+                {
+                    reads++;
+                    await Task.Yield();
+                    token.ThrowIfCancellationRequested();
+                    MsiInspectionObservation.PackageBlocked(issue == "other" ? new string('B', 64) : digest, issue switch
+                    {
+                        "chainer" or "other" => MsiInspectionObservation.Block.Chainer,
+                        "action" => MsiInspectionObservation.Block.ImmediateAction,
+                        _ => MsiInspectionObservation.Block.None
+                    });
+                    return null;
+                });
+            var service = new WinGetManifestSafetyService((_, _, _) => Task.FromResult(
+                new WinGetManifestSafetyService.ManifestInspection(WinGetManifestSafetyService.ParseUpgradeSafety(manifest),
+                    0, "machine", manifest)), _ => guard, (_, _) => "machine", "x64", () => false);
+            await service.ApplyAsync([item], default, Read);
+            Check(!item.CanInstall && !item.IsSelected && item.WinGetBinding is null &&
+                item.WinGetVerification is null && !item.CanInspectInstaller, "Diagnostic changed eligibility: " + issue);
+            Check(reads == (manifest == msi && issue != "registration" ? 1 : 0), "Unexpected MSI read count: " + issue);
+            return item.ResultDetails;
+        }
+        var results = await Task.WhenAll(Blocked(msi, "chainer"), Blocked(msi, "action"), Blocked(msi, "registration"),
+            Blocked(msi, "other"), Blocked(msi, "missing"), Blocked(zip, "zip"),
+            Blocked(zip.Replace("NestedInstallerType: exe", "NestedInstallerType: inno"), "unknown"));
+        Check(results[0].Contains(LocalizationService.Text("collegato", "chained installer")) &&
+            results[1].Contains(LocalizationService.Text("prima della rimozione", "before removal")) &&
+            results[2].Contains(LocalizationService.Text("codice prodotto o la lingua", "product code or language")),
+            "The exact MSI rejection was not shown.");
+        Check(results[3] == results[4] && !results.Take(3).Contains(results[4]),
+            "The reason leaked between different or unavailable MSI payloads.");
+        Check(results[5].Contains("MSI") && results[5].Contains("EXE") && results[5].Contains("ZIP") &&
+            !results[6].Contains("EXE"), "The archive warning did not follow the declared nested type.");
+    }
+
+    private static async Task GameInputTransition()
+    {
+        const string id = "Microsoft.GameInput";
+        const string root = @"ARP\Machine\X64\";
+        var old = new MsiRegistrationEvidence("{DE540882-68F6-4A5E-888D-7E7902BB4CE7}", 4, "", "4.0.306.0", "1033",
+            "{BD5A44F9-7DB8-4114-8A42-36F7B0AD29C6}");
+        var target = new MsiRegistrationEvidence("{75831374-AAC5-4E2A-8399-53F033E7B448}", 4, "", "4.1.327.0", "1033",
+            "{7F4006D5-D2D3-4758-9A59-57EA7FB85FF2}");
+        var manifest = """
+            AppsAndFeaturesEntries:
+            - ProductCode: '{75831374-AAC5-4E2A-8399-53F033E7B448}'
+              UpgradeCode: '{37042BD3-CED5-451B-818A-3E9454BDF060}'
+            ElevationRequirement: elevatesSelf
+            InstallationMetadata:
+              DefaultInstallLocation: '%ProgramFiles%\Microsoft GameInput'
+            InstallerType: zip
+            ManifestType: merged
+            ManifestVersion: 1.28.0
+            NestedInstallerFiles:
+            - RelativeFilePath: redist\GameInputRedist.msi
+            NestedInstallerType: wix
+            PackageIdentifier: Microsoft.GameInput
+            PackageVersion: 4.1.327
+            ProductCode: '{75831374-AAC5-4E2A-8399-53F033E7B448}'
+            ReleaseDate: 2026-12-16
+            Scope: machine
+            Installers:
+            - Architecture: x64
+              InstallerSha256: 356BCE505E679284497F78B72C675AE69B766562651FC6B35E05DCC454ECCC95
+              InstallerUrl: https://globalcdn.nuget.org/packages/microsoft.gameinput.4.1.327.nupkg
+            """.Replace("\r\n", "\n") + "\n";
+        var recipe = WinGetInstallerMetadata.Parse(manifest)!.Installers.Single();
+        var catalogHash = recipe.Hash;
+        var current = manifest;
+        var occupied = "";
+        var archiveOk = true;
+        var installed = old;
+        var sid = Sid;
+        var patched = false;
+        var patchOnGlobalList = false;
+        var showCount = 0;
+        Action? onSecondShow = null;
+        var item = new UpdateItem { Id = id, Name = "Microsoft GameInput", Kind = UpdateKind.Software, Source = "winget",
+            InstalledVersion = old.ProductVersion, AvailableVersion = "4.1.327", WinGetClientVersion = WinGetScopeGuard.ReviewedClient130310 };
+        WinGetCopyEvidence? Copy(string local) => local == root + installed.ProductCode
+            ? new(installed.ProductVersion, MsiRegistration: installed) : null;
+        Task<ProcessResult> Read(IReadOnlyList<string> args, CancellationToken token, TimeSpan timeout)
+        {
+            token.ThrowIfCancellationRequested();
+            if (args[0] == "show" && ++showCount == 2) onSecondShow?.Invoke();
+            if (patchOnGlobalList && args[0] == "list" && !args.Contains("--scope")) patched = true;
+            return Task.FromResult(new ProcessResult(0, args[0] switch
+            {
+                "--version" => item.WinGetClientVersion,
+                "show" when args.Contains("wix") && args.Contains("machine") && args.Contains("x64") =>
+                    $"Found Microsoft GameInput [{id}]\nVersion: 4.1.327\nInstaller:\n  Installer Type: wix (zip)\n  Installer Url: {recipe.Url}\n  Installer SHA256: {catalogHash}\n",
+                "list" when args.Contains("--details") =>
+                    $"Microsoft GameInput [{id}]\nVersion: {installed.ProductVersion}\nLocal Identifier: {root}{installed.ProductCode}\nInstalled Scope: machine\nInstaller Category: msi\n",
+                _ => throw new InvalidOperationException("Unexpected operation in GameInput test.")
+            }, ""));
+        }
+        var guard = new WinGetScopeGuard(Read, (_, _, _) => Task.FromResult<string?>(current), () => sid, (_, _) => "machine",
+            "x64", windowsVersion: new Version(10, 0, 22631), isAdministrator: () => false, readCopyEvidence: Copy,
+            registrationExists: key => Copy(key) is not null,
+            matchesMsiFamily: (family, present, absent, other) => family == recipe.MappingUpgradeCode &&
+                installed.ProductCode == present && installed.ProductCode != absent && family != occupied && other != occupied,
+            readPackageArchitecture: (registration, unpatched) => unpatched && !patched ? registration with { PackageArchitecture = "x64" } : registration,
+            verifyGameInputArchive: _ => Task.FromResult(archiveOk));
+        var safety = new WinGetManifestSafetyService((_, _, _) => Task.FromResult(new WinGetManifestSafetyService.ManifestInspection(
+            WinGetUpgradeSafety.Unknown, 0, "machine", manifest)), _ => guard, (_, _) => "machine", "x64", () => false);
+        await safety.ApplyAsync([item], default, Read);
+        Check(item.CanInstall && item.RequiresRiskConfirmation && !item.IsSelected && item.WinGetBinding?.MsiMajorUpgrade is { } transition &&
+            transition.PayloadSha256 == recipe.Hash && transition.TargetPackageCode == target.PackageCode &&
+            !HeadlessScanService.Map(item).CanInstall, "Expected local GameInput removal consent and the approved target package proof.");
+        var plan = ElevatedUpdateRunner.ToPlanItem(item);
+        var args = WinGetService.BuildOperationArguments(plan, silent: false);
+        Check(args.Contains("--silent") && args.Contains("wix") && args.Contains("machine") && args.Contains("x64") &&
+            !args.Contains("zip") && !args.Contains("--force") && await guard.ValidateAsync(plan) is null &&
+            await guard.SingleDispatchStillCurrentAsync(plan, default), "GameInput did not reach the exact guarded dispatch.");
+        var metadata = WinGetInstallerMetadata.Parse(manifest)!;
+        Check(!WinGetScopeGuard.AssessRequirements(metadata, id, "4.1.327", "x64", "machine", item.WinGetBinding, new Version(10, 0, 17763)).CanContinue &&
+            !WinGetScopeGuard.AssessRequirements(metadata, id, "4.1.327", "arm64", "machine", item.WinGetBinding).CanContinue,
+            "GameInput ignored the reviewed MSI launch condition or the native architecture.");
+        async Task RejectDuringLastShow(Action change, string reason)
+        {
+            showCount = 0;
+            onSecondShow = change;
+            var allowed = await guard.SingleDispatchStillCurrentAsync(plan, default);
+            Check(showCount == 2 && !allowed, "GameInput ignored a change during the last catalog query: " + reason);
+            onSecondShow = null;
+            sid = Sid;
+            installed = old;
+            occupied = "";
+            patched = false;
+        }
+        await RejectDuringLastShow(() => sid = "S-1-5-21-111-222-333-1002", "account");
+        await RejectDuringLastShow(() => installed = old with { PackageCode = Package }, "package code");
+        await RejectDuringLastShow(() => patched = true, "source patch");
+        foreach (var family in new[] { recipe.MappingUpgradeCode, "{C1CEE75D-DB06-65B1-DFE3-EF588A5C3468}", "{EB53D3A0-F53C-50FF-BB3B-13C5B310D4DA}" })
+        {
+            await RejectDuringLastShow(() => occupied = family, "competing registration in " + family);
+            occupied = family;
+            Check(await guard.ValidateAsync(plan) is not null && !await guard.SingleDispatchStillCurrentAsync(plan, default),
+                "GameInput would affect another installed family.");
+            occupied = "";
+        }
+        foreach (var invalid in new[] { manifest.Replace("GameInputRedist.msi", "Other.msi"), manifest.Replace("zip", "wix"),
+            manifest.Replace("4.1.327", "4.1.328"), manifest.Replace("Scope: machine", "Scope: user"),
+            manifest.Replace("redist\\GameInputRedist.msi", "redist\\GameInputRedist.msi\n- RelativeFilePath: Other.msi") })
+        {
+            current = invalid;
+            Check(await guard.PrepareAsync(item, invalid, default) is null && !await guard.SingleDispatchStillCurrentAsync(plan, default),
+                "A changed or ambiguous archive reused the reviewed recipe.");
+        }
+        current = manifest;
+        archiveOk = false;
+        Check(await guard.PrepareAsync(item, manifest, default) is null && !await guard.SingleDispatchStillCurrentAsync(plan, default),
+            "Unverified GameInput payload reached dispatch.");
+        archiveOk = true;
+        catalogHash = new string('B', 64);
+        Check(!await guard.SingleDispatchStillCurrentAsync(plan, default), "Catalog drift ignored.");
+        catalogHash = recipe.Hash;
+        installed = old with { PackageCode = Package };
+        Check(!await guard.SingleDispatchStillCurrentAsync(plan, default), "Unexpected old package admitted.");
+        installed = old;
+        Check(!(await guard.VerifyAsync(plan)).Verified, "An early successful exit was treated as a completed upgrade.");
+        installed = target;
+        Check((await guard.VerifyAsync(plan)).Verified, "Expected proof of the target registration.");
+        patchOnGlobalList = true;
+        Check(!(await guard.VerifyAsync(plan)).Verified && patched, "A target patched during the last WinGet lookup was accepted.");
+        patchOnGlobalList = patched = false;
+        installed = target with { PackageCode = Package };
+        Check(!(await guard.VerifyAsync(plan)).Verified, "Another MSI with the same version was accepted.");
+    }
+
+    private static async Task BoundedGameInputArchive()
+    {
+        const string name = "redist/GameInputRedist.msi";
+        var payload = new byte[3_694_592];
+        async Task<string?> Inspect(string? other, CancellationToken token = default)
+        {
+            using var stream = new MemoryStream();
+            using (var zip = new System.IO.Compression.ZipArchive(stream, System.IO.Compression.ZipArchiveMode.Create, leaveOpen: true))
+            {
+                var entry = zip.CreateEntry(name);
+                entry.ExternalAttributes = 0;
+                using (var writer = entry.Open()) writer.Write(payload);
+                if (other is not null) zip.CreateEntry(other).ExternalAttributes = 0;
+            }
+            stream.Position = 0;
+            return await GameInputArchive.HashInnerMsiAsync(stream, token);
+        }
+        Check(await Inspect(null) == Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(payload)),
+            "Incorrect digest of the sole nested MSI.");
+        foreach (var invalid in new[] { name, name.ToUpperInvariant(), "redist/other.msi", "../evil", @"redist\other", "dir/file:stream" })
+            Check(await Inspect(invalid) is null, "Unsafe ZIP structure accepted.");
+        try { await Inspect(null, new CancellationToken(true)); throw new InvalidOperationException("Cancellation ignored."); }
+        catch (OperationCanceledException) { }
     }
 
     private static async Task ReviewedNativeMsiRepresentations()
@@ -185,7 +414,8 @@ internal static class MsiIdentityTests
         var observedHash = "FE89BCFBBFE30A9F179CB6FD0FB4A9EBD2FB6D1F57348D8F7C37E8C16C6118B6";
         var completed = false;
         var familyUnique = true;
-        var before = new WinGetCopyEvidence("1.5.1", MsiRegistration: new(oldProduct, 4, "", "1.5.1", "1033", Package, useNativeRules ? "x64" : ""));
+        var cachedArchitecture = "x64";
+        var before = new WinGetCopyEvidence("1.5.1", MsiRegistration: new(oldProduct, 4, "", "1.5.1", "1033", Package));
         var after = new WinGetCopyEvidence("1.6.0", MsiRegistration: new(targetProduct, 4, "", "1.6.0", "1033",
             "{1ECE5E3E-BC49-4DC7-99A5-55A2D5E7E049}", useNativeRules ? "x64" : ""));
         WinGetCopyEvidence? ReadCopy(string key) => completed ? key == targetLocal ? after : null : key == oldLocal ? before : null;
@@ -202,7 +432,8 @@ internal static class MsiIdentityTests
             registrationExists: key => ReadCopy(key) is not null,
             matchesMsiFamily: (upgrade, expected, absent, competing) => familyUnique && upgrade == family && competing == "" &&
                 expected == (completed ? targetProduct : oldProduct) && absent == (completed ? oldProduct : targetProduct),
-            readMsiPackage: useNativeRules ? (_, hash, _) => Task.FromResult<MsiPackageFacts?>(hash == observedHash ? targetFacts : null) : null);
+            readMsiPackage: useNativeRules ? (_, hash, _) => Task.FromResult<MsiPackageFacts?>(hash == observedHash ? targetFacts : null) : null,
+            readPackageArchitecture: (registration, _) => registration with { PackageArchitecture = cachedArchitecture });
         item.WinGetBinding = await guard.PrepareAsync(item, reviewed, default);
         if (staleCode)
         {
@@ -217,6 +448,18 @@ internal static class MsiIdentityTests
         item.RemovalManifestSha256 = item.WinGetBinding!.ManifestSha256;
         var plan = ElevatedUpdateRunner.ToPlanItem(item);
         Check(await guard.ValidateAsync(plan) is null, "The approved Arduino MSI recipe failed preflight.");
+        if (useNativeRules)
+        {
+            // A plain ARP/MSI read has no package architecture. Only the cached
+            // Windows Installer database supplies it, also at the final check.
+            Check(await guard.SingleDispatchStillCurrentAsync(plan, default), "A stable MSI lost its cached architecture at dispatch.");
+            foreach (var changed in new[] { "x86", "" })
+            {
+                cachedArchitecture = changed;
+                Check(!await guard.SingleDispatchStillCurrentAsync(plan, default), "Missing or changed MSI architecture accepted.");
+            }
+            cachedArchitecture = "x64";
+        }
         var dispatched = 0;
         Task<ProcessResult> Dispatch(IReadOnlyList<string> args, CancellationToken _, TimeSpan timeout)
         {
@@ -228,6 +471,7 @@ internal static class MsiIdentityTests
         }
         Check(WinGetService.Upgrade(plan, true, Dispatch, guard).Success && dispatched == 1, "Reviewed MSI was not dispatched.");
         familyUnique = false;
+        Check(!await guard.SingleDispatchStillCurrentAsync(plan, default), "A second related product appeared after preflight.");
         Check(WinGetService.Upgrade(plan, true, Dispatch, guard).PreflightRejected && dispatched == 1, "A second related product was ignored.");
         familyUnique = true;
         observedHash = new string('0', 64);

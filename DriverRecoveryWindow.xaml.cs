@@ -13,6 +13,7 @@ public partial class DriverRecoveryWindow : Window
     internal DriverRecoveryWindow(IReadOnlyList<DriverBackupInfo> backups)
     {
         InitializeComponent();
+        DialogPlacement.Attach(this);
         Title = Text("Recupera driver · Update Center", "Recover driver · Update Center");
         Heading.Text = Text("Backup locali dei driver", "Local driver backups");
         _prompt = backups.Count == 0
