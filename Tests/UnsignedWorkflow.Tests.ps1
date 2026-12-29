@@ -156,6 +156,20 @@ Check ($qa.Contains('branches: [qa/rc-202-self-update, qa/rc-210-self-update, qa
 $gate = $workflow.IndexOf('Verify-ReleaseMigration.ps1')
 Check ($gate -gt $workflow.IndexOf('Confirm-ReleaseAssets $artifacts') -and
     $gate -lt $workflow.IndexOf('actions/upload-artifact')) 'MigrationChecksFinalBytesBeforeUpload'
+$stagedGate = $workflow.IndexOf('Confirm-MigrationReceipt $env:CANDIDATE_DIRECTORY')
+Check ($workflow.Contains('$staging = $env:GITHUB_REF -ceq ''refs/heads/qa/replacement-214''') -and
+    $workflow.Contains('$env:GITHUB_EVENT_NAME -cne ''workflow_dispatch''') -and
+    $workflow.Contains('$env:GITHUB_REPOSITORY -cne ''Illidan0S/UpdateCenter''') -and
+    $workflow.Contains('$env:RELEASE_TAG_INPUT -cne ''v2.1.4'' -or $env:UNSIGNED_UPDATE_APPROVED_TAG -cne ''v2.1.4''') -and
+    $workflow.Contains('$tagCommit -cne ''92d168861ffce61200d72662878816b24345dbd7''') -and
+    $workflow.Contains('git merge-base --is-ancestor $tagCommit $env:GITHUB_SHA') -and
+    $workflow.Contains('elseif ($LASTEXITCODE -ne 0 -or $tagCommit -ne $env:GITHUB_SHA)')) 'Replacement214RequiresApprovedBranchAndOriginalTag'
+Check ($stagedGate -gt $gate -and $stagedGate -lt $workflow.IndexOf('actions/upload-artifact') -and
+    $workflow.Contains('VERIFIED_HASHES: ${{ steps.migration.outputs.hashes }}') -and
+    $workflow.Contains('git ls-remote --exit-code --refs origin $tagRef $branchRef') -and
+    $workflow.Contains('release_tag: ${{ steps.version.outputs.publish_tag }}') -and
+    $workflow.Contains("if: needs.build.outputs.release_tag != '' && github.ref != 'refs/heads/qa/replacement-214'") -and
+    $workflow.IndexOf('contents: write') -gt $workflow.IndexOf('actions/upload-artifact')) 'Replacement214ChecksReceiptWithoutPublishing'
 Check ($workflow.Contains("if: (steps.version.outputs.value == '2.0.2' || steps.version.outputs.value == '2.1.0' || steps.version.outputs.value == '2.1.1' || steps.version.outputs.value == '2.1.2' || steps.version.outputs.value == '2.1.3' || steps.version.outputs.value == '2.1.4') && steps.version.outputs.unsigned_release == 'true'") -and
     $workflow.Contains('CANDIDATE_DIRECTORY: ${{ steps.package.outputs.directory }}') -and
     $workflow.Contains('Verify-ReleaseMigration.ps1 -CandidateDirectory $env:CANDIDATE_DIRECTORY')) 'FinalMigrationRequiredIncluding214'

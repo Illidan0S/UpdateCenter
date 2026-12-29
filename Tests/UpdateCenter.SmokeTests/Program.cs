@@ -1374,24 +1374,39 @@ var setupSelfUpdateStartInfo = (ProcessStartInfo?)setupSelfUpdateStartInfoMethod
     ?? throw new InvalidOperationException("Preparazione del self-update Setup non disponibile.");
 var expectedSetupArguments = new[] { "/VERYSILENT", "/NORESTART", "/CLOSEAPPLICATIONS", "/SUPPRESSMSGBOXES", "/SELFUPDATE" };
 if (!setupSelfUpdateStartInfo.UseShellExecute ||
-    !setupSelfUpdateStartInfo.Verb.Equals("runas", StringComparison.OrdinalIgnoreCase) ||
-    expectedSetupArguments.Except(setupSelfUpdateStartInfo.ArgumentList, StringComparer.OrdinalIgnoreCase).Any() ||
-    setupSelfUpdateStartInfo.ArgumentList.Count(argument => argument.Equals("/SELFUPDATE", StringComparison.OrdinalIgnoreCase)) != 1)
-    throw new InvalidOperationException("Il self-update Setup non passa una sola volta gli argomenti richiesti.");
+    !string.IsNullOrEmpty(setupSelfUpdateStartInfo.Verb) ||
+    setupSelfUpdateStartInfo.FileName != @"C:\Temp\UpdateCenter-Setup-v1.1.4.exe" ||
+    setupSelfUpdateStartInfo.WorkingDirectory != AppPaths.UpdatesDirectory ||
+    !setupSelfUpdateStartInfo.ArgumentList.SequenceEqual(expectedSetupArguments, StringComparer.Ordinal))
+    throw new InvalidOperationException("Il self-update Setup deve conservare percorso e argomenti senza richiedere elevazione.");
+
+if (!UpdateCenter.App.CanStartAfterSetup([UpdateCenter.App.AfterSetupMode], () => (0u, 1u)) ||
+    UpdateCenter.App.CanStartAfterSetup([UpdateCenter.App.AfterSetupMode], () => (1u, 1u)) ||
+    UpdateCenter.App.CanStartAfterSetup([UpdateCenter.App.AfterSetupMode], () => (0u, 0u)) ||
+    UpdateCenter.App.CanStartAfterSetup([UpdateCenter.App.AfterSetupMode], () => null) ||
+    UpdateCenter.App.CanStartAfterSetup([UpdateCenter.App.AfterSetupMode, "--apply-update"],
+        () => throw new InvalidOperationException("Gli argomenti non validi vanno respinti prima di leggere il token.")))
+    throw new InvalidOperationException("Il riavvio dopo il Setup ha convalidato argomenti o token non ammessi.");
 
 var installerScriptPath = Path.Combine(Directory.GetCurrentDirectory(), "installer.iss");
 if (!File.Exists(installerScriptPath))
     throw new InvalidOperationException("Script Inno Setup non trovato per il controllo self-update.");
 var installerScript = File.ReadAllText(installerScriptPath);
-const string selfUpdateRunEntry = "Filename: \"{app}\\{#MyAppExeName}\"; WorkingDir: \"{app}\"; Flags: nowait runasoriginaluser; Check: IsSelfUpdate";
+var runEntries = System.Text.RegularExpressions.Regex.Match(installerScript, @"(?ms)^\[Run\]\s*$(.*?)(?=^\[)")
+    .Groups[1].Value.Split('\n', StringSplitOptions.RemoveEmptyEntries);
 if (!installerScript.Contains("function IsSelfUpdate: Boolean;", StringComparison.Ordinal) ||
     !installerScript.Contains("ParamCount", StringComparison.Ordinal) ||
     !installerScript.Contains("ParamStr(Index)", StringComparison.Ordinal) ||
     !installerScript.Contains("'/SELFUPDATE'", StringComparison.Ordinal) ||
-    installerScript.Split('\n').Count(line => line.Trim().Equals(selfUpdateRunEntry, StringComparison.Ordinal)) != 1)
+    !System.Text.RegularExpressions.Regex.IsMatch(installerScript,
+        @"(?s)\bif\s+CurStep\s*=\s*ssDone\s+then\s+begin\s+RestartAfterSelfUpdate\s*;"))
     throw new InvalidOperationException("Il rilancio Inno Setup non è limitato a un solo self-update riuscito.");
-const string manualRunEntry = "Filename: \"{app}\\{#MyAppExeName}\"; Description: \"{cm:LaunchUpdateCenter}\"; WorkingDir: \"{app}\"; Flags: nowait postinstall skipifsilent";
-if (!installerScript.Contains(manualRunEntry, StringComparison.Ordinal) ||
+if (runEntries.Count(line => line.Contains("Filename: \"{app}\\{#MyAppExeName}\"", StringComparison.Ordinal)) != 1 ||
+    !runEntries.Any(line => line.Contains("Parameters: \"--after-setup\"", StringComparison.Ordinal) &&
+        line.Contains("Description: \"{cm:LaunchUpdateCenter}\"", StringComparison.Ordinal) &&
+        line.Contains("WorkingDir: \"{app}\"", StringComparison.Ordinal) &&
+        line.Contains("nowait postinstall skipifsilent", StringComparison.Ordinal) &&
+        line.Contains("Check: CanLaunchAfterInteractiveSetup", StringComparison.Ordinal)) ||
     !IsSupportedUpdateTarget("UpdateCenter-v1.1.4-Portable.exe"))
     throw new InvalidOperationException("Il comportamento del Setup manuale o del percorso Portable è regredito.");
 

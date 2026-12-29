@@ -16,6 +16,10 @@ Le prove hanno simulato l’avvio sullo stesso PC. È cambiata solo l’offerta 
 
 Dalla **2.1.3, 2.1.2, 2.1.1, 2.1.0 corretta, 2.0.2 o 2.0.0 corretta**, vai in **Impostazioni → Aggiornamenti di Update Center → Controlla ora**. L’app propone il formato in uso, Setup o Portable.
 
+Dopo un aggiornamento tramite Setup, Update Center si riapre senza privilegi di amministratore. Se Windows impedisce il riavvio automatico, apri Update Center dal menu Start.
+
+Se hai già installato la prima build della 2.1.4, scarica il pacchetto aggiornato e applicalo manualmente. Il numero di versione è lo stesso.
+
 Per una versione ritirata o non riconosciuta scarica lo stesso formato dalle release ufficiali su GitHub. Con Setup mantieni account e cartella. Con Portable chiudi l’app e conserva una copia del file precedente.
 
 Setup e Portable sono privi di firma Authenticode. Verifica lo **SHA-256** pubblicato con il pacchetto. Il controllo dipende dall’integrità del repository e non certifica l’identità dell’editore.
@@ -43,6 +47,10 @@ We simulated starting the updates on the same PC. Only the Cursor offer changed.
 ### How to update
 
 From **2.1.3, 2.1.2, 2.1.1, corrected 2.1.0, 2.0.2 or corrected 2.0.0**, go to **Settings → Update Center updates → Check now**. The app offers the format you already use, Setup or Portable.
+
+After a Setup update, Update Center reopens without administrator privileges. If Windows prevents it from reopening automatically, open Update Center from the Start menu.
+
+If you already installed the first 2.1.4 build, download the updated package and apply it manually. The version number is the same.
 
 For withdrawn or unrecognized versions, download the same format from the official GitHub releases. With Setup, keep the same account and folder. With Portable, close the app and back up the previous file.
 

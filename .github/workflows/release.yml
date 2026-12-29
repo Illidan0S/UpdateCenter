@@ -28,7 +28,8 @@ jobs:
     timeout-minutes: 55
     outputs:
       version: ${{ steps.version.outputs.value }}
-      release_tag: ${{ steps.version.outputs.release_tag }}
+      # Only a normal build whose commit matches the tag may enter the write job.
+      release_tag: ${{ steps.version.outputs.publish_tag }}
       unsigned_release: ${{ steps.version.outputs.unsigned_release }}
       migration_hashes: ${{ steps.migration.outputs.hashes }}
 
@@ -58,6 +59,14 @@ jobs:
             throw 'UpdateCenter.csproj deve contenere Version nel formato MAJOR.MINOR.PATCH.'
           }
           $version = $node.InnerText.Trim()
+          # A manual build from this branch prepares only the five replacement
+          # files. The existing public tag must stay on the original release.
+          $staging = $env:GITHUB_REF -ceq 'refs/heads/qa/replacement-214'
+          if ($staging -and ($env:GITHUB_EVENT_NAME -cne 'workflow_dispatch' -or
+              $env:GITHUB_REPOSITORY -cne 'Illidan0S/UpdateCenter' -or
+              $env:RELEASE_TAG_INPUT -cne 'v2.1.4' -or $env:UNSIGNED_UPDATE_APPROVED_TAG -cne 'v2.1.4')) {
+            throw 'Preparazione consentita solo per la versione 2.1.4 approvata nel repository ufficiale.'
+          }
           $releaseTag = if ($env:GITHUB_REF_TYPE -eq 'tag') {
             $env:GITHUB_REF_NAME
           } elseif (-not [string]::IsNullOrWhiteSpace($env:RELEASE_TAG_INPUT)) {
@@ -80,13 +89,25 @@ jobs:
               throw "Rilascio bloccato per $releaseTag. Manca il contratto di migrazione."
             }
             $tagCommit = git rev-parse --verify "refs/tags/$releaseTag^{commit}"
-            if ($LASTEXITCODE -ne 0 -or $tagCommit -ne $env:GITHUB_SHA) {
+            if ($staging) {
+              if ($LASTEXITCODE -ne 0 -or $tagCommit -cne '92d168861ffce61200d72662878816b24345dbd7' -or
+                  $tagCommit -ceq $env:GITHUB_SHA) {
+                throw 'Il tag pubblico deve ancora indicare la versione 2.1.4 originale.'
+              }
+              git merge-base --is-ancestor $tagCommit $env:GITHUB_SHA
+              if ($LASTEXITCODE -ne 0) { throw 'La candidata deve derivare dalla versione pubblicata.' }
+            } elseif ($LASTEXITCODE -ne 0 -or $tagCommit -ne $env:GITHUB_SHA) {
               throw "Il tag $releaseTag deve esistere e puntare al commit della build."
             }
           }
           "value=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           "release_tag=$releaseTag" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           $mode = Get-UnsignedReleaseMode $project $releaseTag $env:UNSIGNED_UPDATE_APPROVED_TAG $env:GITHUB_REPOSITORY
+          if ($staging) {
+            if ($mode -cne 'approved') { throw 'La candidata richiede una versione approvata.' }
+          } else {
+            "publish_tag=$releaseTag" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          }
           $unsigned = $mode -ne 'signed'
           "unsigned_release=$($unsigned.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
 
@@ -311,6 +332,25 @@ jobs:
           CANDIDATE_DIRECTORY: ${{ steps.package.outputs.directory }}
         run: .\Tests\Verify-ReleaseMigration.ps1 -CandidateDirectory $env:CANDIDATE_DIRECTORY -ExportVerifiedHashes
 
+      - name: Verify the staged replacement against the migration receipt and public refs
+        if: github.ref == 'refs/heads/qa/replacement-214'
+        shell: pwsh
+        env:
+          CANDIDATE_DIRECTORY: ${{ steps.package.outputs.directory }}
+          VERIFIED_HASHES: ${{ steps.migration.outputs.hashes }}
+        run: |
+          . .\scripts\ReleaseArtifactPolicy.ps1
+          Confirm-MigrationReceipt $env:CANDIDATE_DIRECTORY 'approved' $env:VERIFIED_HASHES
+          $tagRef = 'refs/tags/v2.1.4'
+          $branchRef = 'refs/heads/qa/replacement-214'
+          $original = '92d168861ffce61200d72662878816b24345dbd7'
+          $refs = @(git ls-remote --exit-code --refs origin $tagRef $branchRef)
+          if ($LASTEXITCODE -ne 0 -or $refs.Count -ne 2 -or
+              $refs -cnotcontains "$original`t$tagRef" -or $refs -cnotcontains "$env:GITHUB_SHA`t$branchRef") {
+            throw 'Il tag pubblico o il ramo della candidata non corrisponde più alla verifica iniziale.'
+          }
+          Write-Output "Staged v2.1.4 $env:GITHUB_SHA $env:VERIFIED_HASHES"
+
       - name: Upload verified artifacts
         uses: actions/upload-artifact@v7
         with:
@@ -320,7 +360,7 @@ jobs:
           retention-days: 30
 
   release:
-    if: needs.build.outputs.release_tag != ''
+    if: needs.build.outputs.release_tag != '' && github.ref != 'refs/heads/qa/replacement-214'
     needs: build
     runs-on: windows-2022
     timeout-minutes: 10

@@ -419,8 +419,7 @@ public sealed partial class AppUpdateService
         {
             FileName = installerPath,
             WorkingDirectory = AppPaths.UpdatesDirectory,
-            UseShellExecute = true,
-            Verb = "runas"
+            UseShellExecute = true
         };
         installerStart.ArgumentList.Add("/VERYSILENT");
         installerStart.ArgumentList.Add("/NORESTART");

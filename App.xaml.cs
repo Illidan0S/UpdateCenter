@@ -1,14 +1,25 @@
+using System.Runtime.InteropServices;
+using System.Security;
+using System.Security.Principal;
 using System.Windows;
+using Microsoft.Win32.SafeHandles;
 using UpdateCenter.Services;
 
 namespace UpdateCenter;
 
 public partial class App : System.Windows.Application
 {
+    internal const string AfterSetupMode = "--after-setup";
     internal static bool NextUpdateStarted { get; set; }
 
     protected override void OnStartup(StartupEventArgs e)
     {
+        if (e.Args.Contains(AfterSetupMode, StringComparer.OrdinalIgnoreCase) && !CanStartAfterSetup(e.Args, ReadStartupToken))
+        {
+            Shutdown(1);
+            return;
+        }
+
         if (e.Args.Length > 0 && e.Args[0] == PortableSourceUpdate.Mode)
         {
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
@@ -163,6 +174,34 @@ public partial class App : System.Windows.Application
             Shutdown(1);
         }
     }
+
+    internal static bool CanStartAfterSetup(string[] args, Func<(uint Elevation, uint SessionId)?> readToken) =>
+        args.Length == 1 && string.Equals(args[0], AfterSetupMode, StringComparison.OrdinalIgnoreCase) &&
+        readToken() is { Elevation: 0, SessionId: > 0 };
+
+    private static (uint Elevation, uint SessionId)? ReadStartupToken()
+    {
+        try
+        {
+            using var identity = WindowsIdentity.GetCurrent(TokenAccessLevels.Query);
+            const int tokenElevation = 20;
+            const int tokenSessionId = 12;
+            if (!GetTokenInformation(identity.AccessToken, tokenElevation, out var elevation, sizeof(uint), out var elevationLength) ||
+                elevationLength != sizeof(uint) ||
+                !GetTokenInformation(identity.AccessToken, tokenSessionId, out var sessionId, sizeof(uint), out var sessionLength) ||
+                sessionLength != sizeof(uint))
+                return null;
+            return (elevation, sessionId);
+        }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or SecurityException or System.ComponentModel.Win32Exception)
+        {
+            return null;
+        }
+    }
+
+    [DllImport("advapi32.dll", SetLastError = true)]
+    private static extern bool GetTokenInformation(SafeAccessTokenHandle token, int informationClass, out uint information,
+        int bufferLength, out int returnedLength);
 
     private static void ShowStartupError(Exception exception)
     {

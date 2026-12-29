@@ -34,6 +34,7 @@
 #define MyAppPublisher "Illidan0S"
 #define MyAppExeName "UpdateCenter.exe"
 #define MyAppUrl "https://github.com/Illidan0S/UpdateCenter"
+#define MyAppExeSHA256 GetSHA256OfFile(AppPayloadDir + "\" + MyAppExeName)
 
 [Setup]
 AppId={{AA563914-ED53-47F0-A8E6-92232F72D06C}
@@ -96,8 +97,7 @@ Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingD
 Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\{#MyAppExeName}"; Description: "{cm:LaunchUpdateCenter}"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent
-Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Flags: nowait runasoriginaluser; Check: IsSelfUpdate
+Filename: "{app}\{#MyAppExeName}"; Parameters: "--after-setup"; Description: "{cm:LaunchUpdateCenter}"; WorkingDir: "{app}"; Flags: nowait postinstall skipifsilent; Check: CanLaunchAfterInteractiveSetup
 
 [CustomMessages]
 italian.LaunchUpdateCenter=Avvia Update Center
@@ -108,6 +108,8 @@ italian.UnsupportedUpdateWindows=Questa edizione, build o architettura di Window
 english.UnsupportedUpdateWindows=This Windows edition, build or architecture is outside the candidate's support matrix.
 italian.UnverifiedUpdateOwner=Impossibile verificare il proprietario e la directory dell'installazione da aggiornare. L'installazione esistente viene conservata.
 english.UnverifiedUpdateOwner=Setup could not verify the owner and directory of the existing installation. The existing installation is preserved.
+italian.OpenUpdateCenterFromStart=Aggiornamento completato. Apri Update Center dal menu Start con il tuo account abituale.
+english.OpenUpdateCenterFromStart=Update complete. Open Update Center from Start using your usual account.
 #ifdef UnsignedReleaseVersion
 italian.UnverifiedUpdateChecksum=Impossibile verificare l'installer con il checksum della release ufficiale. L'installazione esistente viene conservata.
 english.UnverifiedUpdateChecksum=Setup could not verify this installer against the official release checksum. The existing installation is preserved.
@@ -158,6 +160,8 @@ function FreeSecurityDescriptor(Descriptor: UINT_PTR): UINT_PTR;
   external 'LocalFree@kernel32.dll stdcall';
 function CloseNativeHandle(Handle: UINT_PTR): Boolean;
   external 'CloseHandle@kernel32.dll stdcall';
+
+#include "scripts\SetupRestart.iss"
 
 #ifdef UnsignedReleaseVersion
 #include "scripts\UnsignedSetupChecksum.iss"
@@ -364,11 +368,60 @@ begin
   Result := SelfUpdateDestinationError;
 end;
 
-#ifdef PinSetupPredecessor
+function UpdatedExecutable(var Exe: String): Boolean;
+var
+  FileVersion: String;
+begin
+  Exe := ExpandConstant('{app}\{#MyAppExeName}');
+  Result := False;
+  if not IsLocalPathWithoutReparse(Exe) or not FileExists(Exe) or
+     not GetVersionNumbersString(Exe, FileVersion) or (FileVersion <> '{#MyAppVersion}.0') then Exit;
+  try
+    // A replacement may have the same version, or be deferred until reboot.
+    Result := CompareText(GetSHA256OfFile(Exe), '{#MyAppExeSHA256}') = 0;
+  except
+    Log('Could not verify the installed executable for restart.');
+  end;
+end;
+
+function CanLaunchAfterInteractiveSetup: Boolean;
+var
+  Exe: String;
+begin
+  Result := not IsSelfUpdate and RestartHasMediumSetupToken and UpdatedExecutable(Exe);
+end;
+
+procedure RestartAfterSelfUpdate;
+var
+  Exe, Directory, FileVersion: String;
+begin
+  if not IsSelfUpdate then Exit;
+  // The legacy client starts Setup with runas. Never execute the installed
+  // executable directly from that token, even if the desktop is unavailable.
+  if UpdatedExecutable(Exe) and ReadRegisteredDirectory(Directory, FileVersion) and
+     (CompareText(Directory, SelfUpdateDirectory) = 0) and
+     (CompareText(ExtractFileDir(Exe), Directory) = 0) and
+     RestartFromExplorer(Exe, Directory) then
+  begin
+    Log('Update Center restart resumed with a verified interactive user token.');
+    Exit;
+  end;
+  Log(CustomMessage('OpenUpdateCenterFromStart'));
+  SuppressibleMsgBox(CustomMessage('OpenUpdateCenterFromStart'), mbInformation, MB_OK, IDOK);
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
+#ifdef PinSetupPredecessor
 var
   ErrorMessage: String;
+#endif
 begin
+  if CurStep = ssDone then
+  begin
+    RestartAfterSelfUpdate;
+    Exit;
+  end;
+#ifdef PinSetupPredecessor
   if CurStep <> ssInstall then Exit;
   ErrorMessage := SelfUpdateDestinationError;
   if ErrorMessage <> '' then
@@ -377,8 +430,8 @@ begin
     SuppressibleMsgBox(ErrorMessage, mbCriticalError, MB_OK, IDOK);
     Abort;
   end;
-end;
 #endif
+end;
 
 procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
 begin
