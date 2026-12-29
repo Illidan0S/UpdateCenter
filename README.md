@@ -27,6 +27,14 @@ Update Center riunisce in un’unica app per Windows il controllo di programmi, 
 
 Dopo verifiche aggiuntive, una prova isolata è arrivata a **24 aggiornamenti gestibili su 27**. Le prove sullo stesso PC hanno simulato l’avvio degli installer. I risultati dipendono dal PC e dalle offerte disponibili. [Note complete della 2.1.4](docs/RELEASE-2.1.4.md)
 
+## Schermate della 2.1.4
+
+| Home | Rivedi selezione |
+|:---:|:---:|
+| [![Home durante la scansione, con i controlli completati e in corso](docs/images/2.1.4/home.png)](docs/images/2.1.4/home.png) | [![Riepilogo degli aggiornamenti con avvisi su batteria e rimozione](docs/images/2.1.4/rivedi-selezione.png)](docs/images/2.1.4/rivedi-selezione.png) |
+
+Schermate con dati dimostrativi. Seleziona un’immagine per ingrandirla.
+
 ## Installazione e aggiornamento
 
 - **Setup** installa l’app nel profilo Windows. **Portable** si avvia senza installazione da una cartella in cui puoi scrivere.
