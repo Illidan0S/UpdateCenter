@@ -1,454 +1,83 @@
-name: Build and release
+name: Transfer verified 2.1.4 replacement
 
 on:
-  push:
-    tags:
-      - "v*.*.*"
-  pull_request:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Tag stabile corrispondente al commit della build
-        required: false
+        required: true
         type: string
 
 permissions:
+  actions: read
   contents: read
 
 jobs:
-  verify-candidate:
-    if: (github.event_name == 'pull_request' && (github.head_ref == 'qa/rc-202-self-update' || github.head_ref == 'qa/rc-210-self-update' || github.head_ref == 'qa/rc-211-self-update' || github.head_ref == 'qa/rc-212-self-update' || github.head_ref == 'qa/rc-213-self-update' || github.head_ref == 'qa/rc-214-self-update')) || (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/qa/rc-202-self-update' || github.ref == 'refs/heads/qa/rc-210-self-update' || github.ref == 'refs/heads/qa/rc-211-self-update' || github.ref == 'refs/heads/qa/rc-212-self-update' || github.ref == 'refs/heads/qa/rc-213-self-update' || github.ref == 'refs/heads/qa/rc-214-self-update') && inputs.release_tag == '')
-    uses: ./.github/workflows/rc-verify.yml
+  transfer:
+    if: github.repository == 'Illidan0S/UpdateCenter' && github.ref == 'refs/heads/qa/upload-replacement-214' && inputs.release_tag == 'v2.1.4'
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
     permissions:
-      contents: read
-
-  build:
-    if: ${{ !((github.event_name == 'pull_request' && (github.head_ref == 'qa/rc-202-self-update' || github.head_ref == 'qa/rc-210-self-update' || github.head_ref == 'qa/rc-211-self-update' || github.head_ref == 'qa/rc-212-self-update' || github.head_ref == 'qa/rc-213-self-update' || github.head_ref == 'qa/rc-214-self-update')) || (github.event_name == 'workflow_dispatch' && (github.ref == 'refs/heads/qa/rc-202-self-update' || github.ref == 'refs/heads/qa/rc-210-self-update' || github.ref == 'refs/heads/qa/rc-211-self-update' || github.ref == 'refs/heads/qa/rc-212-self-update' || github.ref == 'refs/heads/qa/rc-213-self-update' || github.ref == 'refs/heads/qa/rc-214-self-update') && inputs.release_tag == '')) }}
-    runs-on: windows-2022
-    timeout-minutes: 55
-    outputs:
-      version: ${{ steps.version.outputs.value }}
-      # Only a normal build whose commit matches the tag may enter the write job.
-      release_tag: ${{ steps.version.outputs.publish_tag }}
-      unsigned_release: ${{ steps.version.outputs.unsigned_release }}
-      migration_hashes: ${{ steps.migration.outputs.hashes }}
-
-    steps:
-      - name: Checkout source
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-
-      - name: Configure .NET 10
-        uses: actions/setup-dotnet@v6
-        with:
-          dotnet-version: 10.0.x
-
-      - name: Resolve and validate version
-        id: version
-        shell: pwsh
-        env:
-          RELEASE_TAG_INPUT: ${{ inputs.release_tag }}
-          UNSIGNED_UPDATE_APPROVED_TAG: ${{ vars.UNSIGNED_UPDATE_APPROVED_TAG }}
-        run: |
-          . .\scripts\ReleaseArtifactPolicy.ps1
-          [xml]$project = Get-Content -LiteralPath '.\UpdateCenter.csproj' -Raw
-          $node = $project.SelectSingleNode('/Project/PropertyGroup/Version')
-          if ($null -eq $node -or $node.InnerText -notmatch '^\d+\.\d+\.\d+$') {
-            throw 'UpdateCenter.csproj deve contenere Version nel formato MAJOR.MINOR.PATCH.'
-          }
-          $version = $node.InnerText.Trim()
-          # A manual build from this branch prepares only the five replacement
-          # files. The existing public tag must stay on the original release.
-          $staging = $env:GITHUB_REF -ceq 'refs/heads/qa/replacement-214'
-          if ($staging -and ($env:GITHUB_EVENT_NAME -cne 'workflow_dispatch' -or
-              $env:GITHUB_REPOSITORY -cne 'Illidan0S/UpdateCenter' -or
-              $env:RELEASE_TAG_INPUT -cne 'v2.1.4' -or $env:UNSIGNED_UPDATE_APPROVED_TAG -cne 'v2.1.4')) {
-            throw 'Preparazione consentita solo per la versione 2.1.4 approvata nel repository ufficiale.'
-          }
-          $releaseTag = if ($env:GITHUB_REF_TYPE -eq 'tag') {
-            $env:GITHUB_REF_NAME
-          } elseif (-not [string]::IsNullOrWhiteSpace($env:RELEASE_TAG_INPUT)) {
-            $env:RELEASE_TAG_INPUT
-          } else {
-            ''
-          }
-          if (-not [string]::IsNullOrWhiteSpace($releaseTag)) {
-            if ($releaseTag -cnotmatch '\Av(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\z') {
-              throw "Tag stabile non valido: $releaseTag"
-            }
-            if ($releaseTag.Substring(1) -ne $version) {
-              throw "Il tag $releaseTag non coincide con la versione $version del progetto."
-            }
-            if ($env:RELEASE_TAG_INPUT -and $releaseTag -cne $env:RELEASE_TAG_INPUT) {
-              throw 'Il tag richiesto differisce dal tag selezionato.'
-            }
-            # Restrict tagged releases to supported migration targets.
-            if ($version -cnotin '2.0.2','2.1.0','2.1.1','2.1.2','2.1.3','2.1.4') {
-              throw "Rilascio bloccato per $releaseTag. Manca il contratto di migrazione."
-            }
-            $tagCommit = git rev-parse --verify "refs/tags/$releaseTag^{commit}"
-            if ($staging) {
-              if ($LASTEXITCODE -ne 0 -or $tagCommit -cne '92d168861ffce61200d72662878816b24345dbd7' -or
-                  $tagCommit -ceq $env:GITHUB_SHA) {
-                throw 'Il tag pubblico deve ancora indicare la versione 2.1.4 originale.'
-              }
-              git merge-base --is-ancestor $tagCommit $env:GITHUB_SHA
-              if ($LASTEXITCODE -ne 0) { throw 'La candidata deve derivare dalla versione pubblicata.' }
-            } elseif ($LASTEXITCODE -ne 0 -or $tagCommit -ne $env:GITHUB_SHA) {
-              throw "Il tag $releaseTag deve esistere e puntare al commit della build."
-            }
-          }
-          "value=$version" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
-          "release_tag=$releaseTag" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
-          $mode = Get-UnsignedReleaseMode $project $releaseTag $env:UNSIGNED_UPDATE_APPROVED_TAG $env:GITHUB_REPOSITORY
-          if ($staging) {
-            if ($mode -cne 'approved') { throw 'La candidata richiede una versione approvata.' }
-          } else {
-            "publish_tag=$releaseTag" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
-          }
-          $unsigned = $mode -ne 'signed'
-          "unsigned_release=$($unsigned.ToString().ToLowerInvariant())" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
-
-      - name: Restore dependencies
-        shell: pwsh
-        run: dotnet restore .\UpdateCenter.sln -p:Configuration=Release
-
-      - name: Build Release
-        shell: pwsh
-        env:
-          RELEASE_TAG: ${{ steps.version.outputs.release_tag }}
-          UNSIGNED_UPDATE_APPROVED_TAG: ${{ vars.UNSIGNED_UPDATE_APPROVED_TAG }}
-          WINDOWS_SIGNING_CERT_SHA256: ${{ steps.version.outputs.release_tag != '' && steps.version.outputs.unsigned_release != 'true' && vars.WINDOWS_SIGNING_CERT_SHA256 || '' }}
-        run: dotnet build .\UpdateCenter.sln --configuration Release --no-restore
-
-      - name: Isolate test profiles on Windows
-        shell: pwsh
-        run: .\.github\Initialize-TestTemp.ps1
-
-      - name: Run Network Core tests
-        shell: pwsh
-        run: dotnet run --project .\Tests\UpdateCenter.NetworkCoreTests --configuration Release --no-build --no-restore
-
-      - name: Run release audit
-        shell: pwsh
-        run: dotnet run --project .\Tests\UpdateCenter.SmokeTests --configuration Release --no-build --no-restore -- --release-audit
-
-      - name: Run updater smoke tests
-        shell: pwsh
-        run: dotnet run --project .\Tests\UpdateCenter.SmokeTests --configuration Release --no-build --no-restore
-
-      - name: Check scan concurrency, cancellation and retry
-        shell: pwsh
-        run: dotnet run --project .\Tests\UpdateCenter.SmokeTests --configuration Release --no-build --no-restore -- --scan-213
-
-      - name: Check deferred updates, scan history and Windows status
-        shell: pwsh
-        run: dotnet run --project .\Tests\UpdateCenter.SmokeTests --configuration Release --no-build --no-restore -- --features-213
-
-      - name: Check selection, warnings and localized layouts
-        shell: pwsh
-        run: dotnet run --project .\Tests\UpdateCenter.SmokeTests --configuration Release --no-build --no-restore -- --ui-213
-
-      - name: Check WinGet scope and installer selection
-        shell: pwsh
-        run: dotnet run --project .\Tests\UpdateCenter.SmokeTests --configuration Release --no-build --no-restore -- --scope-recipe
-
-      - name: Check WinGet copy selection and consent
-        shell: pwsh
-        run: dotnet run --project .\Tests\UpdateCenter.SmokeTests --configuration Release --no-build --no-restore -- --copy-selection
-
-      - name: Check MSI identity and upgrade rules
-        shell: pwsh
-        run: dotnet run --project .\Tests\UpdateCenter.SmokeTests --configuration Release --no-build --no-restore -- --msi-identity
-
-      - name: Check MSIX upgrade identity
-        shell: pwsh
-        run: dotnet run --project .\Tests\UpdateCenter.SmokeTests --configuration Release --no-build --no-restore -- --msix-upgrades
-
-      - name: Check Python Burn upgrade transitions
-        shell: pwsh
-        run: dotnet run --project .\Tests\UpdateCenter.SmokeTests --configuration Release --no-build --no-restore -- --r3-b1
-
-      - name: Check app update detection
-        shell: pwsh
-        run: dotnet run --project .\Tests\UpdateCenter.SmokeTests --configuration Release --no-build --no-restore -- --app-update-detection
-
-      - name: Run build output safety fixtures
-        shell: pwsh
-        run: .\Tests\BuildOutputPaths.Tests.ps1
-
-      - name: Check unsigned Setup metadata policy offline
-        shell: powershell
-        run: .\Tests\UnsignedSetupRelease.Tests.ps1
-
-      - name: Check release approval and assets offline
-        shell: pwsh
-        run: .\Tests\UnsignedWorkflow.Tests.ps1
-
-      - name: Publish self-contained single-file
-        shell: pwsh
-        env:
-          RELEASE_TAG: ${{ steps.version.outputs.release_tag }}
-          UNSIGNED_UPDATE_APPROVED_TAG: ${{ vars.UNSIGNED_UPDATE_APPROVED_TAG }}
-          WINDOWS_SIGNING_CERT_SHA256: ${{ steps.version.outputs.release_tag != '' && steps.version.outputs.unsigned_release != 'true' && vars.WINDOWS_SIGNING_CERT_SHA256 || '' }}
-        run: .\build.ps1
-
-      - name: Sign portable executable
-        if: steps.version.outputs.unsigned_release != 'true'
-        shell: pwsh
-        env:
-          RELEASE_TAG: ${{ steps.version.outputs.release_tag }}
-          WINDOWS_SIGNING_PFX_BASE64: ${{ steps.version.outputs.release_tag != '' && secrets.WINDOWS_SIGNING_PFX_BASE64 || '' }}
-          WINDOWS_SIGNING_PFX_PASSWORD: ${{ steps.version.outputs.release_tag != '' && secrets.WINDOWS_SIGNING_PFX_PASSWORD || '' }}
-          WINDOWS_SIGNING_CERT_SHA256: ${{ steps.version.outputs.release_tag != '' && vars.WINDOWS_SIGNING_CERT_SHA256 || '' }}
-        run: .\sign-windows-artifact.ps1 -Path '.\dist\UpdateCenter.exe' -AllowUnsignedDevelopment:(!$env:RELEASE_TAG)
-
-      - name: Prepare verified Inno Setup 7.1.1 portable
-        id: inno
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $toolRoot = Join-Path $env:RUNNER_TEMP ('inno-' + [guid]::NewGuid().ToString('N'))
-          New-Item -ItemType Directory -Path $toolRoot | Out-Null
-          $package = Join-Path $toolRoot 'innosetup-7.1.1-x64.exe'
-          $compilerDirectory = Join-Path $toolRoot 'compiler'
-          # Digest and publisher verified against the official immutable is-7_1_1 release.
-          Invoke-WebRequest -Uri 'https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe' -OutFile $package
-          if ((Get-FileHash -LiteralPath $package -Algorithm SHA256).Hash -cne '8A5A6711C3766A6E5FB74F280BA0E3551E719CE94538D901FDBD1F8F9920B3F0') {
-            throw 'SHA-256 del distributivo Inno Setup inatteso.'
-          }
-          $signature = Get-AuthenticodeSignature -LiteralPath $package
-          if ($signature.Status -ne 'Valid' -or $null -eq $signature.TimeStamperCertificate -or
-              $signature.SignerCertificate.Subject -cne 'CN=Pyrsys B.V., O=Pyrsys B.V., S=Noord-Holland, C=NL') {
-            throw 'Firma o timestamp del distributivo Inno Setup non attendibile.'
-          }
-          $arguments = @('/PORTABLE=1', '/CURRENTUSER', '/VERYSILENT', '/SUPPRESSMSGBOXES',
-            '/NORESTART', '/NOICONS', '/NOCLOSEAPPLICATIONS', '/NORESTARTAPPLICATIONS',
-            ('/DIR="' + $compilerDirectory + '"'))
-          $process = Start-Process -FilePath $package -ArgumentList $arguments -WindowStyle Hidden -Wait -PassThru
-          if ($process.ExitCode -ne 0) { throw "Preparazione Inno Setup fallita ($($process.ExitCode))." }
-          $compiler = Join-Path $compilerDirectory 'ISCC.exe'
-          if ((Get-FileHash -LiteralPath $compiler -Algorithm SHA256).Hash -cne 'E0F9F1DC32032650C6629F6DEE41EB6D20BA140E4E3C07C25D8A24F9BA781644') {
-            throw 'SHA-256 del compilatore Inno Setup inatteso.'
-          }
-          $signature = Get-AuthenticodeSignature -LiteralPath $compiler
-          if ($signature.Status -ne 'Valid' -or $null -eq $signature.TimeStamperCertificate -or
-              $signature.SignerCertificate.Subject -cne 'CN=Pyrsys B.V., O=Pyrsys B.V., S=Noord-Holland, C=NL') {
-            throw 'Firma o timestamp del compilatore Inno Setup non attendibile.'
-          }
-          # ISCC retains its built-in signature verification of compiler components.
-          "compiler=$compiler" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
-
-      - name: Build installer
-        shell: pwsh
-        env:
-          INNO_COMPILER: ${{ steps.inno.outputs.compiler }}
-          RELEASE_TAG: ${{ steps.version.outputs.release_tag }}
-          UNSIGNED_UPDATE_APPROVED_TAG: ${{ vars.UNSIGNED_UPDATE_APPROVED_TAG }}
-          WINDOWS_SIGNING_CERT_SHA256: ${{ steps.version.outputs.release_tag != '' && steps.version.outputs.unsigned_release != 'true' && vars.WINDOWS_SIGNING_CERT_SHA256 || '' }}
-        run: .\build-installer.ps1 -NoAppBuild -SkipChecksum -InnoCompilerPath $env:INNO_COMPILER
-
-      - name: Sign installer
-        if: steps.version.outputs.unsigned_release != 'true'
-        shell: pwsh
-        env:
-          RELEASE_TAG: ${{ steps.version.outputs.release_tag }}
-          WINDOWS_SIGNING_PFX_BASE64: ${{ steps.version.outputs.release_tag != '' && secrets.WINDOWS_SIGNING_PFX_BASE64 || '' }}
-          WINDOWS_SIGNING_PFX_PASSWORD: ${{ steps.version.outputs.release_tag != '' && secrets.WINDOWS_SIGNING_PFX_PASSWORD || '' }}
-          WINDOWS_SIGNING_CERT_SHA256: ${{ steps.version.outputs.release_tag != '' && vars.WINDOWS_SIGNING_CERT_SHA256 || '' }}
-          RELEASE_VERSION: ${{ steps.version.outputs.value }}
-        run: .\sign-windows-artifact.ps1 -Path ".\installer-dist\UpdateCenter-Setup-v$env:RELEASE_VERSION.exe" -AllowUnsignedDevelopment:(!$env:RELEASE_TAG)
-
-      - name: Create and verify release artifacts
-        id: package
-        shell: pwsh
-        env:
-          RELEASE_VERSION: ${{ steps.version.outputs.value }}
-          RELEASE_TAG: ${{ steps.version.outputs.release_tag }}
-          WINDOWS_SIGNING_CERT_SHA256: ${{ vars.WINDOWS_SIGNING_CERT_SHA256 }}
-          UNSIGNED_RELEASE: ${{ steps.version.outputs.unsigned_release }}
-          UNSIGNED_UPDATE_APPROVED_TAG: ${{ vars.UNSIGNED_UPDATE_APPROVED_TAG }}
-        run: |
-          . .\scripts\ReleaseArtifactPolicy.ps1
-          $mode = Get-VerifiedArtifactMode ([xml](Get-Content -LiteralPath '.\UpdateCenter.csproj' -Raw))
-          $artifacts = Join-Path $env:RUNNER_TEMP ("update-center-release-" + [guid]::NewGuid().ToString('N'))
-          New-Item -Path $artifacts -ItemType Directory | Out-Null
-
-          $setupName = "UpdateCenter-Setup-v$env:RELEASE_VERSION.exe"
-          $portableName = "UpdateCenter-v$env:RELEASE_VERSION-Portable.exe"
-          $setupChecksumName = "$setupName.sha256"
-          $portableChecksumName = "$portableName.sha256"
-          $setupPath = Join-Path $artifacts $setupName
-          $portablePath = Join-Path $artifacts $portableName
-          $setupChecksumPath = Join-Path $artifacts $setupChecksumName
-          $portableChecksumPath = Join-Path $artifacts $portableChecksumName
-          Copy-Item -LiteralPath ".\installer-dist\$setupName" -Destination $setupPath
-          Copy-Item -LiteralPath '.\dist\UpdateCenter.exe' -Destination $portablePath
-
-          $releaseAssets = @(
-            [pscustomobject]@{ Path = $setupPath; Name = $setupName; ChecksumPath = $setupChecksumPath; ChecksumName = $setupChecksumName },
-            [pscustomobject]@{ Path = $portablePath; Name = $portableName; ChecksumPath = $portableChecksumPath; ChecksumName = $portableChecksumName }
-          )
-          foreach ($asset in $releaseAssets) {
-            if ($mode -ne 'signed') {
-              if ((Get-AuthenticodeSignature -LiteralPath $asset.Path).Status -ne 'NotSigned') {
-                throw "Artefatto inatteso per la policy unsigned $env:RELEASE_VERSION ($($asset.Name))."
-              }
-            } elseif ($env:RELEASE_TAG) { .\sign-windows-artifact.ps1 -Path $asset.Path -VerifyOnly }
-            $hash = (Get-FileHash -LiteralPath $asset.Path -Algorithm SHA256).Hash
-            Set-Content -LiteralPath $asset.ChecksumPath -Value "$hash  $($asset.Name)" -Encoding ascii
-          }
-
-          if ($mode -ceq 'approved') {
-            New-UnsignedUpdateManifest $artifacts $env:RELEASE_VERSION
-          }
-          Confirm-ReleaseAssets $artifacts $env:RELEASE_VERSION $mode
-
-          $portableVersionInfo = (Get-Item -LiteralPath $portablePath).VersionInfo
-          if ($portableVersionInfo.ProductVersion.Trim() -ne $env:RELEASE_VERSION) {
-            throw "ProductVersion inattesa per ${portableName}: $($portableVersionInfo.ProductVersion)"
-          }
-          if ($portableVersionInfo.FileVersion.Trim() -ne "$env:RELEASE_VERSION.0") {
-            throw "FileVersion inattesa per ${portableName}: $($portableVersionInfo.FileVersion)"
-          }
-          foreach ($assetPath in @($setupPath)) {
-            $info = (Get-Item -LiteralPath $assetPath).VersionInfo
-            if ($info.ProductVersion.Trim() -ne $env:RELEASE_VERSION -or $info.FileVersion.Trim() -ne "$env:RELEASE_VERSION.0") {
-              throw "Versione Setup inattesa per $(Split-Path -Leaf $assetPath)."
-            }
-          }
-          if (@(Get-ChildItem -LiteralPath $artifacts -File -Filter '*.bat').Count -ne 0) {
-            throw 'Gli artefatti pubblicabili non devono contenere installer o disinstaller BAT.'
-          }
-          "directory=$artifacts" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
-
-      - name: Verify published clients against the final release files
-        id: migration
-        if: (steps.version.outputs.value == '2.0.2' || steps.version.outputs.value == '2.1.0' || steps.version.outputs.value == '2.1.1' || steps.version.outputs.value == '2.1.2' || steps.version.outputs.value == '2.1.3' || steps.version.outputs.value == '2.1.4') && steps.version.outputs.unsigned_release == 'true'
-        shell: pwsh
-        env:
-          CANDIDATE_DIRECTORY: ${{ steps.package.outputs.directory }}
-        run: .\Tests\Verify-ReleaseMigration.ps1 -CandidateDirectory $env:CANDIDATE_DIRECTORY -ExportVerifiedHashes
-
-      - name: Verify the staged replacement against the migration receipt and public refs
-        if: github.ref == 'refs/heads/qa/replacement-214'
-        shell: pwsh
-        env:
-          CANDIDATE_DIRECTORY: ${{ steps.package.outputs.directory }}
-          VERIFIED_HASHES: ${{ steps.migration.outputs.hashes }}
-        run: |
-          . .\scripts\ReleaseArtifactPolicy.ps1
-          Confirm-MigrationReceipt $env:CANDIDATE_DIRECTORY 'approved' $env:VERIFIED_HASHES
-          $tagRef = 'refs/tags/v2.1.4'
-          $branchRef = 'refs/heads/qa/replacement-214'
-          $original = '92d168861ffce61200d72662878816b24345dbd7'
-          $refs = @(git ls-remote --exit-code --refs origin $tagRef $branchRef)
-          if ($LASTEXITCODE -ne 0 -or $refs.Count -ne 2 -or
-              $refs -cnotcontains "$original`t$tagRef" -or $refs -cnotcontains "$env:GITHUB_SHA`t$branchRef") {
-            throw 'Il tag pubblico o il ramo della candidata non corrisponde più alla verifica iniziale.'
-          }
-          Write-Output "Staged v2.1.4 $env:GITHUB_SHA $env:VERIFIED_HASHES"
-
-      - name: Upload verified artifacts
-        uses: actions/upload-artifact@v7
-        with:
-          name: UpdateCenter-v${{ steps.version.outputs.value }}
-          path: ${{ steps.package.outputs.directory }}\*
-          if-no-files-found: error
-          retention-days: 30
-
-  release:
-    if: needs.build.outputs.release_tag != '' && github.ref != 'refs/heads/qa/replacement-214'
-    needs: build
-    runs-on: windows-2022
-    timeout-minutes: 10
-    permissions:
+      actions: read
       contents: write
-
     steps:
-      - name: Checkout signature verifier at build commit
-        uses: actions/checkout@v7
-        with:
-          persist-credentials: false
-
-      - name: Download verified artifacts
+      - name: Download the completed staging artifact
         uses: actions/download-artifact@v8
         with:
-          name: UpdateCenter-v${{ needs.build.outputs.version }}
-          path: artifacts
-
-      - name: Create stable GitHub Release
-        shell: pwsh
+          name: UpdateCenter-v2.1.4
+          path: approved
+          run-id: 52518194096
+          github-token: ${{ github.token }}
+      - name: Verify the artifact and transfer it to the private draft
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_VERSION: ${{ needs.build.outputs.version }}
-          RELEASE_TAG: ${{ needs.build.outputs.release_tag }}
-          ASSET_DIRECTORY: artifacts
-          MIGRATED_HASHES: ${{ needs.build.outputs.migration_hashes }}
-          WINDOWS_SIGNING_CERT_SHA256: ${{ vars.WINDOWS_SIGNING_CERT_SHA256 }}
-          UNSIGNED_RELEASE: ${{ needs.build.outputs.unsigned_release }}
-          UNSIGNED_UPDATE_APPROVED_TAG: ${{ vars.UNSIGNED_UPDATE_APPROVED_TAG }}
         run: |
-          . .\scripts\ReleaseArtifactPolicy.ps1
-          $mode = Get-VerifiedArtifactMode ([xml](Get-Content -LiteralPath '.\UpdateCenter.csproj' -Raw))
-          Confirm-ReleaseAssets $env:ASSET_DIRECTORY $env:RELEASE_VERSION $mode
-          if ($env:RELEASE_VERSION -cin @('2.1.0', '2.1.1', '2.1.2', '2.1.3', '2.1.4')) {
-            Confirm-MigrationReceipt $env:ASSET_DIRECTORY $mode $env:MIGRATED_HASHES
+          set -euo pipefail
+          repo=Illidan0S/UpdateCenter
+          run=52518194096
+          release=502264971
+          original=92d168861ffce61200d72662878816b24345dbd7
+          candidate=5618e9b6b315814c52d7a576a0d1b6e6f5194cb1
+          prefix=verified-5618e9b-
+          gh api "repos/$repo/actions/runs/$run" | jq -e --arg sha "$candidate" '.head_sha == $sha and .conclusion == "success" and .head_branch == "qa/replacement-214" and .event == "workflow_dispatch"' >/dev/null
+          gh api "repos/$repo/git/ref/tags/v2.1.4" | jq -e --arg sha "$original" '.object.type == "commit" and .object.sha == $sha' >/dev/null
+          gh api "repos/$repo/releases/latest" | jq -e --argjson id "$release" '.id == $id and .tag_name == "v2.1.4" and .draft == false and .prerelease == false and .immutable == false and (.assets | map(.id) | sort) == [964596994,964596995,964596996,964596999,964597001]' >/dev/null
+
+          test "$(find approved -mindepth 1 -maxdepth 1 | wc -l)" -eq 5
+          cat >"$RUNNER_TEMP/approved.sha256" <<'SUMS'
+          7cd77d6e3580bd951aa97c441c00d09bbd425fc020f74369b78a92770c9ddafb  UpdateCenter-Setup-v2.1.4.exe
+          dd52d3267dce6e711b4a090c55dc348a329bc214a75800ed801694452167978c  UpdateCenter-Setup-v2.1.4.exe.sha256
+          0906819c394e7357d3c18dbce792e3850f541fb8ecc4a797f51ee4187c0c4009  UpdateCenter-v2.1.4-Portable.exe
+          f2fb672833e2d843441178469fee8eaf32dc4a81906115e47fbbb8ce59994d17  UpdateCenter-v2.1.4-Portable.exe.sha256
+          b823f4f3e70be6580eef78469fc0c69cf0f65d47157e90152bbc92b306d24437  UpdateCenter-v2.1.4-update.json
+          SUMS
+          ( cd approved && sha256sum --strict -c "$RUNNER_TEMP/approved.sha256" )
+
+          rollback() {
+            local code=$?
+            if [[ "$code" == 0 ]]; then return; fi
+            local state
+            state="$(gh api "repos/$repo/releases/$release")" || return "$code"
+            if ! jq -e --arg prefix "$prefix" '.draft == true and (.assets | map(select(.name | startswith($prefix) | not)) | map(.id) | sort) == [964596994,964596995,964596996,964596999,964597001]' <<<"$state" >/dev/null; then
+              return "$code"
+            fi
+            while read -r id; do
+              gh api -X DELETE "repos/$repo/releases/assets/$id" || return "$code"
+            done < <(jq -r --arg prefix "$prefix" '.assets[] | select(.name | startswith($prefix)) | .id' <<<"$state")
+            gh api -X PATCH "repos/$repo/releases/$release" -F draft=false -F prerelease=false -f make_latest=true >/dev/null
+            return "$code"
           }
-          $assets = @(Get-ChildItem -LiteralPath $env:ASSET_DIRECTORY -File | ForEach-Object { $_.FullName })
-          foreach ($path in ($assets | Where-Object { $_ -like '*.exe' })) {
-            if ($mode -ne 'signed') {
-              if ((Get-AuthenticodeSignature -LiteralPath $path).Status -ne 'NotSigned') {
-                throw "Artefatto inatteso per la policy unsigned $env:RELEASE_VERSION ($path)."
-              }
-            } else { .\sign-windows-artifact.ps1 -Path $path -VerifyOnly }
-          }
-          $tagRef = "refs/tags/$env:RELEASE_TAG"
-          $remote = @(git ls-remote --exit-code --tags origin $tagRef ($tagRef + '^{}'))
-          if ($LASTEXITCODE -ne 0) { throw 'Tag pubblico non verificabile prima della pubblicazione.' }
-          $direct = @($remote | Where-Object { $_ -clike "*$([char]9)$tagRef" })
-          $peeled = @($remote | Where-Object { $_ -clike "*$([char]9)$tagRef^{}" })
-          if ($direct.Count -ne 1 -or $peeled.Count -gt 1 -or $remote.Count -ne ($direct.Count + $peeled.Count)) {
-            throw 'Risposta ambigua per il riferimento del tag pubblico.'
-          }
-          $tagCommit = if ($peeled.Count) { $peeled[0].Split([char]9)[0] } else { $direct[0].Split([char]9)[0] }
-          if ($tagCommit -cne $env:GITHUB_SHA) {
-            throw 'Il tag pubblico deve ancora puntare al commit verificato dalla build.'
-          }
-          $notesPath = Join-Path 'docs' "RELEASE-$env:RELEASE_VERSION.md"
-          if (Test-Path -LiteralPath $notesPath -PathType Leaf) {
-            if ([string]::IsNullOrWhiteSpace((Get-Content -LiteralPath $notesPath -Raw))) {
-              throw "Il file delle note è vuoto: $notesPath"
-            }
-            $notesArgs = @('--notes-file', $notesPath)
-          } elseif ($env:RELEASE_TAG -cin @('v2.0.0', 'v2.0.1', 'v2.0.2', 'v2.1.1', 'v2.1.2', 'v2.1.3', 'v2.1.4')) {
-            throw "Mancano le note di rilascio: $notesPath"
-          } else {
-            $notesArgs = @('--generate-notes')
-          }
-          # Create once. Concurrent or repeated release attempts cannot replace uploaded assets.
-          # Keep each candidate private until its server digests and migration receipt are checked.
-          $visibilityArgs = @(if ($env:RELEASE_TAG -cin 'v2.1.2','v2.1.3','v2.1.4') { '--draft' })
-          gh release create $env:RELEASE_TAG $assets `
-            --repo "$env:GITHUB_REPOSITORY" `
-            --title "UpdateCenter $env:RELEASE_VERSION" `
-            @notesArgs `
-            @visibilityArgs `
-            --verify-tag
-          if ($LASTEXITCODE -ne 0) { throw "Creazione della Release GitHub non riuscita (exit code $LASTEXITCODE)." }
-          if ($env:RELEASE_TAG -cin 'v2.1.3','v2.1.4') {
-            # The tag endpoint only returns published releases. Read draft metadata
-            # using the authenticated list, and leave the draft private even on success.
-            $raw = gh api "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" --paginate --slurp
-            if ($LASTEXITCODE -ne 0) { throw 'Impossibile verificare la bozza GitHub.' }
-            $pages = ConvertFrom-Json -InputObject ($raw -join [Environment]::NewLine) -NoEnumerate
-            $drafts = @(foreach ($page in $pages) {
-              foreach ($release in $page) {
-                if ($release.tag_name -ceq $env:RELEASE_TAG) { $release }
-              }
-            })
-            if ($drafts.Count -ne 1) { throw 'Bozza GitHub mancante o ambigua.' }
-            Confirm-MigrationDraft $env:ASSET_DIRECTORY $mode $env:MIGRATED_HASHES $env:RELEASE_TAG $drafts[0]
-          }
+          trap rollback EXIT
+          gh api -X PATCH "repos/$repo/releases/$release" -F draft=true | jq -e '.draft == true and (.assets | length) == 5' >/dev/null
+          while read -r hash file; do
+            name="$prefix$file"
+            size="$(stat -c %s "approved/$file")"
+            curl --fail-with-body --silent --show-error --max-time 150 \
+              -H "Authorization: Bearer $GH_TOKEN" -H 'Content-Type: application/octet-stream' \
+              --data-binary "@approved/$file" "https://uploads.github.com/repos/$repo/releases/$release/assets?name=$name" \
+              | jq -e --arg name "$name" --arg digest "sha256:$hash" --argjson size "$size" \
+                  '.name == $name and .state == "uploaded" and .digest == $digest and .size == $size' >/dev/null
+            printf 'Verified upload %s\n' "$name"
+          done <"$RUNNER_TEMP/approved.sha256"
+          gh api "repos/$repo/releases/$release" | jq -e --arg prefix "$prefix" '.draft == true and (.assets | length) == 10 and (.assets | map(select(.name | startswith($prefix))) | length) == 5' >/dev/null
+          echo 'The five tested replacement assets are ready for final verification in the draft.'
