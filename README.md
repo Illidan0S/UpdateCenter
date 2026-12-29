@@ -1,10 +1,8 @@
 # Update Center 2.1.4
 
-[![Update Center 2.1.3 con due aggiornamenti standard e uno da scegliere singolarmente](docs/images/2.1.3/aggiornamenti.png)](docs/images/2.1.3/aggiornamenti.png)
-
 Update Center riunisce in un’unica app per Windows gli aggiornamenti di programmi, driver e runtime. Scegli tu cosa installare e confermi il riepilogo prima di iniziare.
 
-[Scarica la versione più recente e i checksum](https://github.com/Illidan0S/UpdateCenter/releases/latest)
+**Versione stabile 2.1.4** · [Scarica Setup, Portable e checksum](https://github.com/Illidan0S/UpdateCenter/releases/latest) · [Novità e confronto con la 2.1.3](docs/RELEASE-2.1.4.md)
 
 ## Cosa è cambiato dalla 2.1.1 alla 2.1.4
 
