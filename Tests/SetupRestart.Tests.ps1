@@ -31,7 +31,7 @@ try {
     $setupResult = Get-Content -LiteralPath (Join-Path $directory.FullName 'setup-result.txt') -Raw
     if ($setupResult -cne 'passed') { throw 'The desktop rejected the restart or an invalid restart was accepted.' }
     $setupElevation = Get-Content -LiteralPath (Join-Path $directory.FullName 'setup-elevation.txt') -Raw
-    if ($setupElevation -cne ([int]$ElevatedSetup).ToString()) { throw 'The fixture started with an unexpected elevation state.' }
+    if ($setupElevation -cne ([int]$ElevatedSetup.IsPresent).ToString()) { throw 'The fixture started with an unexpected elevation state.' }
     $childResult = Join-Path $directory.FullName 'child-result.txt'
     for ($i = 0; $i -lt 50 -and !(Test-Path -LiteralPath $childResult); $i++) {
         Start-Sleep -Milliseconds 100
